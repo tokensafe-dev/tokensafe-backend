@@ -1,0 +1,5689 @@
+{
+  "target": "go",
+  "sandbox_files": 200,
+  "tasks": [
+    "product-create-status",
+    "order-conflict-status",
+    "product-validation-status"
+  ],
+  "arms": [
+    "baseline",
+    "tokensafe",
+    "oumv"
+  ],
+  "runs": 5,
+  "model": "deepseek-chat",
+  "budget_usd": 5.0,
+  "spent_usd": 0.112585,
+  "aborted": null,
+  "results": [
+    {
+      "arm": "baseline",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 37.7,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 24153,
+        "cache_hit_tokens": 21120,
+        "cache_miss_tokens": 3033,
+        "output_tokens": 1601,
+        "usd": 0.004058
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 1,
+        "read_file": 3,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3350,
+        "search_files": 4158,
+        "read_file": 14181,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3284,
+            4158
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"api/products\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            2923
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 80, \"end\": 140}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5258
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            6000
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 140, \"end\": 385}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "tokensafe",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 24.7,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7287,
+        "cache_hit_tokens": 6656,
+        "cache_miss_tokens": 631,
+        "output_tokens": 418,
+        "usd": 0.001096
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 1863,
+        "ts_apply_edits": 284
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1233
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            630
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"start_line\": 50, \"end_line\": 70}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            284
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\tp, err := db.CreateProduct(req)\\n\\t\\tif err != nil {\\n\\t\\t\\tc.JSON(http."
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "oumv",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 20.5,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 2,
+        "input_tokens": 4525,
+        "cache_hit_tokens": 2048,
+        "cache_miss_tokens": 2477,
+        "output_tokens": 335,
+        "usd": 0.001181
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 911,
+        "oumv_applyEdit": 903
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            911
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            903
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:8c2e3fd4b0a9bde7ba08a41aa209b244be68ddacc46e5849ac4579d25861e709\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "baseline",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 29.1,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 22279,
+        "cache_hit_tokens": 15104,
+        "cache_miss_tokens": 7175,
+        "output_tokens": 1593,
+        "usd": 0.004747
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 1,
+        "read_file": 3,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3363,
+        "search_files": 1927,
+        "read_file": 12619,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            1927
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"idempotencyKey\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            3214
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"start\": 170, \"end\": 260}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5265
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            4140
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 120, \"end\": 210}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "tokensafe",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 20.4,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 8884,
+        "cache_hit_tokens": 8320,
+        "cache_miss_tokens": 564,
+        "output_tokens": 389,
+        "usd": 0.001163
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 5896,
+        "ts_apply_edits": 294
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1850
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/orders\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            4046
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateOrder\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            294
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\t\\tif strings.HasPrefix(errMsg, \\\"CONFLICT:\\\") {\\n\\t\\t\\t\\tc.JSON(http.Sta"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "oumv",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 26.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 8172,
+        "cache_hit_tokens": 6528,
+        "cache_miss_tokens": 1644,
+        "output_tokens": 440,
+        "usd": 0.001385
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 1228,
+        "oumv_getSource": 2155,
+        "oumv_applyEdit": 351
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            1228
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/orders\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            2155
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateOrder\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            351
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:ea3dc54a2820a66213c08b131d85170ba57af487d808ea4b79d0033274e35e58\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "baseline",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 40.1,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 7,
+        "input_tokens": 44304,
+        "cache_hit_tokens": 35839,
+        "cache_miss_tokens": 8465,
+        "output_tokens": 1866,
+        "usd": 0.006847
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 3,
+        "read_file": 4,
+        "run_command": 1,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3363,
+        "search_files": 4472,
+        "read_file": 14199,
+        "run_command": 324,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            4158
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"api/products\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            5805
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 1, \"end\": 140}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5246
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "search_files",
+            "search_files"
+          ],
+          "result_chars": [
+            168,
+            146
+          ],
+          "tool_args": [
+            "{\"query\": \"func (db *MemoryDB) CreateProduct\", \"path\": \"benchmark/sandboxes\"}",
+            "{\"query\": \"TestGroundTruthOracleVanilla\", \"path\": \"benchmark\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            1502,
+            1646
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"start\": 120, \"end\": 175}",
+            "{\"path\": \"benchmark/benchmark_test.go\", \"start\": 1, \"end\": 40}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "run_command"
+          ],
+          "result_chars": [
+            324
+          ],
+          "tool_args": [
+            "{\"cmd\": \"go test ./benchmark -run TestGroundTruthOracleVanilla -count=1\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 7,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "tokensafe",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 23.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7898,
+        "cache_hit_tokens": 6528,
+        "cache_miss_tokens": 1370,
+        "output_tokens": 399,
+        "usd": 0.001266
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 3964,
+        "ts_apply_edits": 284
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1221
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2743
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateProduct\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            284
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\tp, err := db.CreateProduct(req)\\n\\t\\tif err != nil {\\n\\t\\t\\tc.JSON(http."
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "oumv",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 22.6,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7423,
+        "cache_hit_tokens": 6272,
+        "cache_miss_tokens": 1151,
+        "output_tokens": 494,
+        "usd": 0.001293
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 899,
+        "oumv_getSource": 861,
+        "oumv_applyEdit": 855
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            899
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            861
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateProduct\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            855
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:6e775d4ca74a3113f0262af50dfc1f48b30eb378a53e1238a9d749a3a503b9b0\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "baseline",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 33.0,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 6,
+        "input_tokens": 33800,
+        "cache_hit_tokens": 26112,
+        "cache_miss_tokens": 7688,
+        "output_tokens": 1662,
+        "usd": 0.005732
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 2,
+        "read_file": 3,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3363,
+        "search_files": 4304,
+        "read_file": 12709,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            4158
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"api/products\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "list_files"
+          ],
+          "result_chars": [
+            5805,
+            66
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 1, \"end\": 140}",
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5258
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "search_files"
+          ],
+          "result_chars": [
+            146
+          ],
+          "tool_args": [
+            "{\"query\": \"TestGroundTruthOracleVanilla\", \"path\": \"benchmark\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            1646
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/benchmark_test.go\", \"start\": 1, \"end\": 40}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "tokensafe",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 21.9,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7287,
+        "cache_hit_tokens": 6656,
+        "cache_miss_tokens": 631,
+        "output_tokens": 418,
+        "usd": 0.001096
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 1863,
+        "ts_apply_edits": 284
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1233
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            630
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"start_line\": 50, \"end_line\": 70}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            284
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\tp, err := db.CreateProduct(req)\\n\\t\\tif err != nil {\\n\\t\\t\\tc.JSON(http."
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "oumv",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 18.2,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 2,
+        "input_tokens": 4529,
+        "cache_hit_tokens": 4094,
+        "cache_miss_tokens": 435,
+        "output_tokens": 351,
+        "usd": 0.00079
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 911,
+        "oumv_applyEdit": 903
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            911
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            903
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:8c2e3fd4b0a9bde7ba08a41aa209b244be68ddacc46e5849ac4579d25861e709\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "baseline",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 33.1,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 6,
+        "input_tokens": 34142,
+        "cache_hit_tokens": 26240,
+        "cache_miss_tokens": 7902,
+        "output_tokens": 1736,
+        "usd": 0.00588
+      },
+      "tool_calls": {
+        "list_files": 3,
+        "search_files": 2,
+        "read_file": 3,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 5453,
+        "search_files": 6296,
+        "read_file": 12824,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            1927
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"idempotencyKey\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            2090,
+            3214
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes\", \"depth\": 3}",
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"start\": 170, \"end\": 260}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "search_files",
+            "list_files"
+          ],
+          "result_chars": [
+            4369,
+            66
+          ],
+          "tool_args": [
+            "{\"query\": \"CONFLICT\", \"path\": \"benchmark\"}",
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5265
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            4345
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 120, \"end\": 215}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "tokensafe",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 20.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 8876,
+        "cache_hit_tokens": 7168,
+        "cache_miss_tokens": 1708,
+        "output_tokens": 384,
+        "usd": 0.001385
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 5883,
+        "ts_apply_edits": 294
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1850
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/orders\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            4033
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateOrder\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            294
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\t\\tif strings.HasPrefix(errMsg, \\\"CONFLICT:\\\") {\\n\\t\\t\\t\\tc.JSON(http.Sta"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "oumv",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 23.0,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 8185,
+        "cache_hit_tokens": 7040,
+        "cache_miss_tokens": 1145,
+        "output_tokens": 447,
+        "usd": 0.001294
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 1228,
+        "oumv_getSource": 2155,
+        "oumv_applyEdit": 351
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            1228
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/orders\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            2155
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateOrder\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            351
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:ea3dc54a2820a66213c08b131d85170ba57af487d808ea4b79d0033274e35e58\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "baseline",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 33.7,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 6,
+        "input_tokens": 31415,
+        "cache_hit_tokens": 25983,
+        "cache_miss_tokens": 5432,
+        "output_tokens": 1698,
+        "usd": 0.005153
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 2,
+        "read_file": 4,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3363,
+        "search_files": 4326,
+        "read_file": 12409,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            4158
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"api/products\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            2923
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 80, \"end\": 140}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5246
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "search_files",
+            "read_file"
+          ],
+          "result_chars": [
+            168,
+            2738
+          ],
+          "tool_args": [
+            "{\"query\": \"func (db *MemoryDB) CreateProduct\", \"path\": \"benchmark/sandboxes\"}",
+            "{\"path\": \"benchmark/sandboxes/models.go\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            1502
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"start\": 120, \"end\": 175}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "tokensafe",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 21.0,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7906,
+        "cache_hit_tokens": 6528,
+        "cache_miss_tokens": 1378,
+        "output_tokens": 384,
+        "usd": 0.001251
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 3977,
+        "ts_apply_edits": 294
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1221
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2756
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateProduct\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            294
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\tp, err := db.CreateProduct(req)\\n\\t\\tif err != nil {\\n\\t\\t\\tc.JSON(http."
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "oumv",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 22.2,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7436,
+        "cache_hit_tokens": 6652,
+        "cache_miss_tokens": 784,
+        "output_tokens": 510,
+        "usd": 0.001238
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 899,
+        "oumv_getSource": 861,
+        "oumv_applyEdit": 855
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            899
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            861
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateProduct\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            855
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:6e775d4ca74a3113f0262af50dfc1f48b30eb378a53e1238a9d749a3a503b9b0\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "baseline",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 28.3,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 23080,
+        "cache_hit_tokens": 16896,
+        "cache_miss_tokens": 6184,
+        "output_tokens": 1621,
+        "usd": 0.004636
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 2,
+        "read_file": 2,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3363,
+        "search_files": 4629,
+        "read_file": 9012,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            4158
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"api/products\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            3754
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 60, \"end\": 140}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5258
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "search_files"
+          ],
+          "result_chars": [
+            471
+          ],
+          "tool_args": [
+            "{\"query\": \"NewVanillaApp\", \"path\": \"benchmark\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "tokensafe",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 21.7,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7288,
+        "cache_hit_tokens": 6656,
+        "cache_miss_tokens": 632,
+        "output_tokens": 451,
+        "usd": 0.001133
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 1863,
+        "ts_apply_edits": 284
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1233
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            630
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"start_line\": 50, \"end_line\": 70}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            284
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\tp, err := db.CreateProduct(req)\\n\\t\\tif err != nil {\\n\\t\\t\\tc.JSON(http."
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "oumv",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 21.1,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 2,
+        "input_tokens": 4528,
+        "cache_hit_tokens": 4094,
+        "cache_miss_tokens": 434,
+        "output_tokens": 354,
+        "usd": 0.000793
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 911,
+        "oumv_applyEdit": 903
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            911
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            903
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:8c2e3fd4b0a9bde7ba08a41aa209b244be68ddacc46e5849ac4579d25861e709\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "baseline",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 29.0,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 22279,
+        "cache_hit_tokens": 21248,
+        "cache_miss_tokens": 1031,
+        "output_tokens": 1594,
+        "usd": 0.003519
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 1,
+        "read_file": 3,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3363,
+        "search_files": 1927,
+        "read_file": 12619,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            1927
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"idempotencyKey\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            3214
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"start\": 170, \"end\": 260}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5265
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            4140
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 120, \"end\": 210}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "tokensafe",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 20.1,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 8873,
+        "cache_hit_tokens": 8320,
+        "cache_miss_tokens": 553,
+        "output_tokens": 370,
+        "usd": 0.001139
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 5896,
+        "ts_apply_edits": 294
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1850
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/orders\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            4046
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateOrder\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            294
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\t\\tif strings.HasPrefix(errMsg, \\\"CONFLICT:\\\") {\\n\\t\\t\\t\\tc.JSON(http.Sta"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "oumv",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 24.5,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 8191,
+        "cache_hit_tokens": 7040,
+        "cache_miss_tokens": 1151,
+        "output_tokens": 454,
+        "usd": 0.001303
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 1228,
+        "oumv_getSource": 2155,
+        "oumv_applyEdit": 351
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            1228
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/orders\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            2155
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateOrder\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            351
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:ea3dc54a2820a66213c08b131d85170ba57af487d808ea4b79d0033274e35e58\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "baseline",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 38.3,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 6,
+        "input_tokens": 29779,
+        "cache_hit_tokens": 28159,
+        "cache_miss_tokens": 1620,
+        "output_tokens": 1722,
+        "usd": 0.004303
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 3,
+        "read_file": 3,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3363,
+        "search_files": 4636,
+        "read_file": 9671,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            4158
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"api/products\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            2923
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 80, \"end\": 140}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5246
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "search_files",
+            "search_files"
+          ],
+          "result_chars": [
+            168,
+            310
+          ],
+          "tool_args": [
+            "{\"query\": \"func (db *MemoryDB) CreateProduct\", \"path\": \"benchmark/sandboxes\"}",
+            "{\"query\": \"VALIDATION\", \"path\": \"benchmark/sandboxes\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            1502
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"start\": 120, \"end\": 175}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "tokensafe",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 22.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7894,
+        "cache_hit_tokens": 6528,
+        "cache_miss_tokens": 1366,
+        "output_tokens": 372,
+        "usd": 0.001235
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 3964,
+        "ts_apply_edits": 294
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1221
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2743
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateProduct\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            294
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\tp, err := db.CreateProduct(req)\\n\\t\\tif err != nil {\\n\\t\\t\\tc.JSON(http."
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "oumv",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 25.5,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7423,
+        "cache_hit_tokens": 6524,
+        "cache_miss_tokens": 899,
+        "output_tokens": 483,
+        "usd": 0.001231
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 899,
+        "oumv_getSource": 861,
+        "oumv_applyEdit": 855
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            899
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            861
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateProduct\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            855
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:6e775d4ca74a3113f0262af50dfc1f48b30eb378a53e1238a9d749a3a503b9b0\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "baseline",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 42.4,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 6,
+        "input_tokens": 29882,
+        "cache_hit_tokens": 25216,
+        "cache_miss_tokens": 4666,
+        "output_tokens": 1668,
+        "usd": 0.00486
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 3,
+        "read_file": 3,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3363,
+        "search_files": 4902,
+        "read_file": 9827,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            4158
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"api/products\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            2923
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 80, \"end\": 140}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5258
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "search_files",
+            "search_files"
+          ],
+          "result_chars": [
+            588,
+            156
+          ],
+          "tool_args": [
+            "{\"query\": \"NewVanillaApp\"}",
+            "{\"query\": \"TestGroundTruthOracleVanilla\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            1646
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/benchmark_test.go\", \"start\": 1, \"end\": 40}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "tokensafe",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 25.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 4,
+        "input_tokens": 10409,
+        "cache_hit_tokens": 9600,
+        "cache_miss_tokens": 809,
+        "output_tokens": 371,
+        "usd": 0.001299
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_scoped_search": 1,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 2933,
+        "ts_scoped_search": 344,
+        "ts_apply_edits": 284
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1233
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            344
+          ],
+          "tool_args": [
+            "{\"query\": \"TestGroundTruthOracleVanilla\", \"scope\": \"code\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1700
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/benchmark_test.go\", \"symbol\": \"TestGroundTruthOracleVanilla\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            284
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\tc.JSON(http.StatusOK, p)\\n\\t})\", \"replacement\": \"\\t\\tc.JSON(http.StatusC"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "oumv",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 18.4,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 2,
+        "input_tokens": 4527,
+        "cache_hit_tokens": 4094,
+        "cache_miss_tokens": 433,
+        "output_tokens": 343,
+        "usd": 0.000781
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 911,
+        "oumv_applyEdit": 903
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            911
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            903
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:8c2e3fd4b0a9bde7ba08a41aa209b244be68ddacc46e5849ac4579d25861e709\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "baseline",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 31.7,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 22279,
+        "cache_hit_tokens": 21248,
+        "cache_miss_tokens": 1031,
+        "output_tokens": 1597,
+        "usd": 0.003522
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 1,
+        "read_file": 3,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3363,
+        "search_files": 1927,
+        "read_file": 12619,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            1927
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"idempotencyKey\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            3214
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"start\": 170, \"end\": 260}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5265
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            4140
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 120, \"end\": 210}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "tokensafe",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 20.4,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 8878,
+        "cache_hit_tokens": 8320,
+        "cache_miss_tokens": 558,
+        "output_tokens": 386,
+        "usd": 0.001158
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 5883,
+        "ts_apply_edits": 294
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1850
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/orders\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            4033
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateOrder\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            294
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\t\\tif strings.HasPrefix(errMsg, \\\"CONFLICT:\\\") {\\n\\t\\t\\t\\tc.JSON(http.Sta"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "oumv",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 22.2,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 8175,
+        "cache_hit_tokens": 7040,
+        "cache_miss_tokens": 1135,
+        "output_tokens": 447,
+        "usd": 0.001291
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 1228,
+        "oumv_getSource": 2155,
+        "oumv_applyEdit": 351
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            1228
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/orders\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            2155
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateOrder\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            351
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:ea3dc54a2820a66213c08b131d85170ba57af487d808ea4b79d0033274e35e58\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "baseline",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 40.6,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 7,
+        "input_tokens": 38933,
+        "cache_hit_tokens": 36479,
+        "cache_miss_tokens": 2454,
+        "output_tokens": 1867,
+        "usd": 0.00527
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 3,
+        "read_file": 4,
+        "run_command": 1,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3363,
+        "search_files": 4472,
+        "read_file": 11317,
+        "run_command": 324,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            4158
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"api/products\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            2923
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 80, \"end\": 140}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5246
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "search_files",
+            "search_files"
+          ],
+          "result_chars": [
+            168,
+            146
+          ],
+          "tool_args": [
+            "{\"query\": \"func (db *MemoryDB) CreateProduct\", \"path\": \"benchmark/sandboxes\"}",
+            "{\"query\": \"TestGroundTruthOracleVanilla\", \"path\": \"benchmark\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            1502,
+            1646
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"start\": 120, \"end\": 175}",
+            "{\"path\": \"benchmark/benchmark_test.go\", \"start\": 1, \"end\": 40}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "run_command"
+          ],
+          "result_chars": [
+            324
+          ],
+          "tool_args": [
+            "{\"cmd\": \"go test ./benchmark -run TestGroundTruthOracleVanilla -count=1\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 7,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "tokensafe",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 21.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7896,
+        "cache_hit_tokens": 6528,
+        "cache_miss_tokens": 1368,
+        "output_tokens": 392,
+        "usd": 0.001258
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 3964,
+        "ts_apply_edits": 284
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1221
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2743
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateProduct\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            284
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\tp, err := db.CreateProduct(req)\\n\\t\\tif err != nil {\\n\\t\\t\\tc.JSON(http."
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "oumv",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 21.7,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7424,
+        "cache_hit_tokens": 6652,
+        "cache_miss_tokens": 772,
+        "output_tokens": 518,
+        "usd": 0.001244
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 899,
+        "oumv_getSource": 861,
+        "oumv_applyEdit": 855
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            899
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            861
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateProduct\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            855
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:6e775d4ca74a3113f0262af50dfc1f48b30eb378a53e1238a9d749a3a503b9b0\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "baseline",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 28.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 23085,
+        "cache_hit_tokens": 18944,
+        "cache_miss_tokens": 4141,
+        "output_tokens": 1616,
+        "usd": 0.004222
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 2,
+        "read_file": 2,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3363,
+        "search_files": 4629,
+        "read_file": 9012,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            4158
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"api/products\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            3754
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 60, \"end\": 140}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5258
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "search_files"
+          ],
+          "result_chars": [
+            471
+          ],
+          "tool_args": [
+            "{\"query\": \"NewVanillaApp\", \"path\": \"benchmark\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "tokensafe",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 25.0,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7288,
+        "cache_hit_tokens": 6656,
+        "cache_miss_tokens": 632,
+        "output_tokens": 453,
+        "usd": 0.001135
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 1863,
+        "ts_apply_edits": 284
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1233
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            630
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"start_line\": 50, \"end_line\": 70}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            284
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\tp, err := db.CreateProduct(req)\\n\\t\\tif err != nil {\\n\\t\\t\\tc.JSON(http."
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "oumv",
+      "task": "product-create-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC02_CREATE_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 18.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 2,
+        "input_tokens": 4528,
+        "cache_hit_tokens": 4094,
+        "cache_miss_tokens": 434,
+        "output_tokens": 354,
+        "usd": 0.000793
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 911,
+        "oumv_applyEdit": 903
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            911
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC02_CREATE_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            903
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:8c2e3fd4b0a9bde7ba08a41aa209b244be68ddacc46e5849ac4579d25861e709\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "baseline",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 42.6,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 8,
+        "input_tokens": 65112,
+        "cache_hit_tokens": 52736,
+        "cache_miss_tokens": 12376,
+        "output_tokens": 1974,
+        "usd": 0.009204
+      },
+      "tool_calls": {
+        "list_files": 3,
+        "search_files": 3,
+        "read_file": 5,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 5453,
+        "search_files": 6442,
+        "read_file": 19932,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            1927
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"idempotencyKey\", \"max_hits\": 60}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            2090,
+            5907
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes\", \"depth\": 3}",
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 100, \"end\": 230}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            3214
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"start\": 170, \"end\": 260}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5265
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file",
+            "search_files"
+          ],
+          "result_chars": [
+            3900,
+            4369
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 1, \"end\": 99}",
+            "{\"query\": \"CONFLICT\", \"path\": \"benchmark\", \"max_hits\": 40}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "search_files"
+          ],
+          "result_chars": [
+            146
+          ],
+          "tool_args": [
+            "{\"query\": \"TestGroundTruthOracleVanilla\", \"path\": \"benchmark\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 7,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            1646
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/benchmark_test.go\", \"start\": 1, \"end\": 40}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 8,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "tokensafe",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 22.0,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 9025,
+        "cache_hit_tokens": 7168,
+        "cache_miss_tokens": 1857,
+        "output_tokens": 447,
+        "usd": 0.001495
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_scoped_search": 1,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 5883,
+        "ts_scoped_search": 344,
+        "ts_apply_edits": 284
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1850
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/orders\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            4033,
+            344
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateOrder\"}",
+            "{\"query\": \"TestGroundTruthOracleVanilla\", \"scope\": \"code\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            284
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\t\\tif strings.HasPrefix(errMsg, \\\"CONFLICT:\\\") {\\n\\t\\t\\t\\tc.JSON(http.Sta"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "oumv",
+      "task": "order-conflict-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 22.4,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 8181,
+        "cache_hit_tokens": 7040,
+        "cache_miss_tokens": 1141,
+        "output_tokens": 454,
+        "usd": 0.0013
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 1228,
+        "oumv_getSource": 2155,
+        "oumv_applyEdit": 351
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            1228
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/orders\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            2155
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateOrder\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC06_REJECT_DUPLICATE_IDEMPOTENCY"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            351
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:ea3dc54a2820a66213c08b131d85170ba57af487d808ea4b79d0033274e35e58\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "baseline",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 42.4,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 7,
+        "input_tokens": 38936,
+        "cache_hit_tokens": 36479,
+        "cache_miss_tokens": 2457,
+        "output_tokens": 1871,
+        "usd": 0.005275
+      },
+      "tool_calls": {
+        "list_files": 2,
+        "search_files": 3,
+        "read_file": 4,
+        "run_command": 1,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 3363,
+        "search_files": 4472,
+        "read_file": 11317,
+        "run_command": 324,
+        "write_file": 77
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            3297,
+            4158
+          ],
+          "tool_args": [
+            "{\"path\": \".\", \"depth\": 3}",
+            "{\"query\": \"api/products\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "list_files",
+            "read_file"
+          ],
+          "result_chars": [
+            66,
+            2923
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin\", \"depth\": 2}",
+            "{\"path\": \"benchmark/oracle/oracle.go\", \"start\": 80, \"end\": 140}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5246
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "search_files",
+            "search_files"
+          ],
+          "result_chars": [
+            168,
+            146
+          ],
+          "tool_args": [
+            "{\"query\": \"func (db *MemoryDB) CreateProduct\", \"path\": \"benchmark/sandboxes\"}",
+            "{\"query\": \"TestGroundTruthOracleVanilla\", \"path\": \"benchmark\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            1502,
+            1646
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"start\": 120, \"end\": 175}",
+            "{\"path\": \"benchmark/benchmark_test.go\", \"start\": 1, \"end\": 40}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "run_command"
+          ],
+          "result_chars": [
+            324
+          ],
+          "tool_args": [
+            "{\"cmd\": \"go test ./benchmark -run TestGroundTruthOracleVanilla -count=1\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 7,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            77
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"content\": \"package vanilla_gin\\n\\nimport (\\n\\t\\\"net/http\\\"\\n\\t\\\"strconv\\\"\\n\\t\\\"strings\\\"\\n\\n\\t\\\"github.com/g"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "tokensafe",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 21.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7904,
+        "cache_hit_tokens": 7296,
+        "cache_miss_tokens": 608,
+        "output_tokens": 378,
+        "usd": 0.001091
+      },
+      "tool_calls": {
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_smart_read_file": 3977,
+        "ts_apply_edits": 294
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1221
+          ],
+          "tool_args": [
+            "{\"endpoint\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2756
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateProduct\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            294
+          ],
+          "tool_args": [
+            "{\"edits\": [{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"hunks\": [{\"target\": \"\\t\\tp, err := db.CreateProduct(req)\\n\\t\\tif err != nil {\\n\\t\\t\\tc.JSON(http."
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "oumv",
+      "task": "product-validation-status",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC03_REJECT_INVALID_PRODUCT"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 24.3,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7430,
+        "cache_hit_tokens": 6652,
+        "cache_miss_tokens": 778,
+        "output_tokens": 513,
+        "usd": 0.00124
+      },
+      "tool_calls": {
+        "oumv_observe": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "oumv_observe": 899,
+        "oumv_getSource": 861,
+        "oumv_applyEdit": 855
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "oumv_observe"
+          ],
+          "result_chars": [
+            899
+          ],
+          "tool_args": [
+            "{\"level\": \"L3\", \"target\": \"POST /api/products\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            861
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/memory_db.go\", \"symbol\": \"CreateProduct\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC03_REJECT_INVALID_PRODUCT"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            855
+          ],
+          "tool_args": [
+            "{\"path\": \"benchmark/sandboxes/vanilla_gin/app.go\", \"expectedVersion\": \"sha256:6e775d4ca74a3113f0262af50dfc1f48b30eb378a53e1238a9d749a3a503b9b0\", \"mode\": \"patch\""
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    }
+  ],
+  "provenance": {
+    "prompt_sha256": {
+      "product-create-status": "89c02c8a82305554a14b01d08058bd5d3c64708239b2fca7cc43e889014721c4",
+      "order-conflict-status": "80bab06318391b42054006cee46c3af3e3749873be88c74c37310bfa9def70ed",
+      "product-validation-status": "8e0d8a9c727aa288ec79d8e90e99b576eaad89190578303bf3b23c74f779c41e"
+    },
+    "system_sha256": {
+      "baseline": "5117aa48437f7786d47f695253a7102dace6b913c4c85dfcd82794043d18a121",
+      "tokensafe": "483ae36d0b0a48059504364d02ecd2f3810997122149926300ab833a774ae8eb",
+      "oumv": "6684526119e6ba74f6cda0acb2a6f5f46afa7de705003729de2fd6232b543271"
+    },
+    "harness_commit": "6ec018c1ff52d7fade658486627ed21193fc4479",
+    "harness_dirty": false,
+    "price_snapshot": "2026-11-26"
+  },
+  "generated_at": "2026-11-28T23:20:03Z"
+}

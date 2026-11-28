@@ -1,0 +1,6486 @@
+{
+  "target": "react",
+  "tasks": [
+    "search-filter",
+    "optimistic-rollback",
+    "saving-indicator"
+  ],
+  "arms": [
+    "baseline",
+    "tokensafe",
+    "oumv"
+  ],
+  "runs": 5,
+  "model": "deepseek-chat",
+  "budget_usd": 5.0,
+  "spent_usd": 0.098796,
+  "aborted": null,
+  "results": [
+    {
+      "arm": "baseline",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 15.7,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 4,
+        "input_tokens": 11782,
+        "cache_hit_tokens": 10112,
+        "cache_miss_tokens": 1670,
+        "output_tokens": 1471,
+        "usd": 0.002777
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 1,
+        "read_file": 3,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 456,
+        "read_file": 13483,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            456
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 4}",
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5194,
+            4943
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "tokensafe",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 26.0,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 14262,
+        "cache_hit_tokens": 13056,
+        "cache_miss_tokens": 1206,
+        "output_tokens": 620,
+        "usd": 0.001922
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 3,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1579,
+        "ts_smart_read_file": 4031,
+        "ts_apply_edits": 202
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            494,
+            1085
+          ],
+          "tool_args": [
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}",
+            "{\"query\": \"filter\", \"path\": \"sandboxes/react-task-manager/src\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2454
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"selectFilteredTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            746
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 95, \"end_line\": 115}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            831
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 115, \"end_line\": 140}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            202
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    if (state.filterPriority !== 'All' && task.priority !== state.filterPriority) re"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "oumv",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 13.3,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 12767,
+        "cache_hit_tokens": 11775,
+        "cache_miss_tokens": 992,
+        "output_tokens": 610,
+        "usd": 0.001763
+      },
+      "tool_calls": {
+        "search_files": 1,
+        "list_files": 1,
+        "oumv_getSource": 3,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "search_files": 456,
+        "list_files": 118,
+        "oumv_getSource": 5211,
+        "oumv_applyEdit": 244
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "search_files",
+            "list_files"
+          ],
+          "result_chars": [
+            456,
+            118
+          ],
+          "tool_args": [
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}",
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            94
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"getVisibleTasks\"}"
+          ],
+          "error_codes": [
+            "-32009"
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            4483
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            634
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"selectFilteredTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:6258c80beb2fedc13080cb44d4aca849f95891f2cf62bfd604687aeed0d89231\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "baseline",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 15.4,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 17981,
+        "cache_hit_tokens": 17024,
+        "cache_miss_tokens": 957,
+        "output_tokens": 1601,
+        "usd": 0.003211
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 2,
+        "read_file": 4,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 751,
+        "read_file": 15876,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            584
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 4}",
+            "{\"query\": \"optimistic\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5387,
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "search_files",
+            "read_file"
+          ],
+          "result_chars": [
+            167,
+            4943
+          ],
+          "tool_args": [
+            "{\"query\": \"optimisticToggleTask\", \"path\": \"src\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            2200
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle/task-manager-oracle.ts\", \"start\": 290, \"end\": 345}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "tokensafe",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 16.0,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 14958,
+        "cache_hit_tokens": 12795,
+        "cache_miss_tokens": 2163,
+        "output_tokens": 532,
+        "usd": 0.002065
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 3,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1615,
+        "ts_smart_read_file": 5367,
+        "ts_apply_edits": 202
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            568,
+            1047
+          ],
+          "tool_args": [
+            "{\"query\": \"optimistic\"}",
+            "{\"query\": \"toggle\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2755
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"optimisticToggleTask\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1789
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\", \"start_line\": 30, \"end_line\": 75}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            823
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 100, \"end_line\": 125}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            202
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    } catch (err: any) {\\n      this.set({ errorMessage: err?.message || 'Optimistic"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "oumv",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 39.1,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 6,
+        "input_tokens": 16027,
+        "cache_hit_tokens": 14080,
+        "cache_miss_tokens": 1947,
+        "output_tokens": 1051,
+        "usd": 0.002667
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 1,
+        "oumv_getSource": 2,
+        "read_file": 2,
+        "oumv_applyEdit": 2
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 584,
+        "oumv_getSource": 1194,
+        "read_file": 1598,
+        "oumv_applyEdit": 516
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            584
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}",
+            "{\"query\": \"optimistic\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            829
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"optimisticToggleTask\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_getSource",
+            "read_file"
+          ],
+          "result_chars": [
+            365,
+            1193
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"set\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\", \"start\": 45, \"end\": 75}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            272
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:cb17de6608b9f82386cfe9b7fc6cb0b25a211fbc003cee70f2fcaae9fb746a2c\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            "-32009"
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            405
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start\": 114, \"end\": 124}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"expectedVersion\": \"sha256:cb17de6608b9f82386cfe9b7fc6cb0b25a211fbc003cee70f2fcaae9fb746a2c\", \"hunks\": [{\"endLine\": 121, \"replacement\": \"    } catch (err: any)"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "baseline",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 19.3,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 4,
+        "input_tokens": 12614,
+        "cache_hit_tokens": 11008,
+        "cache_miss_tokens": 1606,
+        "output_tokens": 1481,
+        "usd": 0.002833
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 1,
+        "read_file": 3,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 1231,
+        "read_file": 13792,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            1231
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 4}",
+            "{\"query\": \"isSaving\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5503,
+            4943
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "tokensafe",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 10.6,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 6446,
+        "cache_hit_tokens": 5504,
+        "cache_miss_tokens": 942,
+        "output_tokens": 388,
+        "usd": 0.001066
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 1,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1222,
+        "ts_smart_read_file": 1029,
+        "ts_apply_edits": 202
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            988,
+            234
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\"}",
+            "{\"query\": \"setIsSaving\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1029
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 70, \"end_line\": 105}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            202
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    this.set({ errorMessage: null, successMessage: null });\\n    try {\\n      await "
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "oumv",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 8.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 6273,
+        "cache_hit_tokens": 5120,
+        "cache_miss_tokens": 1153,
+        "output_tokens": 435,
+        "usd": 0.001148
+      },
+      "tool_calls": {
+        "search_files": 1,
+        "list_files": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "search_files": 1231,
+        "list_files": 118,
+        "oumv_getSource": 628,
+        "oumv_applyEdit": 244
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "search_files",
+            "list_files"
+          ],
+          "result_chars": [
+            1231,
+            118
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\"}",
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            628
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"saveTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:5739bcfb3d118a241a1dd1ceaa9a705160f4e05c01bf90a07ef6b34136d5a398\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 1
+    },
+    {
+      "arm": "baseline",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 17.3,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 6,
+        "input_tokens": 25809,
+        "cache_hit_tokens": 22528,
+        "cache_miss_tokens": 3281,
+        "output_tokens": 1681,
+        "usd": 0.004312
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 2,
+        "read_file": 5,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 1937,
+        "read_file": 19714,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            456
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 4}",
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5194,
+            4943
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "search_files"
+          ],
+          "result_chars": [
+            1481
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle\", \"query\": \"search\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            4968,
+            1263
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle/task-manager-oracle.ts\", \"start\": 130, \"end\": 225}",
+            "{\"path\": \"src/oracle/mock-api.ts\", \"start\": 1, \"end\": 40}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "tokensafe",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 16.2,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 14262,
+        "cache_hit_tokens": 13184,
+        "cache_miss_tokens": 1078,
+        "output_tokens": 609,
+        "usd": 0.001884
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 3,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1579,
+        "ts_smart_read_file": 4031,
+        "ts_apply_edits": 202
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            494,
+            1085
+          ],
+          "tool_args": [
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}",
+            "{\"query\": \"filter\", \"path\": \"sandboxes/react-task-manager/src\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2454
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"selectFilteredTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            746
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 95, \"end_line\": 115}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            831
+          ],
+          "tool_args": [
+            "{\"end_line\": 140, \"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 115}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            202
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    if (state.filterPriority !== 'All' && task.priority !== state.filterPriority) re"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "oumv",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 16.1,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 4,
+        "input_tokens": 9059,
+        "cache_hit_tokens": 8319,
+        "cache_miss_tokens": 740,
+        "output_tokens": 543,
+        "usd": 0.001379
+      },
+      "tool_calls": {
+        "search_files": 1,
+        "list_files": 1,
+        "oumv_getSource": 2,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "search_files": 456,
+        "list_files": 118,
+        "oumv_getSource": 4577,
+        "oumv_applyEdit": 244
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "search_files",
+            "list_files"
+          ],
+          "result_chars": [
+            456,
+            118
+          ],
+          "tool_args": [
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}",
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            94
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"getVisibleTasks\"}"
+          ],
+          "error_codes": [
+            "-32009"
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            4483
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:6258c80beb2fedc13080cb44d4aca849f95891f2cf62bfd604687aeed0d89231\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "baseline",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 21.5,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 17981,
+        "cache_hit_tokens": 17024,
+        "cache_miss_tokens": 957,
+        "output_tokens": 1595,
+        "usd": 0.003205
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 2,
+        "read_file": 4,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 751,
+        "read_file": 15876,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            584
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 4}",
+            "{\"query\": \"optimistic\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5387,
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "search_files",
+            "read_file"
+          ],
+          "result_chars": [
+            167,
+            4943
+          ],
+          "tool_args": [
+            "{\"query\": \"optimisticToggleTask\", \"path\": \"src\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            2200
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle/task-manager-oracle.ts\", \"start\": 290, \"end\": 345}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "tokensafe",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 20.4,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 15314,
+        "cache_hit_tokens": 13819,
+        "cache_miss_tokens": 1495,
+        "output_tokens": 532,
+        "usd": 0.001956
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 3,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1615,
+        "ts_smart_read_file": 6535,
+        "ts_apply_edits": 202
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            568,
+            1047
+          ],
+          "tool_args": [
+            "{\"query\": \"optimistic\"}",
+            "{\"query\": \"toggle\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2755
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"optimisticToggleTask\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1789
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\", \"start_line\": 30, \"end_line\": 75}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1991
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 60, \"end_line\": 125}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            202
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    } catch (err: any) {\\n      this.set({ errorMessage: err?.message || 'Optimistic"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "oumv",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 16.3,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 11495,
+        "cache_hit_tokens": 10624,
+        "cache_miss_tokens": 871,
+        "output_tokens": 877,
+        "usd": 0.001944
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 1,
+        "oumv_getSource": 2,
+        "oumv_applyEdit": 2
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 584,
+        "oumv_getSource": 1194,
+        "oumv_applyEdit": 516
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            584
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}",
+            "{\"query\": \"optimistic\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            829
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"optimisticToggleTask\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            365
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"set\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            272
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:cb17de6608b9f82386cfe9b7fc6cb0b25a211fbc003cee70f2fcaae9fb746a2c\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            "-32009"
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"expectedVersion\": \"sha256:cb17de6608b9f82386cfe9b7fc6cb0b25a211fbc003cee70f2fcaae9fb746a2c\", \"hunks\": [{\"endLine\": 121, \"replacement\": \"    } catch (err: any)"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "baseline",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 18.7,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 18762,
+        "cache_hit_tokens": 15616,
+        "cache_miss_tokens": 3146,
+        "output_tokens": 1647,
+        "usd": 0.003754
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 2,
+        "read_file": 4,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 342,
+        "search_files": 2352,
+        "read_file": 15746,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            342,
+            1231
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes\", \"depth\": 4}",
+            "{\"query\": \"isSaving\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5503,
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "search_files",
+            "read_file"
+          ],
+          "result_chars": [
+            1121,
+            1799
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\", \"path\": \"src\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\", \"start\": 60, \"end\": 100}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5098
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle/task-manager-oracle.ts\", \"start\": 210, \"end\": 310}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "tokensafe",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 12.9,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 4,
+        "input_tokens": 9983,
+        "cache_hit_tokens": 8576,
+        "cache_miss_tokens": 1407,
+        "output_tokens": 469,
+        "usd": 0.001496
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1222,
+        "ts_smart_read_file": 2770,
+        "ts_apply_edits": 202
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            988,
+            234
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\", \"path\": \"sandboxes\"}",
+            "{\"query\": \"setIsSaving\", \"path\": \"sandboxes\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2293
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"saveTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            477
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 88, \"end_line\": 100}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            202
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    this.set({ errorMessage: null, successMessage: null });\\n    try {\\n      await "
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "oumv",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 9.1,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 6273,
+        "cache_hit_tokens": 5632,
+        "cache_miss_tokens": 641,
+        "output_tokens": 435,
+        "usd": 0.001046
+      },
+      "tool_calls": {
+        "search_files": 1,
+        "list_files": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "search_files": 1231,
+        "list_files": 118,
+        "oumv_getSource": 628,
+        "oumv_applyEdit": 244
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "search_files",
+            "list_files"
+          ],
+          "result_chars": [
+            1231,
+            118
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\"}",
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            628
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"saveTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:5739bcfb3d118a241a1dd1ceaa9a705160f4e05c01bf90a07ef6b34136d5a398\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 2
+    },
+    {
+      "arm": "baseline",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 26.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 6,
+        "input_tokens": 25809,
+        "cache_hit_tokens": 24576,
+        "cache_miss_tokens": 1233,
+        "output_tokens": 1680,
+        "usd": 0.003901
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 2,
+        "read_file": 5,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 1937,
+        "read_file": 19714,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            456
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 4}",
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5194,
+            4943
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "search_files"
+          ],
+          "result_chars": [
+            1481
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle\", \"query\": \"search\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            4968,
+            1263
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle/task-manager-oracle.ts\", \"start\": 130, \"end\": 225}",
+            "{\"path\": \"src/oracle/mock-api.ts\", \"start\": 1, \"end\": 40}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "tokensafe",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 18.9,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 14243,
+        "cache_hit_tokens": 13056,
+        "cache_miss_tokens": 1187,
+        "output_tokens": 633,
+        "usd": 0.001931
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 3,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1579,
+        "ts_smart_read_file": 3986,
+        "ts_apply_edits": 201
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            494,
+            1085
+          ],
+          "tool_args": [
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}",
+            "{\"query\": \"filter\", \"path\": \"sandboxes/react-task-manager/src\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2441
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"selectFilteredTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            746
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 95, \"end_line\": 115}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            799
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 116, \"end_line\": 140}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            201
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    if (state.filterPriority !== 'All' && task.priority !== state.filterPriority) re"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "oumv",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 13.7,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 4,
+        "input_tokens": 9059,
+        "cache_hit_tokens": 8319,
+        "cache_miss_tokens": 740,
+        "output_tokens": 543,
+        "usd": 0.001379
+      },
+      "tool_calls": {
+        "search_files": 1,
+        "list_files": 1,
+        "oumv_getSource": 2,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "search_files": 456,
+        "list_files": 118,
+        "oumv_getSource": 4577,
+        "oumv_applyEdit": 244
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "search_files",
+            "list_files"
+          ],
+          "result_chars": [
+            456,
+            118
+          ],
+          "tool_args": [
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}",
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            94
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"getVisibleTasks\"}"
+          ],
+          "error_codes": [
+            "-32009"
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            4483
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:6258c80beb2fedc13080cb44d4aca849f95891f2cf62bfd604687aeed0d89231\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "baseline",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 13.9,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 17981,
+        "cache_hit_tokens": 17024,
+        "cache_miss_tokens": 957,
+        "output_tokens": 1605,
+        "usd": 0.003216
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 2,
+        "read_file": 4,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 751,
+        "read_file": 15876,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            584
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 4}",
+            "{\"query\": \"optimistic\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5387,
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "search_files",
+            "read_file"
+          ],
+          "result_chars": [
+            167,
+            4943
+          ],
+          "tool_args": [
+            "{\"query\": \"optimisticToggleTask\", \"path\": \"src\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            2200
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle/task-manager-oracle.ts\", \"start\": 290, \"end\": 345}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "tokensafe",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 17.1,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 6,
+        "input_tokens": 20483,
+        "cache_hit_tokens": 18299,
+        "cache_miss_tokens": 2184,
+        "output_tokens": 579,
+        "usd": 0.002508
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 4,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1615,
+        "ts_smart_read_file": 9130,
+        "ts_apply_edits": 202
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            568,
+            1047
+          ],
+          "tool_args": [
+            "{\"query\": \"optimistic\"}",
+            "{\"query\": \"toggle\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2755
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"optimisticToggleTask\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1789
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\", \"start_line\": 30, \"end_line\": 75}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2309
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"saveTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2277
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"retrySave\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            202
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    } catch (err: any) {\\n      this.set({ errorMessage: err?.message || 'Optimistic"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "oumv",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 13.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 12175,
+        "cache_hit_tokens": 10752,
+        "cache_miss_tokens": 1423,
+        "output_tokens": 888,
+        "usd": 0.002114
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 1,
+        "oumv_getSource": 1,
+        "read_file": 1,
+        "oumv_applyEdit": 2
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 584,
+        "oumv_getSource": 829,
+        "read_file": 1535,
+        "oumv_applyEdit": 516
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            584
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}",
+            "{\"query\": \"optimistic\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            829
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"optimisticToggleTask\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            1535
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\", \"start\": 40, \"end\": 80}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            272
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:cb17de6608b9f82386cfe9b7fc6cb0b25a211fbc003cee70f2fcaae9fb746a2c\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            "-32009"
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"expectedVersion\": \"sha256:cb17de6608b9f82386cfe9b7fc6cb0b25a211fbc003cee70f2fcaae9fb746a2c\", \"hunks\": [{\"endLine\": 121, \"replacement\": \"    } catch (err: any)"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "baseline",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 13.5,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 20832,
+        "cache_hit_tokens": 19840,
+        "cache_miss_tokens": 992,
+        "output_tokens": 1614,
+        "usd": 0.003432
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 2,
+        "read_file": 4,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 342,
+        "search_files": 2352,
+        "read_file": 19792,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            342,
+            1231
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes\", \"depth\": 4}",
+            "{\"query\": \"isSaving\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5503,
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "search_files",
+            "read_file"
+          ],
+          "result_chars": [
+            1121,
+            4943
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\", \"path\": \"src\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            6000
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle/task-manager-oracle.ts\", \"start\": 200, \"end\": 320}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "tokensafe",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 9.6,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 6590,
+        "cache_hit_tokens": 5504,
+        "cache_miss_tokens": 1086,
+        "output_tokens": 386,
+        "usd": 0.001103
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 1,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1222,
+        "ts_smart_read_file": 1528,
+        "ts_apply_edits": 201
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            988,
+            234
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\"}",
+            "{\"query\": \"setIsSaving\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1528
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 60, \"end_line\": 110}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            201
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    this.set({ errorMessage: null, successMessage: null });\\n    try {\\n      await "
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "oumv",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 7.6,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 6273,
+        "cache_hit_tokens": 5632,
+        "cache_miss_tokens": 641,
+        "output_tokens": 400,
+        "usd": 0.001007
+      },
+      "tool_calls": {
+        "search_files": 1,
+        "list_files": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "search_files": 1231,
+        "list_files": 118,
+        "oumv_getSource": 628,
+        "oumv_applyEdit": 244
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "search_files",
+            "list_files"
+          ],
+          "result_chars": [
+            1231,
+            118
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\"}",
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            628
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"saveTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:5739bcfb3d118a241a1dd1ceaa9a705160f4e05c01bf90a07ef6b34136d5a398\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 3
+    },
+    {
+      "arm": "baseline",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 11.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 4,
+        "input_tokens": 11782,
+        "cache_hit_tokens": 11008,
+        "cache_miss_tokens": 774,
+        "output_tokens": 1474,
+        "usd": 0.002601
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 1,
+        "read_file": 3,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 456,
+        "read_file": 13483,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            456
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 4}",
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5194,
+            4943
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "tokensafe",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 13.6,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 14247,
+        "cache_hit_tokens": 13056,
+        "cache_miss_tokens": 1191,
+        "output_tokens": 620,
+        "usd": 0.001917
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 3,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1579,
+        "ts_smart_read_file": 4018,
+        "ts_apply_edits": 201
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            494,
+            1085
+          ],
+          "tool_args": [
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}",
+            "{\"query\": \"filter\", \"path\": \"sandboxes/react-task-manager/src\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2441
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"selectFilteredTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            746
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 95, \"end_line\": 115}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            831
+          ],
+          "tool_args": [
+            "{\"end_line\": 140, \"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 115}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            201
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    if (state.filterPriority !== 'All' && task.priority !== state.filterPriority) re"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "oumv",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 10.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 4,
+        "input_tokens": 9059,
+        "cache_hit_tokens": 8319,
+        "cache_miss_tokens": 740,
+        "output_tokens": 542,
+        "usd": 0.001378
+      },
+      "tool_calls": {
+        "search_files": 1,
+        "list_files": 1,
+        "oumv_getSource": 2,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "search_files": 456,
+        "list_files": 118,
+        "oumv_getSource": 4577,
+        "oumv_applyEdit": 244
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "search_files",
+            "list_files"
+          ],
+          "result_chars": [
+            456,
+            118
+          ],
+          "tool_args": [
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}",
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            94
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"getVisibleTasks\"}"
+          ],
+          "error_codes": [
+            "-32009"
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            4483
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:6258c80beb2fedc13080cb44d4aca849f95891f2cf62bfd604687aeed0d89231\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "baseline",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 16.3,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 17981,
+        "cache_hit_tokens": 17024,
+        "cache_miss_tokens": 957,
+        "output_tokens": 1590,
+        "usd": 0.003199
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 2,
+        "read_file": 4,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 751,
+        "read_file": 15876,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            584
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 4}",
+            "{\"query\": \"optimistic\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5387,
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "search_files",
+            "read_file"
+          ],
+          "result_chars": [
+            167,
+            4943
+          ],
+          "tool_args": [
+            "{\"query\": \"optimisticToggleTask\", \"path\": \"src\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            2200
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle/task-manager-oracle.ts\", \"start\": 290, \"end\": 345}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "tokensafe",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 12.0,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 4,
+        "input_tokens": 9956,
+        "cache_hit_tokens": 9088,
+        "cache_miss_tokens": 868,
+        "output_tokens": 493,
+        "usd": 0.001413
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 856,
+        "ts_smart_read_file": 3565,
+        "ts_apply_edits": 202
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            369,
+            487
+          ],
+          "tool_args": [
+            "{\"query\": \"optimistic\", \"path\": \"sandboxes/react-task-manager/src\"}",
+            "{\"query\": \"toggle\", \"path\": \"sandboxes/react-task-manager/src\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2742
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"optimisticToggleTask\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            823
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 100, \"end_line\": 125}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            202
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    } catch (err: any) {\\n      this.set({ errorMessage: err?.message || 'Optimistic"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "oumv",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 14.6,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 11934,
+        "cache_hit_tokens": 10752,
+        "cache_miss_tokens": 1182,
+        "output_tokens": 938,
+        "usd": 0.002104
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 2,
+        "oumv_getSource": 2,
+        "oumv_applyEdit": 2
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 1101,
+        "oumv_getSource": 1194,
+        "oumv_applyEdit": 516
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            584
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}",
+            "{\"query\": \"optimistic\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            829
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"optimisticToggleTask\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_getSource",
+            "search_files"
+          ],
+          "result_chars": [
+            365,
+            517
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"set\"}",
+            "{\"query\": \"errorMessage\", \"path\": \"sandboxes/react-task-manager/src\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            272
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:cb17de6608b9f82386cfe9b7fc6cb0b25a211fbc003cee70f2fcaae9fb746a2c\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            "-32009"
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"expectedVersion\": \"sha256:cb17de6608b9f82386cfe9b7fc6cb0b25a211fbc003cee70f2fcaae9fb746a2c\", \"mode\": \"patch\", \"hunks\": [{\"endLine\": 121, \"replacement\": \"    }"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "baseline",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 21.3,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 18762,
+        "cache_hit_tokens": 17792,
+        "cache_miss_tokens": 970,
+        "output_tokens": 1647,
+        "usd": 0.003319
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 2,
+        "read_file": 4,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 342,
+        "search_files": 2352,
+        "read_file": 15746,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            342,
+            1231
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes\", \"depth\": 4}",
+            "{\"query\": \"isSaving\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5503,
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "search_files",
+            "read_file"
+          ],
+          "result_chars": [
+            1121,
+            1799
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\", \"path\": \"src\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\", \"start\": 60, \"end\": 100}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            5098
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle/task-manager-oracle.ts\", \"start\": 210, \"end\": 310}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "tokensafe",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 10.4,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 7530,
+        "cache_hit_tokens": 5632,
+        "cache_miss_tokens": 1898,
+        "output_tokens": 334,
+        "usd": 0.001274
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 1,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 2340,
+        "ts_smart_read_file": 2293,
+        "ts_apply_edits": 202
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            988,
+            1352
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\"}",
+            "{\"query\": \"Save\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2293
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"saveTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            202
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    this.set({ errorMessage: null, successMessage: null });\\n    try {\\n      await "
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "oumv",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 17.0,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 6273,
+        "cache_hit_tokens": 5632,
+        "cache_miss_tokens": 641,
+        "output_tokens": 436,
+        "usd": 0.001047
+      },
+      "tool_calls": {
+        "search_files": 1,
+        "list_files": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "search_files": 1231,
+        "list_files": 118,
+        "oumv_getSource": 628,
+        "oumv_applyEdit": 244
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "search_files",
+            "list_files"
+          ],
+          "result_chars": [
+            1231,
+            118
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\"}",
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            628
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"saveTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:5739bcfb3d118a241a1dd1ceaa9a705160f4e05c01bf90a07ef6b34136d5a398\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 4
+    },
+    {
+      "arm": "baseline",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 25.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 6,
+        "input_tokens": 25809,
+        "cache_hit_tokens": 24576,
+        "cache_miss_tokens": 1233,
+        "output_tokens": 1680,
+        "usd": 0.003901
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 2,
+        "read_file": 5,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 1937,
+        "read_file": 19714,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            456
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 4}",
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5194,
+            4943
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "search_files"
+          ],
+          "result_chars": [
+            1481
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle\", \"query\": \"search\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            4968,
+            1263
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle/task-manager-oracle.ts\", \"start\": 130, \"end\": 225}",
+            "{\"path\": \"src/oracle/mock-api.ts\", \"start\": 1, \"end\": 40}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 6,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "tokensafe",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 18.6,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 14164,
+        "cache_hit_tokens": 13056,
+        "cache_miss_tokens": 1108,
+        "output_tokens": 615,
+        "usd": 0.00189
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 3,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1579,
+        "ts_smart_read_file": 3676,
+        "ts_apply_edits": 201
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            494,
+            1085
+          ],
+          "tool_args": [
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}",
+            "{\"query\": \"filter\", \"path\": \"sandboxes/react-task-manager/src\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2454
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"selectFilteredTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            746
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 95, \"end_line\": 115}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            476
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 125, \"end_line\": 145}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            201
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    if (state.filterPriority !== 'All' && task.priority !== state.filterPriority) re"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "oumv",
+      "task": "search-filter",
+      "oracle_before": {
+        "passed": 10,
+        "failed": [
+          "TC04_SEARCH_QUERY",
+          "TC07_COMBINED_FILTER_SEARCH"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 17.8,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 12767,
+        "cache_hit_tokens": 11775,
+        "cache_miss_tokens": 992,
+        "output_tokens": 610,
+        "usd": 0.001763
+      },
+      "tool_calls": {
+        "search_files": 1,
+        "list_files": 1,
+        "oumv_getSource": 3,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "search_files": 456,
+        "list_files": 118,
+        "oumv_getSource": 5211,
+        "oumv_applyEdit": 244
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "search_files",
+            "list_files"
+          ],
+          "result_chars": [
+            456,
+            118
+          ],
+          "tool_args": [
+            "{\"query\": \"query\", \"path\": \"sandboxes/react-task-manager/src\"}",
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            94
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"getVisibleTasks\"}"
+          ],
+          "error_codes": [
+            "-32009"
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            4483
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            634
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"selectFilteredTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 10,
+          "oracle_failed": [
+            "TC04_SEARCH_QUERY",
+            "TC07_COMBINED_FILTER_SEARCH"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:6258c80beb2fedc13080cb44d4aca849f95891f2cf62bfd604687aeed0d89231\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "baseline",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 24.1,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 19438,
+        "cache_hit_tokens": 15872,
+        "cache_miss_tokens": 3566,
+        "output_tokens": 1610,
+        "usd": 0.003845
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 2,
+        "read_file": 4,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 342,
+        "search_files": 751,
+        "read_file": 17380,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            342,
+            584
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes\", \"depth\": 4}",
+            "{\"query\": \"optimistic\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5387,
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "search_files",
+            "read_file"
+          ],
+          "result_chars": [
+            167,
+            6000
+          ],
+          "tool_args": [
+            "{\"query\": \"optimisticToggleTask\", \"path\": \"src\"}",
+            "{\"path\": \"sandboxes/tokensafe-task-manager/src/TaskManager.ts\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            2647
+          ],
+          "tool_args": [
+            "{\"path\": \"src/oracle/task-manager-oracle.ts\", \"start\": 280, \"end\": 360}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "tokensafe",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 13.6,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 4,
+        "input_tokens": 10614,
+        "cache_hit_tokens": 9723,
+        "cache_miss_tokens": 891,
+        "output_tokens": 449,
+        "usd": 0.001415
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 2,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1615,
+        "ts_smart_read_file": 3578,
+        "ts_apply_edits": 201
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            568,
+            1047
+          ],
+          "tool_args": [
+            "{\"query\": \"optimistic\"}",
+            "{\"query\": \"toggle\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            2755
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"optimisticToggleTask\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            823
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 100, \"end_line\": 125}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            201
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    } catch (err: any) {\\n      this.set({ errorMessage: err?.message || 'Optimistic"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "oumv",
+      "task": "optimistic-rollback",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC12_OPTIMISTIC_ROLLBACK"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 15.2,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 5,
+        "input_tokens": 11502,
+        "cache_hit_tokens": 10624,
+        "cache_miss_tokens": 878,
+        "output_tokens": 891,
+        "usd": 0.001961
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 1,
+        "oumv_getSource": 2,
+        "oumv_applyEdit": 2
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 584,
+        "oumv_getSource": 1194,
+        "oumv_applyEdit": 516
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            584
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}",
+            "{\"query\": \"optimistic\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            829
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"optimisticToggleTask\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            365
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"set\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            272
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:cb17de6608b9f82386cfe9b7fc6cb0b25a211fbc003cee70f2fcaae9fb746a2c\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            "-32009"
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC12_OPTIMISTIC_ROLLBACK"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 5,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"expectedVersion\": \"sha256:cb17de6608b9f82386cfe9b7fc6cb0b25a211fbc003cee70f2fcaae9fb746a2c\", \"hunks\": [{\"endLine\": 121, \"replacement\": \"    } catch (err: any)"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "baseline",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 14.3,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 4,
+        "input_tokens": 12616,
+        "cache_hit_tokens": 11904,
+        "cache_miss_tokens": 712,
+        "output_tokens": 1485,
+        "usd": 0.002659
+      },
+      "tool_calls": {
+        "list_files": 1,
+        "search_files": 1,
+        "read_file": 3,
+        "write_file": 1
+      },
+      "tool_result_chars": {
+        "list_files": 118,
+        "search_files": 1231,
+        "read_file": 13792,
+        "write_file": 80
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "list_files",
+            "search_files"
+          ],
+          "result_chars": [
+            118,
+            1231
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 4}",
+            "{\"query\": \"isSaving\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "result_chars": [
+            5503,
+            4943
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\"}",
+            "{\"path\": \"sandboxes/react-task-manager/src/TaskManager.tsx\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "read_file"
+          ],
+          "result_chars": [
+            3346
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/adapter.ts\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 4,
+          "tools": [
+            "write_file"
+          ],
+          "result_chars": [
+            80
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"content\": \"import type { TaskItem } from '../../../src/types.js';\\nimport type { MockTaskBackend } from '"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "tokensafe",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 10.1,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 6519,
+        "cache_hit_tokens": 5504,
+        "cache_miss_tokens": 1015,
+        "output_tokens": 350,
+        "usd": 0.001044
+      },
+      "tool_calls": {
+        "ts_scoped_search": 2,
+        "ts_smart_read_file": 1,
+        "ts_apply_edits": 1
+      },
+      "tool_result_chars": {
+        "ts_scoped_search": 1222,
+        "ts_smart_read_file": 1284,
+        "ts_apply_edits": 202
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "ts_scoped_search",
+            "ts_scoped_search"
+          ],
+          "result_chars": [
+            988,
+            234
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\"}",
+            "{\"query\": \"setIsSaving\"}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "ts_smart_read_file"
+          ],
+          "result_chars": [
+            1284
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"start_line\": 60, \"end_line\": 105}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "ts_apply_edits"
+          ],
+          "result_chars": [
+            202
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"edits\": [{\"target\": \"    this.set({ errorMessage: null, successMessage: null });\", \"replacement\": \"    th"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    },
+    {
+      "arm": "oumv",
+      "task": "saving-indicator",
+      "oracle_before": {
+        "passed": 11,
+        "failed": [
+          "TC08_ASYNC_SAVE_PENDING"
+        ]
+      },
+      "oracle_after": {
+        "passed": 12,
+        "failed": []
+      },
+      "solved": true,
+      "wall_clock_s": 9.1,
+      "model": "deepseek-chat",
+      "temperature": 0.0,
+      "price_snapshot": "2026-11-26",
+      "prices_usd_per_mtok": {
+        "input_miss": 0.27,
+        "input_hit": 0.07,
+        "output": 1.1
+      },
+      "stop_reason": "solved",
+      "usage": {
+        "calls": 3,
+        "input_tokens": 6273,
+        "cache_hit_tokens": 5632,
+        "cache_miss_tokens": 641,
+        "output_tokens": 436,
+        "usd": 0.001047
+      },
+      "tool_calls": {
+        "search_files": 1,
+        "list_files": 1,
+        "oumv_getSource": 1,
+        "oumv_applyEdit": 1
+      },
+      "tool_result_chars": {
+        "search_files": 1231,
+        "list_files": 118,
+        "oumv_getSource": 628,
+        "oumv_applyEdit": 244
+      },
+      "steps": [
+        {
+          "index": 1,
+          "tools": [
+            "search_files",
+            "list_files"
+          ],
+          "result_chars": [
+            1231,
+            118
+          ],
+          "tool_args": [
+            "{\"query\": \"isSaving\"}",
+            "{\"path\": \"sandboxes/react-task-manager\", \"depth\": 3}"
+          ],
+          "error_codes": [
+            null,
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 2,
+          "tools": [
+            "oumv_getSource"
+          ],
+          "result_chars": [
+            628
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"symbol\": \"saveTasks\"}"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 11,
+          "oracle_failed": [
+            "TC08_ASYNC_SAVE_PENDING"
+          ],
+          "note": "FAIL"
+        },
+        {
+          "index": 3,
+          "tools": [
+            "oumv_applyEdit"
+          ],
+          "result_chars": [
+            244
+          ],
+          "tool_args": [
+            "{\"path\": \"sandboxes/react-task-manager/src/store.ts\", \"expectedVersion\": \"sha256:5739bcfb3d118a241a1dd1ceaa9a705160f4e05c01bf90a07ef6b34136d5a398\", \"mode\": \"pat"
+          ],
+          "error_codes": [
+            null
+          ],
+          "oracle_passed": 12,
+          "oracle_failed": [],
+          "note": "PASS"
+        }
+      ],
+      "run": 5
+    }
+  ],
+  "note": "React arm runs the shipped static controller over stdio (no browser tab).",
+  "provenance": {
+    "prompt_sha256": {
+      "search-filter": "0ac128469eda653753a28546a711f06dc2f5194fc85ece3ea24f238bc7d60904",
+      "optimistic-rollback": "0531adc468f30f3d5d004cd58102b8ad371f6fcc65ef5dd2281c10ad081422aa",
+      "saving-indicator": "09ffd9586e9fcfcacfbd65b23360460eef4ca969b94e9737ee3b3ed0411ade4b"
+    },
+    "system_sha256": {
+      "baseline": "67ccc932f009d18d719b85217d2fdefab592a6bfad83e0156f15ffba0522a1b0",
+      "tokensafe": "806e263af56eae1f2174586c3b0f2b6f7b294b8825bfc10499f7365cdf0d6414",
+      "oumv": "618b38bd84f7a58d0d4fc6bd48dba37b6d1c9b7e52ee19036089ecde5b699f96"
+    },
+    "harness_commit": "677664a24a11efeb227c1e16200798ccf1fe5e45",
+    "harness_dirty": false,
+    "price_snapshot": "2026-11-26"
+  },
+  "generated_at": "2026-11-28T23:32:36Z"
+}
