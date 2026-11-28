@@ -707,7 +707,9 @@ func (r *Runtime) observeUncached(ctx context.Context, params *protocol.ObserveP
 			source, start, end := sliceFunctionAt(data, ref.line)
 			hash := sha256.Sum256(data)
 			displayPath := ref.file
+			rootAbs := ""
 			if root, absErr := filepath.Abs(r.workspaceDir); absErr == nil {
+				rootAbs = root
 				if rel, relErr := filepath.Rel(root, ref.file); relErr == nil && !strings.HasPrefix(rel, "..") {
 					displayPath = rel
 				}
@@ -722,6 +724,7 @@ func (r *Runtime) observeUncached(ctx context.Context, params *protocol.ObserveP
 					Version:   "sha256:" + hex.EncodeToString(hash[:]),
 					StartLine: start,
 					EndLine:   end,
+					Calls:     calleesOf(data, ref.line, filepath.Dir(ref.file), rootAbs),
 				},
 				TokenEstimate: 300,
 			}, nil

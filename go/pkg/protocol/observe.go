@@ -80,6 +80,15 @@ type L2ContractData struct {
 	Evidence    *EvidenceMetadata      `json:"evidence,omitempty"`
 }
 
+// CalleeRef names one declaration the observed function calls, with the place it
+// is declared (wire 1.7.0). It lets an agent jump from a handler to its callee in
+// one read instead of searching the workspace for the name.
+type CalleeRef struct {
+	Name string `json:"name"`
+	File string `json:"file"`
+	Line int    `json:"line"`
+}
+
 // L3SourceData represents the L3 AST-sliced function and OCC version token.
 type L3SourceData struct {
 	Symbol    string `json:"symbol"`
@@ -88,6 +97,9 @@ type L3SourceData struct {
 	Version   string `json:"version"` // "sha256:..."
 	StartLine int    `json:"startLine"`
 	EndLine   int    `json:"endLine"`
+	// Calls lists declarations in the handler's own package that the sliced
+	// function calls, up to eight, in first-call order.
+	Calls []CalleeRef `json:"calls,omitempty"`
 }
 
 // TraceEntry is one recorded request execution (L4 observation evidence).
