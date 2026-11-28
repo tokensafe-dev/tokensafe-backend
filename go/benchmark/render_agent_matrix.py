@@ -5,10 +5,11 @@ The report is generated from the artifact, never written by hand, so every numbe
 can be traced to a run: `render_agent_matrix.py runs/x.json OUMV_AGENT_MATRIX_V4.md`.
 
 Usage:
-    render_agent_matrix.py <primary.json> <out.md> [comparison.json ...] [--title T]
+    render_agent_matrix.py <primary.json> <out.md> [comparison.json ...] [--title T] [--react react.json]
 
 The primary run gets the full tables; extra runs are summarised as comparisons (an A/B of
-the harness or the product between two commits).
+the harness or the product between two commits). `--react` appends the React target's own
+matrix (different tasks, same arms) to the same report.
 """
 from __future__ import annotations
 
@@ -80,6 +81,37 @@ def per_task(rows: Dict[str, List[dict]]) -> str:
     return "\n".join(out)
 
 
+def react_section(path: str) -> List[str]:
+    """The React matrix, rendered from its own artifact (different tasks/arms)."""
+    report, rows = load(path)
+    prov = report.get("provenance") or {}
+    commit = (prov.get("harness_commit") or "unknown")[:8]
+    lines = [
+        "## React target (measured)",
+        "",
+        f"> `{report.get('model')}` · {report.get('runs')} runs per task per arm · "
+        f"{len(report.get('results') or [])} sessions · ${report.get('spent_usd', 0):.4f} spent · "
+        f"harness commit `{commit}`" + (" + uncommitted changes" if prov.get("dirty") else ""),
+        "",
+        "The same arms run a TaskManager sandbox (store + component) whose 12-assertion "
+        "oracle is re-run after every step. The sandbox declares that oracle as its "
+        "`npm test`, so `verify=\"auto\"` returns a real verdict, and the frontend OUMV "
+        "controller is the shipped one (wire 1.7.0; headless mode, so it advertises no "
+        "inline verify and its prompt falls back to `run_command`).",
+        "",
+        arm_table(report, rows),
+        "",
+    ]
+    if rows.get("baseline"):
+        base = stats(rows["baseline"])
+        for arm in ARM_ORDER[1:]:
+            if arm in rows:
+                lines.append(f"**`{arm}` vs baseline:** {deltas(base, stats(rows[arm]))}.")
+        lines.append("")
+    lines += ["### React per task (means)", "", per_task(rows), ""]
+    return lines
+
+
 def deltas(base: Dict[str, float], other: Dict[str, float]) -> str:
     return (f"{pct(base['inp'], other['inp'])} input, {pct(base['usd'], other['usd'])} cost, "
             f"{pct(base['steps'], other['steps'])} steps")
@@ -88,10 +120,14 @@ def deltas(base: Dict[str, float], other: Dict[str, float]) -> str:
 def main(argv: List[str]) -> int:
     args = [a for a in argv if not a.startswith("--")]
     title = "OUMV agent matrix"
+    react_path = ""
     for i, a in enumerate(argv):
         if a == "--title" and i + 1 < len(argv):
             title = argv[i + 1]
             args = [x for x in args if x != title]
+        if a == "--react" and i + 1 < len(argv):
+            react_path = argv[i + 1]
+            args = [x for x in args if x != react_path]
     if len(args) < 2:
         print(__doc__)
         return 2
@@ -190,6 +226,9 @@ def main(argv: List[str]) -> int:
                           f"solved {a['solved']}/{a['n']} → {b['solved']}/{b['n']}")
             md.append("")
 
+    if react_path:
+        md += ["", *react_section(react_path)]
+
     md += [
         "## Limits",
         "",
@@ -214,6 +253,8 @@ def main(argv: List[str]) -> int:
     ]
     for path in extra_paths:
         md.append(f"- `{path}`")
+    if react_path:
+        md.append(f"- `{react_path}`")
     md.append("")
 
     Path(out_path).write_text("\n".join(md), encoding="utf-8")
