@@ -1,8 +1,8 @@
 {
   "adapterName": "go-stdhttp",
   "framework": "net/http",
-  "specVersion": "1.6.0",
-  "fixtureVersion": 17,
+  "specVersion": "1.7.0",
+  "fixtureVersion": 18,
   "total": 26,
   "passed": 26,
   "failed": 0,
@@ -144,5 +144,5 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T19:01:19Z"
+  "generatedAt": "2026-11-28T22:02:42Z"
 }

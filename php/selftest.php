@@ -168,16 +168,19 @@ if (($argv[3] ?? '') === '--symfony') {
 $handshake = rpc('oumv/handshake', ['protocolVersion' => '1.0.0']);
 $hs = result($handshake);
 check('handshake returns result', isset($handshake['result']));
-check('handshake protocolVersion is 1.6.0', ($hs['protocolVersion'] ?? '') === '1.6.0', (string) ($hs['protocolVersion'] ?? ''));
+check('handshake protocolVersion is 1.7.0', ($hs['protocolVersion'] ?? '') === '1.7.0', (string) ($hs['protocolVersion'] ?? ''));
 check('handshake profile is backend', ($hs['profile'] ?? '') === 'backend');
 check('handshake names runtimeInfo', ($hs['runtimeInfo']['name'] ?? '') === 'oumv-php' && ($hs['runtimeInfo']['version'] ?? '') !== '');
 check('handshake issues sessionId', is_string($hs['sessionId'] ?? null) && str_starts_with((string) $hs['sessionId'], 'sess-'));
 check('handshake advertises L0-L3 only', ($hs['capabilities']['observe']['levels'] ?? []) === ['L0', 'L1', 'L2', 'L3']);
 check('handshake does not advertise causality', ($hs['capabilities']['understand']['causality'] ?? true) === false);
 check('handshake advertises OCC + syntaxGuard', ($hs['capabilities']['mutate']['occ'] ?? false) === true && ($hs['capabilities']['mutate']['syntaxGuard'] ?? false) === true);
+check('handshake advertises mutate.inlineVerify', ($hs['capabilities']['mutate']['inlineVerify'] ?? false) === true);
+check('handshake accepts a 1.7.0 client', (result(rpc('oumv/handshake', ['protocolVersion' => '1.7.0']))['protocolVersion'] ?? '') === '1.7.0');
 
 $badVersion = rpc('oumv/handshake', ['protocolVersion' => '9.9.9']);
 check('handshake rejects MAJOR 9 with -32006', errorCode($badVersion) === -32006, (string) errorCode($badVersion));
+check('handshake rejects MINOR 8 with -32006', errorCode(rpc('oumv/handshake', ['protocolVersion' => '1.8.0'])) === -32006);
 $narrowed = result(rpc('oumv/handshake', ['protocolVersion' => '1.1.0', 'requestedCapabilities' => ['observe' => ['levels' => ['L1', 'L2'], 'formats' => ['json']]]]));
 check('handshake narrows requested observe levels', ($narrowed['capabilities']['observe']['levels'] ?? []) === ['L1', 'L2']);
 
@@ -350,6 +353,34 @@ $stale = rpc('oumv/applyEdit', [
 check('patch rejects a stale version with -32001', errorCode($stale) === -32001);
 check('patch without hunks is -32011', errorCode(rpc('oumv/applyEdit', ['path' => 'conformance/patch-atomic.php', 'mode' => 'patch', 'expectedVersion' => occ($atomicOriginal)])) === -32011);
 
+// Wire 1.7.0: a hunk miss names where the target really is, or its nearest lines.
+writeProbe('conformance/patch-window-miss.php', "<?php\n\n\$alpha = 1;\n\$beta = 2;\n");
+$windowMissOriginal = readProbe('conformance/patch-window-miss.php');
+$windowMiss = rpc('oumv/applyEdit', [
+    'path' => 'conformance/patch-window-miss.php',
+    'mode' => 'patch',
+    'expectedVersion' => occ($windowMissOriginal),
+    'hunks' => [['target' => '$beta = 2;', 'replacement' => '$beta = 3;', 'startLine' => 1, 'endLine' => 2]],
+]);
+$windowData = errorData($windowMiss);
+check('patch window miss is -32009', errorCode($windowMiss) === -32009);
+check('patch window miss reports the target occurrences', ($windowData['occurrences'][0]['line'] ?? 0) === 4, json_encode($windowData['occurrences'] ?? null));
+check('patch window miss suggests the window around the occurrence', ($windowData['suggestedWindow']['startLine'] ?? 0) === 1 && ($windowData['suggestedWindow']['endLine'] ?? 0) === 5, json_encode($windowData['suggestedWindow'] ?? null));
+check('patch window miss wrote no bytes', readProbe('conformance/patch-window-miss.php') === $windowMissOriginal);
+
+writeProbe('conformance/patch-nearest-miss.php', "<?php\n\nfunction alpha(): int\n{\n    return 41;\n}\n");
+$nearestMiss = rpc('oumv/applyEdit', [
+    'path' => 'conformance/patch-nearest-miss.php',
+    'mode' => 'patch',
+    'expectedVersion' => occ(readProbe('conformance/patch-nearest-miss.php')),
+    'hunks' => [['target' => "function alpha(): int\n{\n    return 42;\n}", 'replacement' => 'function alpha(): int {}']],
+]);
+$nearestData = errorData($nearestMiss);
+check('patch absent target is -32009', errorCode($nearestMiss) === -32009);
+check('patch absent target names the nearest line', ($nearestData['nearest'][0]['line'] ?? 0) === 3, json_encode($nearestData['nearest'] ?? null));
+check('patch absent target carries no occurrences', !array_key_exists('occurrences', $nearestData));
+check('patch absent target suggests a window around the match', is_array($nearestData['suggestedWindow'] ?? null) && ($nearestData['suggestedWindow']['startLine'] ?? 0) <= 3 && ($nearestData['suggestedWindow']['endLine'] ?? 0) >= 3, json_encode($nearestData['suggestedWindow'] ?? null));
+
 // --- applyEdit: replace / symbol / create / delete / rename ----------------
 
 $replaceTarget = 'conformance/replace-target.php';
@@ -445,6 +476,51 @@ check('verify multi-step reports a status', in_array($multi['status'] ?? '', ['p
 
 $verifyMissing = result(rpc('oumv/verify', ['target' => 'GET /no-such-route']));
 check('verify of an unknown target fails instead of pretending', ($verifyMissing['status'] ?? '') === 'failed' && str_contains((string) ($verifyMissing['diff']['error'] ?? ''), 'matches no route'), json_encode($verifyMissing));
+
+// --- applyEdit: inline verify (wire 1.7.0) --------------------------------
+
+$inlineTarget = 'conformance/inline-verify.php';
+writeProbe($inlineTarget, "<?php\n\n\$value = 1;\n");
+$inlineOriginal = readProbe($inlineTarget);
+$inline = result(rpc('oumv/applyEdit', [
+    'path' => $inlineTarget,
+    'mode' => 'patch',
+    'expectedVersion' => occ($inlineOriginal),
+    'hunks' => [['target' => '$value = 1;', 'replacement' => '$value = 2;']],
+    'verify' => ['target' => 'GET /health'],
+]));
+check('inline verify applies the edit', ($inline['status'] ?? '') === 'APPLIED' && readProbe($inlineTarget) === "<?php\n\n\$value = 2;\n");
+check('inline verify returns the verify result', ($inline['verify']['status'] ?? '') === 'passed', json_encode($inline['verify'] ?? null));
+check('inline verify never sets verifyError on success', !array_key_exists('verifyError', $inline));
+check('inline verify resolves the endpoint handler', ($inline['verify']['diff']['checkedFile'] ?? '') === 'app/Http/Controllers/HealthController.php');
+
+$inlineErrored = result(rpc('oumv/applyEdit', [
+    'path' => $inlineTarget,
+    'replacement' => "<?php\n\n\$value = 3;\n",
+    'expectedVersion' => occ(readProbe($inlineTarget)),
+    'verify' => [],
+]));
+check('inline verify keeps the edit when the probe errors', ($inlineErrored['status'] ?? '') === 'APPLIED' && readProbe($inlineTarget) === "<?php\n\n\$value = 3;\n");
+check('inline verify reports verifyError instead of verify', ($inlineErrored['verifyError']['code'] ?? 0) === -32602 && !array_key_exists('verify', $inlineErrored), json_encode($inlineErrored['verifyError'] ?? null));
+
+$inlineBatchOriginal = readProbe($inlineTarget);
+$inlineBatch = rpc('oumv/applyEdit', [
+    'edits' => [
+        ['path' => 'conformance/inline-batch.php', 'mode' => 'create', 'replacement' => "<?php\n\n\$batch = true;\n"],
+        ['path' => $inlineTarget, 'mode' => 'replace', 'expectedVersion' => occ($inlineBatchOriginal), 'replacement' => "<?php\n\n\$value = 4;\n"],
+    ],
+    'verify' => ['target' => 'GET /health'],
+]);
+check('batch with verify is -32011', errorCode($inlineBatch) === -32011, (string) errorCode($inlineBatch));
+check('batch with verify reason is verify_not_batchable', (errorData($inlineBatch)['reason'] ?? '') === 'verify_not_batchable');
+check('batch with verify wrote nothing', readProbe($inlineTarget) === $inlineBatchOriginal && !is_file($root . '/conformance/inline-batch.php'));
+
+$batchNoVerify = result(rpc('oumv/applyEdit', [
+    'edits' => [
+        ['path' => 'conformance/inline-batch.php', 'mode' => 'create', 'replacement' => "<?php\n\n\$batch = true;\n"],
+    ],
+]));
+check('a batch without verify still applies', ($batchNoVerify['status'] ?? '') === 'APPLIED' && is_file($root . '/conformance/inline-batch.php'));
 
 // --- understand / L4 ------------------------------------------------------
 

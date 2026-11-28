@@ -54,6 +54,10 @@ type ApplyEditParams struct {
 	// Edits turns the request into a multi-file atomic batch (wire 1.5.0): the
 	// top-level fields above are ignored and one per-item result is returned.
 	Edits []ApplyEditBatchItem `json:"edits,omitempty"`
+	// Verify is the optional inline verification request (wire 1.7.0, spec §4.3):
+	// the same object as `oumv/verify`. It runs in the same process after the edit
+	// is written. A failed or errored verification never rolls the edit back.
+	Verify *VerifyParams `json:"verify,omitempty"`
 }
 
 // ApplyEditBatchItem is one file of a multi-file atomic request (wire 1.5.0).
@@ -100,6 +104,11 @@ type ApplyEditResult struct {
 	HunksApplied int    `json:"hunksApplied,omitempty"`
 	// Edits carries the per-file results of a batch (wire 1.5.0).
 	Edits []ApplyEditBatchResultItem `json:"edits,omitempty"`
+	// Verify is the inline verification result (wire 1.7.0); VerifyError is the
+	// verification dispatch failure. Exactly one of them can be set on an edit that
+	// applied, and neither is a reason to roll the edit back.
+	Verify      *VerifyResult `json:"verify,omitempty"`
+	VerifyError *OumvError    `json:"verifyError,omitempty"`
 
 	Success      bool   `json:"-"`
 	LinesChanged int    `json:"-"`

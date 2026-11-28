@@ -86,7 +86,7 @@ export class Dispatcher {
         case 'oumv/getSource':
           return success(id, this.runtime.getSource(params));
         case 'oumv/applyEdit':
-          return success(id, this.runtime.applyEdit(params));
+          return success(id, await this.runtime.applyEdit(params));
         case 'oumv/previewEdit':
           return success(id, this.runtime.previewEdit(params));
         case 'oumv/cancel':

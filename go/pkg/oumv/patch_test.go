@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -281,5 +282,153 @@ func TestVerifyWithoutHandlerIsUnavailable(t *testing.T) {
 	_, omErr := rt.Verify(context.Background(), &protocol.VerifyParams{Target: "GET /x"})
 	if omErr == nil || omErr.Code != protocol.ErrRuntimeUnavailable {
 		t.Fatalf("want -32008 without a handler, got %v", omErr)
+	}
+}
+
+func TestApplyPatchMissingTargetReturnsNearestLines(t *testing.T) {
+	rt, dir := newWorkspaceRuntime(t)
+	content := "package main\n\nfunc Value() int {\n\treturn 1 // expected\n}\n"
+	writeFile(t, dir, "app.go", content)
+
+	_, omErr := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+		Path:            "app.go",
+		Mode:            "patch",
+		ExpectedVersion: versionOf([]byte(content)),
+		Hunks:           []protocol.PatchHunk{{Target: "\treturn 2 // wanted", Replacement: "\treturn 3"}},
+	})
+	if omErr == nil || omErr.Code != protocol.ErrResourceNotFound {
+		t.Fatalf("want -32009 for an absent target, got %v", omErr)
+	}
+	data, ok := omErr.Data.(map[string]interface{})
+	if !ok || data["reason"] != "target_not_found" {
+		t.Fatalf("want reason target_not_found, got %#v", omErr.Data)
+	}
+	nearest, _ := data["nearest"].([]oumv.Occurrence)
+	if len(nearest) == 0 || nearest[0].Line != 4 {
+		t.Fatalf("want the return line as the nearest match, got %#v", data["nearest"])
+	}
+	window, _ := data["suggestedWindow"].(map[string]interface{})
+	if window == nil {
+		t.Fatalf("want a suggestedWindow, got %#v", data)
+	}
+	if start, _ := window["startLine"].(int); start > 4 {
+		t.Fatalf("window must start at or before line 4, got %#v", window)
+	}
+	if end, _ := window["endLine"].(int); end < 4 {
+		t.Fatalf("window must end at or after line 4, got %#v", window)
+	}
+}
+
+func TestApplyPatchWindowMissNamesWhereTheTargetIs(t *testing.T) {
+	rt, dir := newWorkspaceRuntime(t)
+	content := "package main\n\nfunc Value() int {\n\treturn 1\n}\n"
+	writeFile(t, dir, "app.go", content)
+
+	_, omErr := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+		Path:            "app.go",
+		Mode:            "patch",
+		ExpectedVersion: versionOf([]byte(content)),
+		Hunks: []protocol.PatchHunk{{
+			Target: "\treturn 1", Replacement: "\treturn 2", StartLine: 1, EndLine: 2,
+		}},
+	})
+	if omErr == nil || omErr.Code != protocol.ErrResourceNotFound {
+		t.Fatalf("want -32009 when the window excludes the target, got %v", omErr)
+	}
+	data, _ := omErr.Data.(map[string]interface{})
+	occurrences, _ := data["occurrences"].([]oumv.Occurrence)
+	if len(occurrences) != 1 || occurrences[0].Line != 4 {
+		t.Fatalf("want the real location (line 4) named, got %#v", data["occurrences"])
+	}
+}
+
+func TestApplyEditInlineVerifyNeverRollsTheEditBack(t *testing.T) {
+	rt, dir := newWorkspaceRuntime(t)
+	content := "package main\n\nfunc Value() int {\n\treturn 1\n}\n"
+	writeFile(t, dir, "app.go", content)
+
+	res, omErr := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+		Path:            "app.go",
+		Mode:            "patch",
+		ExpectedVersion: versionOf([]byte(content)),
+		Hunks:           []protocol.PatchHunk{{Target: "\treturn 1", Replacement: "\treturn 2"}},
+		Verify:          &protocol.VerifyParams{Target: "GET /health"},
+	})
+	if omErr != nil {
+		t.Fatalf("an unverifiable edit must still apply, got %v", omErr)
+	}
+	if res.Status != "APPLIED" || res.NewVersion == "" {
+		t.Fatalf("want an applied edit, got %+v", res)
+	}
+	if res.VerifyError == nil || res.VerifyError.Code != protocol.ErrRuntimeUnavailable {
+		t.Fatalf("want the verify dispatch error beside the edit, got %+v", res.VerifyError)
+	}
+	if readFile(t, dir, "app.go") == content {
+		t.Fatalf("the edit must stay applied after a verify dispatch error")
+	}
+}
+
+func TestApplyEditInlineVerifyReturnsTheVerdict(t *testing.T) {
+	rt, dir := newWorkspaceRuntime(t)
+	content := "package main\n\nfunc Value() int {\n\treturn 1\n}\n"
+	writeFile(t, dir, "app.go", content)
+	rt.SetHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+
+	res, omErr := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+		Path:            "app.go",
+		Mode:            "patch",
+		ExpectedVersion: versionOf([]byte(content)),
+		Hunks:           []protocol.PatchHunk{{Target: "\treturn 1", Replacement: "\treturn 2"}},
+		Verify:          &protocol.VerifyParams{Target: "POST /api/items", Payload: map[string]interface{}{"title": "x"}},
+	})
+	if omErr != nil {
+		t.Fatalf("applyEdit with verify: %v", omErr)
+	}
+	if res.Verify == nil || !res.Verify.Success || res.Verify.StatusCode != http.StatusCreated {
+		t.Fatalf("want the 201 verdict beside the edit, got %+v", res.Verify)
+	}
+	if res.VerifyError != nil {
+		t.Fatalf("no verify error expected, got %+v", res.VerifyError)
+	}
+}
+
+func TestApplyEditBatchRefusesInlineVerify(t *testing.T) {
+	rt, dir := newWorkspaceRuntime(t)
+	writeFile(t, dir, "a.go", "package cert\n\nfunc A() int { return 1 }\n")
+	writeFile(t, dir, "b.go", "package cert\n\nfunc B() int { return 1 }\n")
+
+	_, omErr := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+		Edits: []protocol.ApplyEditBatchItem{
+			{Path: "a.go", Mode: "patch", ExpectedVersion: versionOf([]byte("package cert\n\nfunc A() int { return 1 }\n")),
+				Hunks: []protocol.PatchHunk{{Target: "return 1", Replacement: "return 2", StartLine: 3}}},
+		},
+		Verify: &protocol.VerifyParams{Target: "GET /health"},
+	})
+	if omErr == nil || omErr.Code != protocol.ErrValidationFailed {
+		t.Fatalf("want -32011 for verify on a batch, got %v", omErr)
+	}
+	data, _ := omErr.Data.(map[string]interface{})
+	if data["reason"] != "verify_not_batchable" {
+		t.Fatalf("want reason verify_not_batchable, got %#v", omErr.Data)
+	}
+	if readFile(t, dir, "a.go") != "package cert\n\nfunc A() int { return 1 }\n" {
+		t.Fatalf("a refused batch must not write anything")
+	}
+}
+
+func TestHandshakeAdvertisesInlineVerify(t *testing.T) {
+	rt, _ := newWorkspaceRuntime(t)
+	res, omErr := rt.Handshake(context.Background(), &protocol.OumvHandshakeParams{ProtocolVersion: "1.7.0"})
+	if omErr != nil {
+		t.Fatalf("a 1.7.0 client must be accepted: %v", omErr)
+	}
+	if res.ProtocolVersion != protocol.CurrentProtocolVersion {
+		t.Fatalf("want %s, got %s", protocol.CurrentProtocolVersion, res.ProtocolVersion)
+	}
+	if !res.Capabilities.Mutate.InlineVerify {
+		t.Fatalf("want mutate.inlineVerify advertised, got %+v", res.Capabilities.Mutate)
 	}
 }

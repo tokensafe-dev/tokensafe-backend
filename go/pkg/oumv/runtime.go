@@ -15,9 +15,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"sort"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -451,7 +451,7 @@ func (r *Runtime) Handshake(ctx context.Context, params *protocol.OumvHandshakeP
 	// echo of a version the runtime cannot honour.
 	if params != nil && strings.TrimSpace(params.ProtocolVersion) != "" {
 		major, minor, ok := parseProtocolVersion(params.ProtocolVersion)
-		if !ok || major != 1 || minor > 6 {
+		if !ok || major != 1 || minor > 7 {
 			return nil, protocol.NewUnsupportedCapabilityError(
 				"protocol version " + params.ProtocolVersion + " (this runtime serves " + protocol.CurrentProtocolVersion + ")",
 			)
@@ -1166,6 +1166,15 @@ func (r *Runtime) ApplyEdit(ctx context.Context, params *protocol.ApplyEditParam
 func (r *Runtime) applyEditUncached(ctx context.Context, params *protocol.ApplyEditParams) (*protocol.ApplyEditResult, *protocol.OumvError) {
 	// Wire 1.5.0: a request carrying `edits` is a multi-file atomic batch.
 	if params != nil && len(params.Edits) > 0 {
+		// Wire 1.7.0: verify needs one unambiguous edited file. A batch that also asks
+		// for a verdict is refused instead of silently skipping it — a client must
+		// never believe a probe ran when it did not.
+		if params.Verify != nil {
+			return nil, protocol.NewValidationFailedError(
+				"VALIDATION_FAILED: verify is not supported on an applyEdit batch; send a single edit or call verify separately",
+				map[string]interface{}{"reason": "verify_not_batchable"},
+			)
+		}
 		result, err := r.applyEditBatch(ctx, params)
 		if err == nil && result != nil {
 			for _, item := range result.Edits {
@@ -1181,6 +1190,17 @@ func (r *Runtime) applyEditUncached(ctx context.Context, params *protocol.ApplyE
 			operation = "replace"
 		}
 		r.RecordState(params.Path, result.NewVersion, operation)
+		// Wire 1.7.0: run the caller's verification request in this same call. The
+		// edit is already written and is never rolled back because the probe failed
+		// or could not run: the verdict (or the dispatch error) is reported beside it.
+		if params.Verify != nil {
+			verifyResult, verifyErr := r.Verify(ctx, params.Verify)
+			if verifyErr != nil {
+				result.VerifyError = verifyErr
+			} else {
+				result.Verify = verifyResult
+			}
+		}
 	}
 	return result, err
 }
@@ -1892,12 +1912,24 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 			}
 		}
 		req := httptest.NewRequest(method, path, body)
-		if tx != nil && ctx != nil {
-			req = req.WithContext(context.WithValue(ctx, db.TxContextKey, tx))
-			req.Header.Set("X-TokenSafe-Dry-Run", "true")
-		} else if ctx != nil {
-			req = req.WithContext(ctx)
+		// The probe is a NEW logical request. Reusing the caller's context carried the
+		// outer router's private state (chi/gin keep their matched-route objects in
+		// it), so an in-memory verify dispatched from an HTTP-transported RPC answered
+		// 405 instead of reaching the route. Keep only the deadline, and attach the
+		// dry-run transaction when a sandbox is active.
+		innerCtx := context.Background()
+		if ctx != nil {
+			if deadline, ok := ctx.Deadline(); ok {
+				var cancel context.CancelFunc
+				innerCtx, cancel = context.WithDeadline(innerCtx, deadline)
+				defer cancel()
+			}
 		}
+		if tx != nil {
+			innerCtx = context.WithValue(innerCtx, db.TxContextKey, tx)
+			req.Header.Set("X-TokenSafe-Dry-Run", "true")
+		}
+		req = req.WithContext(innerCtx)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -2064,10 +2096,30 @@ func applyHunks(text string, hunks []protocol.PatchHunk) (string, *protocol.Oumv
 		region := text[startOff:endOff]
 		count := strings.Count(region, hunk.Target)
 		if count == 0 {
+			data := map[string]interface{}{"reason": "target_not_found", "hunk": i}
+			// Wire 1.7.0: a miss is actionable. If the target exists in the file but
+			// outside the requested window, say where it is; otherwise name the
+			// nearest resembling lines and the window that would contain them.
+			if outside := occurrenceDetails(text, hunk.Target, 0); len(outside) > 0 {
+				lineCount := strings.Count(text, "\n") + 1
+				start := outside[0].Line - 3
+				if start < 1 {
+					start = 1
+				}
+				end := outside[0].Line + strings.Count(hunk.Target, "\n") + 2
+				if end > lineCount {
+					end = lineCount
+				}
+				data["occurrences"] = outside
+				data["suggestedWindow"] = map[string]interface{}{"startLine": start, "endLine": end}
+			} else if nearest, window := nearestLineMatches(text, hunk.Target); len(nearest) > 0 {
+				data["nearest"] = nearest
+				data["suggestedWindow"] = window
+			}
 			return "", &protocol.OumvError{
 				Code:    protocol.ErrResourceNotFound,
 				Message: fmt.Sprintf("RESOURCE_NOT_FOUND: hunk %d target does not occur in the file", i),
-				Data:    map[string]interface{}{"reason": "target_not_found", "hunk": i},
+				Data:    data,
 			}
 		}
 		if count > 1 && !hunk.ReplaceAll {
@@ -2176,6 +2228,105 @@ func occurrenceLines(region, target string, lineOffset int) []int {
 type Occurrence struct {
 	Line int    `json:"line"`
 	Text string `json:"text"`
+}
+
+// nearestLineMatches finds up to five lines that resemble the hunk target when the
+// target itself does not occur anywhere in the file (wire 1.7.0). The first
+// non-empty line of the target is the probe: an exact line wins, then substring
+// containment, then a shared prefix of at least six characters. The suggested
+// window brackets the best match so a retry can be scoped in one call.
+func nearestLineMatches(text, target string) ([]Occurrence, map[string]interface{}) {
+	probes := make([]string, 0, 3)
+	for _, line := range strings.Split(target, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if len(trimmed) >= 6 && !strings.HasPrefix(trimmed, "//") {
+			probes = append(probes, trimmed)
+		}
+	}
+	if len(probes) == 0 {
+		return nil, nil
+	}
+	// The most distinctive lines make the best probes; keep at most three.
+	sort.SliceStable(probes, func(i, j int) bool { return len(probes[i]) > len(probes[j]) })
+	if len(probes) > 3 {
+		probes = probes[:3]
+	}
+	type candidate struct {
+		line  int
+		text  string
+		score int
+	}
+	matches := make([]candidate, 0, 5)
+	for index, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		score := 0
+		for _, probe := range probes {
+			current := 0
+			switch {
+			case trimmed == probe:
+				current = 4
+			case strings.Contains(trimmed, probe), strings.Contains(probe, trimmed):
+				current = 3
+			default:
+				if commonPrefixLen(trimmed, probe) >= 6 {
+					current = 2
+				}
+			}
+			if current > score {
+				score = current
+			}
+		}
+		if score == 0 {
+			continue
+		}
+		matches = append(matches, candidate{line: index + 1, text: trimmed, score: score})
+	}
+	if len(matches) == 0 {
+		return nil, nil
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].score != matches[j].score {
+			return matches[i].score > matches[j].score
+		}
+		return matches[i].line < matches[j].line
+	})
+	if len(matches) > 5 {
+		matches = matches[:5]
+	}
+	nearest := make([]Occurrence, 0, len(matches))
+	for _, match := range matches {
+		text := match.text
+		if len(text) > 200 {
+			text = text[:200]
+		}
+		nearest = append(nearest, Occurrence{Line: match.line, Text: text})
+	}
+	lineCount := strings.Count(text, "\n") + 1
+	start := nearest[0].Line - 3
+	if start < 1 {
+		start = 1
+	}
+	end := nearest[0].Line + strings.Count(target, "\n") + 2
+	if end > lineCount {
+		end = lineCount
+	}
+	return nearest, map[string]interface{}{"startLine": start, "endLine": end}
+}
+
+// commonPrefixLen counts the leading bytes two strings share.
+func commonPrefixLen(a, b string) int {
+	limit := len(a)
+	if len(b) < limit {
+		limit = len(b)
+	}
+	index := 0
+	for index < limit && a[index] == b[index] {
+		index++
+	}
+	return index
 }
 
 func occurrenceDetails(region, target string, lineOffset int) []Occurrence {

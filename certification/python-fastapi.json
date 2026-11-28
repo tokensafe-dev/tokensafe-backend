@@ -1,10 +1,10 @@
 {
   "adapterName": "python-fastapi",
   "framework": "fastapi",
-  "specVersion": "1.6.0",
-  "fixtureVersion": 17,
-  "total": 48,
-  "passed": 48,
+  "specVersion": "1.7.0",
+  "fixtureVersion": 18,
+  "total": 49,
+  "passed": 49,
   "failed": 0,
   "attainedLevel": 3,
   "levels": {
@@ -296,11 +296,17 @@
       "error": ""
     },
     {
+      "id": "apply-edit-inline-verify",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed",
       "error": ""
     }
   ],
-  "generatedAt": "2026-11-28T19:03:23Z"
+  "generatedAt": "2026-11-28T22:02:04Z"
 }

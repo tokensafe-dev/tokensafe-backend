@@ -19,7 +19,7 @@ import { resolveWorkspacePath, splitSourceTarget } from './paths.js';
 import { SessionRegistry } from './sessions.js';
 import type { BrowserBridge, BrowserSnapshot } from './browser/types.js';
 
-export const PROTOCOL_VERSION = '1.6.0';
+export const PROTOCOL_VERSION = '1.7.0';
 export const OBSERVE_LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4'] as const;
 export type ObserveLevel = (typeof OBSERVE_LEVELS)[number];
 
@@ -46,7 +46,15 @@ export interface RuntimeCapabilities {
   readOnly?: boolean;
   observe: { levels: string[]; formats: string[] };
   understand: { causality: boolean; signalsGraph: boolean; impactAnalysis: boolean };
-  mutate: { occ: boolean; syntaxGuard: boolean; multiFile?: boolean; preview?: boolean; ephemeralDispatch?: boolean };
+  mutate: {
+    occ: boolean;
+    syntaxGuard: boolean;
+    multiFile?: boolean;
+    preview?: boolean;
+    /** Wire 1.7.0: applyEdit accepts an inline `verify` request; absent in read-only. */
+    inlineVerify?: boolean;
+    ephemeralDispatch?: boolean;
+  };
   verify: { multiMetric: boolean; surfaceDiff: boolean; sandboxRollback?: boolean; build?: boolean };
   /** §3 session lifecycle (wire 1.5.0/1.6.0). */
   sessions?: { ttlSeconds?: boolean; cancel?: boolean; idempotency?: boolean };
@@ -355,7 +363,7 @@ export class OumvRuntime {
       const [majorRaw, minorRaw] = requestedVersion.split('.');
       const major = Number(majorRaw);
       const minor = Number(minorRaw);
-      if (!Number.isInteger(major) || !Number.isInteger(minor) || major !== 1 || minor > 6) {
+      if (!Number.isInteger(major) || !Number.isInteger(minor) || major !== 1 || minor > 7) {
         throw unsupported(
           `UNSUPPORTED_CAPABILITY: protocol version ${requestedVersion} (this runtime serves ${PROTOCOL_VERSION})`,
         );
@@ -364,7 +372,10 @@ export class OumvRuntime {
     const capabilities: RuntimeCapabilities = {
       observe: { levels: [...OBSERVE_LEVELS], formats: ['json'] },
       understand: { causality: true, signalsGraph: false, impactAnalysis: true },
-      mutate: { occ: true, syntaxGuard: true, multiFile: true, preview: true },
+      // §4.3 (wire 1.7.0): inlineVerify is part of the applyEdit surface, so it is
+      // advertised exactly while that method is registered (never in read-only,
+      // where the whole mutate block is dropped below).
+      mutate: { occ: true, syntaxGuard: true, multiFile: true, preview: true, inlineVerify: true },
       verify: {
         multiMetric: true,
         surfaceDiff: false,
@@ -810,13 +821,13 @@ export class OumvRuntime {
     };
   }
 
-  applyEdit(params: Record<string, any> = {}): Record<string, unknown> {
+  async applyEdit(params: Record<string, any> = {}): Promise<Record<string, unknown>> {
     // §3 idempotency (wire 1.6.0): a retry with the same key replays the first result.
     const idemKey = this.idempotencyKey(params);
     if (idemKey && this.idempotency.has(idemKey)) {
       return this.idempotency.get(idemKey) as Record<string, unknown>;
     }
-    const result = this.applyEditUncached(params);
+    const result = await this.applyEditUncached(params);
     if (idemKey && result && result.status === 'APPLIED') {
       this.idempotency.set(idemKey, result);
     }
@@ -1047,9 +1058,18 @@ export class OumvRuntime {
     };
   }
 
-  private applyEditUncached(params: Record<string, any> = {}): Record<string, unknown> {
+  private async applyEditUncached(params: Record<string, any> = {}): Promise<Record<string, unknown>> {
     // Wire 1.5.0: a request carrying `edits` is a multi-file atomic batch.
     if (Array.isArray(params.edits) && params.edits.length > 0) {
+      // Wire 1.7.0: verify needs one unambiguous edited file. A batch that also
+      // asks for a verdict is refused before anything is staged, so no bytes are
+      // written and a client never believes a probe ran when it did not.
+      if (params.verify !== undefined && params.verify !== null) {
+        throw validationFailed(
+          'VALIDATION_FAILED: verify is not supported on an applyEdit batch; send a single edit or call verify separately',
+          { reason: 'verify_not_batchable' }
+        );
+      }
       const result = this.applyEditBatch(params);
       for (const item of result.edits as Array<Record<string, unknown>>) {
         this.recordState(String(item.path ?? ''), String(item.newVersion ?? ''), 'batch');
@@ -1065,6 +1085,23 @@ export class OumvRuntime {
         String(result.newVersion ?? ''),
         String(params.mode ?? 'replace').toLowerCase()
       );
+      // Wire 1.7.0 (spec §4.3): run the caller's `verify` request in this same call.
+      // The edit is already written and is never rolled back because the probe
+      // failed or could not run, so exactly one of `verify`/`verifyError` is
+      // reported beside it. This is a fresh logical request: `verify` dispatches
+      // through the loopback server / its own Web Request, never through the
+      // IncomingMessage that carried the RPC.
+      if (params.verify && typeof params.verify === 'object') {
+        try {
+          result.verify = await this.verify(params.verify as Record<string, any>);
+        } catch (error: any) {
+          result.verifyError = {
+            code: typeof error?.code === 'number' ? error.code : ERROR_CODES.INTERNAL_ERROR,
+            message: String(error?.message ?? error),
+            ...(error?.data && typeof error.data === 'object' ? { data: error.data } : {}),
+          };
+        }
+      }
     }
     return result;
   }
@@ -1238,7 +1275,30 @@ export class OumvRuntime {
       const region = text.slice(startOff, endOff);
       const count = region.split(target).length - 1;
       if (count === 0) {
-        throw resourceNotFound(`RESOURCE_NOT_FOUND: hunk ${index} target does not occur in the file`);
+        // Wire 1.7.0: a miss is actionable. If the target exists in the file but
+        // outside the requested window, say where it is; otherwise name the
+        // nearest resembling lines and the window that would contain them.
+        const data: Record<string, unknown> = { reason: 'target_not_found', hunk: index };
+        const outside = occurrenceDetails(text, target, 0);
+        if (outside.length > 0) {
+          const lineCount = text.split('\n').length;
+          data.occurrences = outside;
+          data.suggestedWindow = {
+            startLine: Math.max(1, outside[0].line - 3),
+            endLine: Math.min(lineCount, outside[0].line + countNewlines(target) + 2),
+          };
+        } else {
+          const nearest = nearestLineMatches(text, target);
+          if (nearest) {
+            data.nearest = nearest.nearest;
+            data.suggestedWindow = nearest.window;
+          }
+        }
+        throw new OumvError(
+          ERROR_CODES.RESOURCE_NOT_FOUND,
+          `RESOURCE_NOT_FOUND: hunk ${index} target does not occur in the file`,
+          data
+        );
       }
       if (count > 1 && !hunk.replaceAll) {
         const lines: number[] = [];
@@ -1793,7 +1853,88 @@ export function parseVerifyTarget(target: string): { method: string; url: string
   return { method: 'POST', url: target.trim() };
 }
 
-/** Pre-flight syntax guard (spec §4.3, `-32002`). */
+/** One line of evidence inside a `-32009` miss: 1-based line and trimmed text. */
+interface Occurrence {
+  line: number;
+  text: string;
+}
+
+function countNewlines(value: string): number {
+  return (value.match(/\n/g) ?? []).length;
+}
+
+/**
+ * Finds up to five lines that resemble the hunk target when the target itself
+ * does not occur anywhere in the file (wire 1.7.0). Up to three of the longest
+ * non-empty target lines are probes: an exact line wins, then substring
+ * containment, then a shared prefix of at least six characters. The suggested
+ * window brackets the best match so a retry can be scoped in one call.
+ */
+function nearestLineMatches(
+  text: string,
+  target: string
+): { nearest: Occurrence[]; window: { startLine: number; endLine: number } } | undefined {
+  let probes = target
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length >= 6 && !line.startsWith('//'));
+  if (probes.length === 0) return undefined;
+  // The most distinctive lines make the best probes; keep at most three.
+  probes = probes.sort((a, b) => b.length - a.length).slice(0, 3);
+
+  const matches: Array<Occurrence & { score: number }> = [];
+  text.split('\n').forEach((line, index) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let score = 0;
+    for (const probe of probes) {
+      let current = 0;
+      if (trimmed === probe) current = 4;
+      else if (trimmed.includes(probe) || probe.includes(trimmed)) current = 3;
+      else if (commonPrefixLen(trimmed, probe) >= 6) current = 2;
+      if (current > score) score = current;
+    }
+    if (score === 0) return;
+    matches.push({ line: index + 1, text: trimmed.slice(0, 200), score });
+  });
+  if (matches.length === 0) return undefined;
+  matches.sort((a, b) => (a.score !== b.score ? b.score - a.score : a.line - b.line));
+  const nearest = matches.slice(0, 5).map(({ line, text: lineText }) => ({ line, text: lineText }));
+  const lineCount = text.split('\n').length;
+  return {
+    nearest,
+    window: {
+      startLine: Math.max(1, nearest[0].line - 3),
+      endLine: Math.min(lineCount, nearest[0].line + countNewlines(target) + 2),
+    },
+  };
+}
+
+/** Number of leading characters two strings share. */
+function commonPrefixLen(a: string, b: string): number {
+  const limit = Math.min(a.length, b.length);
+  let index = 0;
+  while (index < limit && a[index] === b[index]) index += 1;
+  return index;
+}
+
+/** Up to five occurrences of `target` (non-overlapping) with their line numbers. */
+function occurrenceDetails(region: string, target: string, lineOffset: number): Occurrence[] {
+  const out: Occurrence[] = [];
+  let offset = 0;
+  while (out.length < 5) {
+    const found = region.indexOf(target, offset);
+    if (found < 0) break;
+    const line = lineOffset + 1 + countNewlines(region.slice(0, found));
+    const lineStart = region.lastIndexOf('\n', found - 1) + 1;
+    let lineEnd = region.indexOf('\n', found);
+    if (lineEnd < 0) lineEnd = region.length;
+    out.push({ line, text: region.slice(lineStart, lineEnd).trim().slice(0, 200) });
+    offset = found + target.length;
+  }
+  return out;
+}
+
 /** Byte range a patch hunk searches, from its 1-based inclusive startLine/endLine. */
 function hunkWindow(text: string, hunk: any, index: number): [number, number] {
   const startLine = Number(hunk?.startLine ?? 0);

@@ -91,7 +91,15 @@ def register_declared_operations(runtime) -> None:
 
 
 def make_asgi_action_executor(app):
-    """Builds the in-memory ASGI executor for mutation.simulate / mutation.apply."""
+    """Builds the in-memory ASGI executor for mutation.simulate / mutation.apply.
+
+    Each call builds a fresh ``httpx.ASGITransport``/``AsyncClient`` pair, so the
+    dispatched request gets its own ASGI scope and never inherits the state of a
+    JSON-RPC request that is still in flight. That matters for the wire 1.7.0
+    inline verify (``applyEdit.verify``): a verify probe dispatched from inside the
+    rpc POST must route like a clean request, or the outer binding's method/path
+    leaks in (the Go runtime's chi/gin 405 bug when it reused the caller context).
+    """
 
     async def execute_asgi(
         path: str,

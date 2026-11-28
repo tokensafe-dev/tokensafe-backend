@@ -1,10 +1,10 @@
 {
   "adapterName": "python-stdio",
   "framework": "python",
-  "specVersion": "1.6.0",
-  "fixtureVersion": 17,
-  "total": 45,
-  "passed": 45,
+  "specVersion": "1.7.0",
+  "fixtureVersion": 18,
+  "total": 46,
+  "passed": 46,
   "failed": 0,
   "attainedLevel": 3,
   "levels": {
@@ -278,13 +278,19 @@
       "error": ""
     },
     {
+      "id": "apply-edit-inline-verify",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed",
       "error": ""
     }
   ],
-  "generatedAt": "2026-11-28T17:42:32Z",
+  "generatedAt": "2026-11-28T22:02:07Z",
   "environment": {
     "transport": "stdio",
     "python": "3.13.5"

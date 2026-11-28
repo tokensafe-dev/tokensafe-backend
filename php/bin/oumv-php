@@ -4,8 +4,8 @@
 /**
  * oumv-php — a dependency-free OUMV protocol sidecar for PHP projects.
  *
- * It implements the backend profile of the OUMV specification (wire 1.6.0,
- * spec v1.14) for Laravel and Symfony projects without Composer, without booting
+ * It implements the backend profile of the OUMV specification (wire 1.7.0,
+ * spec v1.15) for Laravel and Symfony projects without Composer, without booting
  * the framework and without any third-party code: routes are read statically from
  * `Route::…` registrations and `#[Route]` attributes, controller handlers are
  * resolved with `token_get_all()`, and every mutation is guarded by the
@@ -29,7 +29,7 @@ declare(strict_types=1);
 ini_set('display_errors', 'stderr');
 error_reporting(E_ALL);
 
-const OUMV_PROTOCOL_VERSION = '1.6.0';
+const OUMV_PROTOCOL_VERSION = '1.7.0';
 const OUMV_ADAPTER_NAME = 'oumv-php';
 const OUMV_ADAPTER_VERSION = '0.4.0';
 const OUMV_SOURCE_ADAPTER = 'php-laravel';
@@ -1528,10 +1528,31 @@ function oumv_apply_hunks(string $text, array $hunks): array
         $region = substr($text, $startOffset, $endOffset - $startOffset);
         $count = substr_count($region, $target);
         if ($count === 0) {
+            $data = ['reason' => 'target_not_found', 'hunk' => $index];
+            // Wire 1.7.0: a miss is actionable. If the target exists in the file
+            // but outside the requested window, say where it is; otherwise name
+            // the nearest resembling lines and the window around the best match.
+            $outside = oumv_occurrence_details($text, $target, 0);
+            if ($outside !== []) {
+                $lineCount = substr_count($text, "\n") + 1;
+                $start = max(1, $outside[0]['line'] - 3);
+                $end = $outside[0]['line'] + substr_count($target, "\n") + 2;
+                if ($end > $lineCount) {
+                    $end = $lineCount;
+                }
+                $data['occurrences'] = $outside;
+                $data['suggestedWindow'] = ['startLine' => $start, 'endLine' => $end];
+            } else {
+                [$nearest, $window] = oumv_nearest_line_matches($text, $target);
+                if ($nearest !== []) {
+                    $data['nearest'] = $nearest;
+                    $data['suggestedWindow'] = $window;
+                }
+            }
             throw new OumvError(
                 -32009,
                 'RESOURCE_NOT_FOUND: hunk ' . $index . ' target does not occur in the file',
-                ['reason' => 'target_not_found', 'hunk' => $index]
+                $data
             );
         }
         if ($count > 1 && !$replaceAll) {
@@ -1620,6 +1641,133 @@ function oumv_occurrence_lines(string $region, string $target): array
         $offset = $index + strlen($target);
     }
     return $lines;
+}
+
+/**
+ * Wire 1.7.0 — describes up to five matches as {line, text}: the absolute 1-based
+ * line (offset by $lineOffset) and the trimmed text of that line, so a caller can
+ * retry with a real anchor without another read.
+ *
+ * @return list<array{line:int,text:string}>
+ */
+function oumv_occurrence_details(string $region, string $target, int $lineOffset = 0): array
+{
+    $details = [];
+    $targetLength = strlen($target);
+    if ($targetLength === 0) {
+        return $details;
+    }
+    $offset = 0;
+    while (count($details) < 5) {
+        $index = strpos($region, $target, $offset);
+        if ($index === false) {
+            break;
+        }
+        $line = $lineOffset + 1 + substr_count(substr($region, 0, $index), "\n");
+        $lineStart = strrpos(substr($region, 0, $index), "\n");
+        $lineStart = $lineStart === false ? 0 : $lineStart + 1;
+        $lineEnd = strpos($region, "\n", $index);
+        $lineEnd = $lineEnd === false ? strlen($region) : $lineEnd;
+        $text = trim(substr($region, $lineStart, $lineEnd - $lineStart));
+        if (strlen($text) > 200) {
+            $text = substr($text, 0, 200);
+        }
+        $details[] = ['line' => $line, 'text' => $text];
+        $offset = $index + $targetLength;
+    }
+    return $details;
+}
+
+/** Counts the leading bytes two strings share. */
+function oumv_common_prefix_len(string $a, string $b): int
+{
+    $limit = min(strlen($a), strlen($b));
+    $index = 0;
+    while ($index < $limit && $a[$index] === $b[$index]) {
+        $index++;
+    }
+    return $index;
+}
+
+/**
+ * Wire 1.7.0 — finds up to five lines that resemble the hunk target when the
+ * target itself does not occur anywhere in the file. The probe is the up to three
+ * longest non-empty trimmed target lines (comment lines excluded): an exact line
+ * wins, then substring containment, then a shared prefix of at least six
+ * characters. The suggested window brackets the best match so a retry can be
+ * scoped in one call.
+ *
+ * @return array{0:list<array{line:int,text:string}>,1:?array{startLine:int,endLine:int}}
+ */
+function oumv_nearest_line_matches(string $text, string $target): array
+{
+    $probes = [];
+    foreach (explode("\n", $target) as $line) {
+        $trimmed = trim($line);
+        if (strlen($trimmed) >= 6 && !str_starts_with($trimmed, '//')) {
+            $probes[] = $trimmed;
+        }
+    }
+    if ($probes === []) {
+        return [[], null];
+    }
+    // The most distinctive lines make the best probes; keep at most three.
+    usort($probes, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+    if (count($probes) > 3) {
+        $probes = array_slice($probes, 0, 3);
+    }
+    $matches = [];
+    foreach (explode("\n", $text) as $index => $line) {
+        $trimmed = trim($line);
+        if ($trimmed === '') {
+            continue;
+        }
+        $score = 0;
+        foreach ($probes as $probe) {
+            $current = 0;
+            if ($trimmed === $probe) {
+                $current = 4;
+            } elseif (str_contains($trimmed, $probe) || str_contains($probe, $trimmed)) {
+                $current = 3;
+            } elseif (oumv_common_prefix_len($trimmed, $probe) >= 6) {
+                $current = 2;
+            }
+            if ($current > $score) {
+                $score = $current;
+            }
+        }
+        if ($score === 0) {
+            continue;
+        }
+        $matches[] = ['line' => $index + 1, 'text' => $trimmed, 'score' => $score];
+    }
+    if ($matches === []) {
+        return [[], null];
+    }
+    usort($matches, static function (array $a, array $b): int {
+        if ($a['score'] !== $b['score']) {
+            return $b['score'] <=> $a['score'];
+        }
+        return $a['line'] <=> $b['line'];
+    });
+    if (count($matches) > 5) {
+        $matches = array_slice($matches, 0, 5);
+    }
+    $nearest = [];
+    foreach ($matches as $match) {
+        $lineText = $match['text'];
+        if (strlen($lineText) > 200) {
+            $lineText = substr($lineText, 0, 200);
+        }
+        $nearest[] = ['line' => $match['line'], 'text' => $lineText];
+    }
+    $lineCount = substr_count($text, "\n") + 1;
+    $start = max(1, $nearest[0]['line'] - 3);
+    $end = $nearest[0]['line'] + substr_count($target, "\n") + 2;
+    if ($end > $lineCount) {
+        $end = $lineCount;
+    }
+    return [$nearest, ['startLine' => $start, 'endLine' => $end]];
 }
 
 function oumv_splice_lines(string $text, int $startLine, int $endLine, string $replacement): string
@@ -2287,11 +2435,21 @@ function oumv_get_source(Workspace $workspace, array $params): array
 }
 
 /** @return array<string,mixed> */
-function oumv_apply_edit(Workspace $workspace, array $params): array
+function oumv_apply_edit(Workspace $workspace, array $params, ?string $command = null, ?string $appUrl = null): array
 {
     // Wire 1.5.0: a request carrying `edits` is a multi-file atomic batch.
     $batch = $params['edits'] ?? null;
     if (is_array($batch) && $batch !== [] && array_is_list($batch)) {
+        // Wire 1.7.0: verify needs one unambiguous edited file. A batch that also
+        // asks for a verdict is refused before anything is staged or written — a
+        // client must never believe a probe ran when it did not.
+        if (array_key_exists('verify', $params) && $params['verify'] !== null) {
+            throw new OumvError(
+                -32011,
+                'VALIDATION_FAILED: verify is not supported on an applyEdit batch; send a single edit or call verify separately',
+                ['reason' => 'verify_not_batchable']
+            );
+        }
         return oumv_apply_edit_batch($workspace, $batch);
     }
     $rawPath = oumv_param_path($params);
@@ -2543,6 +2701,37 @@ function oumv_apply_edit(Workspace $workspace, array $params): array
     }
 
     $workspace->invalidate();
+
+    // Wire 1.7.0 guard 7 — inline verify, after the bytes are persisted. The same
+    // request object as oumv/verify runs in-process with this deployment's verify
+    // command and --app-url dispatch. A failed or errored verification never rolls
+    // the edit back: exactly one of verify/verifyError travels beside the result.
+    $verifyRequest = $params['verify'] ?? null;
+    if ($verifyRequest !== null) {
+        try {
+            if (!is_array($verifyRequest)) {
+                throw new OumvError(
+                    -32602,
+                    'INVALID_PARAMS: verify must be an object',
+                    ['reason' => 'verify_invalid']
+                );
+            }
+            $result['verify'] = oumv_verify(
+                $workspace,
+                $verifyRequest,
+                $command ?? (PHP_BINARY . ' -l {file}'),
+                $appUrl
+            );
+        } catch (OumvError $error) {
+            $result['verifyError'] = $error->toArray();
+        } catch (Throwable $error) {
+            // An unexpected probe failure is still a verification verdict, not an
+            // applyEdit failure: the edit already stands on disk.
+            $wrapped = new OumvError(-32603, 'INTERNAL_ERROR: ' . $error->getMessage());
+            $result['verifyError'] = $wrapped->toArray();
+        }
+    }
+
     return $result;
 }
 
@@ -3511,7 +3700,7 @@ function oumv_capabilities(bool $readOnly = false, string $transport = 'http', b
         $capabilities['readOnly'] = true;
         return $capabilities;
     }
-    $capabilities['mutate'] = ['occ' => true, 'syntaxGuard' => true, 'multiFile' => true, 'preview' => true];
+    $capabilities['mutate'] = ['occ' => true, 'syntaxGuard' => true, 'multiFile' => true, 'preview' => true, 'inlineVerify' => true];
     // §4.5: the verify answer carries the decomposed timings, durationMs, an honest
     // scope and ordered steps — that is what multiMetric names.
     $capabilities['verify'] = ['multiMetric' => true, 'build' => true];
@@ -3742,7 +3931,12 @@ final class Adapter
                 return oumv_get_source($this->workspace, $params);
 
             case 'oumv/applyEdit':
-                return $this->withIdempotency($params, fn () => oumv_apply_edit($this->workspace, $params));
+                return $this->withIdempotency($params, fn () => oumv_apply_edit(
+                    $this->workspace,
+                    $params,
+                    $this->verifyCommand,
+                    $this->appUrl
+                ));
 
             case 'oumv/previewEdit':
                 return $this->withIdempotency($params, fn () => oumv_preview_edit($this->workspace, $params));
@@ -3785,7 +3979,7 @@ final class Adapter
         $requestedVersion = trim(oumv_str($params, 'protocolVersion'));
         if ($requestedVersion !== '') {
             [$major, $minor, $ok] = oumv_parse_protocol_version($requestedVersion);
-            if (!$ok || $major !== 1 || $minor > 6) {
+            if (!$ok || $major !== 1 || $minor > 7) {
                 throw new OumvError(
                     -32006,
                     'UNSUPPORTED_CAPABILITY: protocol version ' . $requestedVersion . ' (this runtime serves ' . OUMV_PROTOCOL_VERSION . ')',
@@ -4084,7 +4278,7 @@ function oumv_serve_stdio(Adapter $adapter): int
 function oumv_usage(): string
 {
     return <<<TXT
-oumv-php — dependency-free OUMV backend sidecar for Laravel and Symfony (wire 1.6.0)
+oumv-php — dependency-free OUMV backend sidecar for Laravel and Symfony (wire 1.7.0)
 
 Usage:
   php bin/oumv-php --root <dir> --stdio            newline-delimited JSON-RPC on stdio

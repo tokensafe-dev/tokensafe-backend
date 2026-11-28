@@ -1,10 +1,10 @@
 {
   "adapterName": "node-express-sse",
   "framework": "express",
-  "specVersion": "1.6.0",
-  "fixtureVersion": 17,
-  "total": 50,
-  "passed": 50,
+  "specVersion": "1.7.0",
+  "fixtureVersion": 18,
+  "total": 51,
+  "passed": 51,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -245,6 +245,11 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-inline-verify",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -265,7 +270,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T19:22:53.542Z",
+  "generatedAt": "2026-11-28T22:02:10.511Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

@@ -72,7 +72,7 @@ java java/src/dev/tokensafe/oumv/OumvSpring.java --root testdata/spring-app --sc
 java .../OumvSpring.java --root testdata/spring-app --port 7331 --token dev-token &
 curl -s http://127.0.0.1:7331/__oumv/rpc \
   -H 'Content-Type: application/json' -H 'X-OUMV-Session-Token: dev-token' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"oumv/handshake","params":{"protocolVersion":"1.3.0"}}'  # any 1.x ≤ 1.6.0 is accepted
+  -d '{"jsonrpc":"2.0","id":1,"method":"oumv/handshake","params":{"protocolVersion":"1.3.0"}}'  # any 1.x ≤ 1.7.0 is accepted
 ```
 
 * `POST /__oumv/rpc` accepts one object or a batch array. Responses are arrays in any
@@ -194,6 +194,19 @@ Guard order is security (`-32003`) → unknown mode (`-32006`) → resource exis
   is `-32009 target_not_found`, more than one is `-32011 target_not_unique` with
   `count` and 1-based `lines`. `startLine`/`endLine` narrow the search. A failing hunk
   writes no bytes.
+* A `-32009` miss is actionable (wire `1.7.0`): when the target exists outside the
+  requested window the error names `occurrences` (`{line, text}`) and the
+  `suggestedWindow` that contains it; otherwise `nearest` lists up to five resembling
+  lines (exact, substring, or a 6+ character shared prefix of the target's longest
+  lines) plus the `suggestedWindow` around the best match.
+* `verify` is an optional inline verification request (wire `1.7.0`, same object as
+  `oumv/verify`): after a successful single-file edit it runs in-process and the
+  result carries exactly one of `verify` (the verdict) or `verifyError`
+  (`{code, message, data?}`). A failed or errored verification never rolls the edit
+  back. A batch that also carries `verify` is refused with
+  `-32011 reason=verify_not_batchable` before any byte is written (verify needs one
+  unambiguous edited file); a non-object `verify` is `-32602` before any byte is
+  written.
 * `symbol` replaces exactly the symbol's source range and preserves the rest of the
   file byte for byte; the syntax pre-flight runs on the resulting file.
 * The syntax pre-flight is a structural Java check: brace/paren/bracket balance plus
@@ -284,9 +297,9 @@ honest L4 gap; the script judges the report instead of the raw exit code.
 
 It compiles `OumvSpring.java` + `Selftest.java` with `javac`, copies the fixtures to a
 temp directory, spawns the adapter through the same source-launcher command used in
-production, and runs 84 assertions over handshake, L0–L3, getSource, applyEdit
-(create/patch/symbol/delete/rename, OCC conflict, syntax/traversal/missing guards),
-verify, understand and session lifecycle.
+production, and runs 108 assertions over handshake, L0–L3, getSource, applyEdit
+(create/patch/symbol/delete/rename, OCC conflict, syntax/traversal/missing guards,
+wire 1.7.0 `-32009` hints and inline verify), verify, understand and session lifecycle.
 
 ## Deliberate non-goals and resolved ambiguities
 

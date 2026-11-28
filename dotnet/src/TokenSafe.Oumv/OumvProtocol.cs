@@ -57,8 +57,8 @@ public sealed class OumvException : Exception
     public static OumvException Security(string message) =>
         new(OumvErrorCode.SecurityViolation, message);
 
-    public static OumvException NotFound(string message) =>
-        new(OumvErrorCode.ResourceNotFound, message);
+    public static OumvException NotFound(string message, IDictionary<string, object?>? data = null) =>
+        new(OumvErrorCode.ResourceNotFound, message, data);
 
     public static OumvException Validation(string message, IDictionary<string, object?>? data = null) =>
         new(OumvErrorCode.ValidationFailed, message, data);

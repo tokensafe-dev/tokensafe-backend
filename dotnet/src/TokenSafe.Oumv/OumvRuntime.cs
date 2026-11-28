@@ -11,7 +11,7 @@ namespace TokenSafe.Oumv;
 /// </summary>
 public sealed class OumvRuntime
 {
-    public const string ProtocolVersion = "1.6.0";
+    public const string ProtocolVersion = "1.7.0";
 
     private readonly OumvOptions _options;
     private readonly SourceEditor _editor;
@@ -177,7 +177,7 @@ public sealed class OumvRuntime
                 "oumv/observe" => Observe(paramsNode),
                 "oumv/understand" => await UnderstandAsync(paramsNode, cancellationToken),
                 "oumv/getSource" => GetSource(paramsNode),
-                "oumv/applyEdit" => ApplyEditIdempotent(paramsNode),
+                "oumv/applyEdit" => await ApplyEditIdempotentAsync(paramsNode, effectiveToken),
                 "oumv/previewEdit" => PreviewEditIdempotent(paramsNode),
                 "oumv/index" => IndexSymbols(paramsNode),
                 "oumv/build" => await BuildAsync(paramsNode, cancellationToken),
@@ -248,7 +248,7 @@ public sealed class OumvRuntime
         {
             var parts = requestedVersion.Split('.');
             if (parts.Length < 2 || !int.TryParse(parts[0], out var major) || !int.TryParse(parts[1], out var minor) ||
-                major != 1 || minor > 6)
+                major != 1 || minor > 7)
                 throw OumvException.Unsupported(
                     $"UNSUPPORTED_CAPABILITY: protocol version {requestedVersion} (this runtime serves {ProtocolVersion})",
                     new Dictionary<string, object?> { ["reason"] = "unsupported_version" });
@@ -290,7 +290,10 @@ public sealed class OumvRuntime
             return capabilities;
         }
 
-        capabilities["mutate"] = OumvJson.Obj(("occ", true), ("syntaxGuard", true), ("multiFile", true), ("preview", true));
+        // Wire 1.7.0: applyEdit accepts an inline `verify` object and runs it in the
+        // same call. Only advertised here, where applyEdit itself is registered.
+        capabilities["mutate"] = OumvJson.Obj(
+            ("occ", true), ("syntaxGuard", true), ("multiFile", true), ("preview", true), ("inlineVerify", true));
         capabilities["verify"] = OumvJson.Obj(("multiMetric", true), ("sandboxRollback", _sandbox.HasEngine), ("build", true));
         return capabilities;
     }
@@ -671,8 +674,25 @@ public sealed class OumvRuntime
     /// result verbatim instead of a second write or a spurious -32001. Keyed by
     /// sessionId:key, pruned when the session goes away.
     /// </summary>
-    private JsonObject ApplyEditIdempotent(JsonObject parameters) =>
-        WithIdempotency(parameters, ApplyEdit);
+    private Task<JsonObject> ApplyEditIdempotentAsync(JsonObject parameters, CancellationToken cancellationToken) =>
+        WithIdempotencyAsync(parameters, item => ApplyEditAsync(item, cancellationToken));
+
+    private async Task<JsonObject> WithIdempotencyAsync(
+        JsonObject parameters, Func<JsonObject, Task<JsonObject>> invoke)
+    {
+        var key = OumvJson.Str(parameters["idempotencyKey"])?.Trim();
+        if (string.IsNullOrEmpty(key)) return await invoke(parameters);
+
+        var sessionId = OumvJson.Str(parameters["sessionId"]) ?? "default";
+        var cacheKey = sessionId + ":" + key;
+        if (_idempotency.TryGetValue(cacheKey, out var cached))
+            return (JsonObject)cached.Result.DeepClone();
+
+        var result = await invoke(parameters);
+        PruneIdempotency();
+        _idempotency[cacheKey] = (_time.GetUtcNow(), result.DeepClone());
+        return result;
+    }
 
     private JsonObject PreviewEditIdempotent(JsonObject parameters) =>
         WithIdempotency(parameters, PreviewEdit);
@@ -705,20 +725,72 @@ public sealed class OumvRuntime
         }
     }
 
-    private JsonObject ApplyEdit(JsonObject parameters)
+    private async Task<JsonObject> ApplyEditAsync(JsonObject parameters, CancellationToken cancellationToken)
     {
         if (!_options.EnableMutations)
             throw new OumvException(OumvErrorCode.PermissionDenied, "PERMISSION_DENIED: mutate capability is disabled by policy");
 
+        // Wire 1.5.0: a request carrying `edits` is a multi-file atomic batch.
         if (parameters["edits"] is JsonArray edits)
+        {
+            // Wire 1.7.0: verify needs one unambiguous edited file. A batch that also
+            // asks for a verdict is refused instead of silently skipping it — a client
+            // must never believe a probe ran when it did not.
+            if (parameters["verify"] is JsonObject)
+                throw OumvException.Validation(
+                    "VALIDATION_FAILED: verify is not supported on an applyEdit batch; send a single edit or call verify separately",
+                    new Dictionary<string, object?> { ["reason"] = "verify_not_batchable" });
             return ApplyEditBatch(parameters, edits);
+        }
 
         var result = ApplyEditSingle(parameters);
         PublishState(
             OumvJson.Str(result["path"]) ?? string.Empty,
             (OumvJson.Str(parameters["mode"]) ?? "replace").ToLowerInvariant(),
             OumvJson.Str(parameters["sessionId"]));
+        return await AttachInlineVerifyAsync(result, parameters, cancellationToken);
+    }
+
+    /// <summary>
+    /// Wire 1.7.0 §4.3: after a single-file edit applied, run the caller's
+    /// verification object in-process (the same object as `oumv/verify`) and report
+    /// exactly one of `verify` (the verdict) or `verifyError` ({code,message,data?}).
+    /// The edit is already on disk and is never rolled back because the probe failed
+    /// or could not run.
+    /// </summary>
+    private async Task<JsonObject> AttachInlineVerifyAsync(
+        JsonObject result, JsonObject parameters, CancellationToken cancellationToken)
+    {
+        if (parameters["verify"] is not JsonObject verifyRequest) return result;
+
+        try
+        {
+            result["verify"] = await VerifyAsync(verifyRequest, cancellationToken);
+        }
+        catch (OumvException error)
+        {
+            result["verifyError"] = OumvErrorJson(error);
+        }
+        catch (Exception unexpected)
+        {
+            // An in-process probe must never turn a successful edit into an RPC error.
+            result["verifyError"] = OumvErrorJson(
+                OumvException.Internal($"INTERNAL_ERROR: {unexpected.Message}"));
+        }
         return result;
+    }
+
+    /// <summary>The wire shape of a nested error object: {code, message, data?}.</summary>
+    private static JsonObject OumvErrorJson(OumvException error)
+    {
+        var payload = new JsonObject { ["code"] = error.Code, ["message"] = error.Message };
+        if (error.Details.Count > 0)
+        {
+            var data = new JsonObject();
+            foreach (var (key, value) in error.Details) data[key] = OumvJson.ToNode(value);
+            payload["data"] = data;
+        }
+        return payload;
     }
 
     private JsonObject ApplyEditSingle(JsonObject parameters)

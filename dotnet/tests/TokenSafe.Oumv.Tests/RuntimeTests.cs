@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
@@ -576,6 +577,242 @@ public sealed class RuntimeTests : IDisposable
         Assert.Equal("passed", result?["status"]?.GetValue<string>());
         Assert.Equal("echo oumv-build-ok", result?["command"]?.GetValue<string>());
         Assert.Equal(0, result?["exitCode"]?.GetValue<int>());
+    }
+
+    /* --------------------------------------- wire 1.7.0 inline verify */
+
+    [Fact]
+    public async Task Batch_with_inline_verify_is_refused_before_any_write()
+    {
+        var existing = "public static class BatchA { public static int Value => 1; }\n";
+        Write("batch_a.cs", existing);
+
+        var response = await Call("oumv/applyEdit", new JsonObject
+        {
+            ["edits"] = new JsonArray(
+                new JsonObject
+                {
+                    ["path"] = "batch_a.cs",
+                    ["replacement"] = "public static class BatchA { public static int Value => 2; }\n",
+                    ["expectedVersion"] = OumvJson.Sha256(existing),
+                },
+                new JsonObject
+                {
+                    ["path"] = "batch_b.cs",
+                    ["mode"] = "create",
+                    ["replacement"] = "public static class BatchB { }\n",
+                }),
+            ["verify"] = new JsonObject { ["target"] = "GET /health" },
+        });
+
+        Assert.Equal(OumvErrorCode.ValidationFailed, ErrorCode(response));
+        Assert.Equal("verify_not_batchable", response!["error"]!["data"]!["reason"]!.GetValue<string>());
+        // The refusal happens before staging, so neither item touched the disk.
+        Assert.Equal(existing, File.ReadAllText(Path.Combine(_workspace, "batch_a.cs")));
+        Assert.False(File.Exists(Path.Combine(_workspace, "batch_b.cs")));
+    }
+
+    [Fact]
+    public async Task Inline_verify_returns_the_verdict_beside_the_applied_edit()
+    {
+        var runtime = RuntimeWith(Probe("POST /api/items", async context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status201Created;
+            await context.Response.WriteAsync("{\"ok\":true}");
+        }));
+        var before = "public static class Value { public static int Number => 1; }\n";
+        Write("inline.cs", before);
+
+        var response = await Send(runtime, "oumv/applyEdit", new JsonObject
+        {
+            ["path"] = "inline.cs",
+            ["replacement"] = "public static class Value { public static int Number => 2; }\n",
+            ["expectedVersion"] = OumvJson.Sha256(before),
+            ["verify"] = new JsonObject
+            {
+                ["target"] = "POST /api/items",
+                ["payload"] = new JsonObject { ["title"] = "x" },
+            },
+        });
+
+        Assert.Null(response!["error"]);
+        var result = response["result"]!;
+        Assert.Equal("APPLIED", result["status"]!.GetValue<string>());
+        var verify = result["verify"];
+        Assert.NotNull(verify);
+        Assert.Equal("passed", verify!["status"]!.GetValue<string>());
+        Assert.Equal(StatusCodes.Status201Created, verify["statusCode"]!.GetValue<int>());
+        Assert.Null(result["verifyError"]);
+        Assert.Contains("=> 2", File.ReadAllText(Path.Combine(_workspace, "inline.cs")));
+    }
+
+    [Fact]
+    public async Task Inline_verify_error_is_reported_without_rolling_the_edit_back()
+    {
+        // No endpoints registered: a verify target that cannot resolve is -32009.
+        var runtime = RuntimeWith();
+        var before = "public static class Value { public static int Number => 1; }\n";
+        Write("inline.cs", before);
+
+        var response = await Send(runtime, "oumv/applyEdit", new JsonObject
+        {
+            ["path"] = "inline.cs",
+            ["replacement"] = "public static class Value { public static int Number => 2; }\n",
+            ["expectedVersion"] = OumvJson.Sha256(before),
+            ["verify"] = new JsonObject { ["target"] = "POST /missing" },
+        });
+
+        Assert.Null(response!["error"]);
+        var result = response["result"]!;
+        Assert.Equal("APPLIED", result["status"]!.GetValue<string>());
+        Assert.Null(result["verify"]);
+        var verifyError = result["verifyError"];
+        Assert.NotNull(verifyError);
+        Assert.Equal(OumvErrorCode.ResourceNotFound, verifyError!["code"]!.GetValue<int>());
+        Assert.StartsWith("RESOURCE_NOT_FOUND", verifyError["message"]!.GetValue<string>());
+        Assert.Contains("=> 2", File.ReadAllText(Path.Combine(_workspace, "inline.cs")));
+    }
+
+    [Fact]
+    public async Task Inline_verify_failure_is_a_verdict_and_never_a_rollback()
+    {
+        var runtime = RuntimeWith(Probe("GET /broken", context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            return Task.CompletedTask;
+        }));
+        var before = "public static class Value { public static int Number => 1; }\n";
+        Write("inline.cs", before);
+
+        var response = await Send(runtime, "oumv/applyEdit", new JsonObject
+        {
+            ["path"] = "inline.cs",
+            ["replacement"] = "public static class Value { public static int Number => 2; }\n",
+            ["expectedVersion"] = OumvJson.Sha256(before),
+            ["verify"] = new JsonObject { ["target"] = "GET /broken" },
+        });
+
+        Assert.Null(response!["error"]);
+        var result = response["result"]!;
+        Assert.Equal("APPLIED", result["status"]!.GetValue<string>());
+        Assert.Null(result["verifyError"]);
+        Assert.Equal("failed", result["verify"]!["status"]!.GetValue<string>());
+        Assert.Equal(500, result["verify"]!["statusCode"]!.GetValue<int>());
+        Assert.Contains("=> 2", File.ReadAllText(Path.Combine(_workspace, "inline.cs")));
+    }
+
+    [Fact]
+    public async Task Handshake_advertises_inline_verify_and_accepts_wire_1_7()
+    {
+        var response = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.7.0" });
+        Assert.Null(response!["error"]);
+        Assert.Equal("1.7.0", response["result"]!["protocolVersion"]!.GetValue<string>());
+        Assert.True(response["result"]!["capabilities"]!["mutate"]!["inlineVerify"]!.GetValue<bool>());
+
+        var future = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.8.0" });
+        Assert.Equal(OumvErrorCode.UnsupportedCapability, ErrorCode(future));
+    }
+
+    /* ---------------------------------- wire 1.7.0 actionable patch misses */
+
+    [Fact]
+    public async Task Patch_window_miss_names_the_real_occurrences_and_window()
+    {
+        var content = "public static class Value\n{\n    public static int Number()\n    {\n        return 1;\n    }\n}\n";
+        Write("patch.cs", content);
+
+        var response = await Call("oumv/applyEdit", new JsonObject
+        {
+            ["path"] = "patch.cs",
+            ["mode"] = "patch",
+            ["expectedVersion"] = OumvJson.Sha256(content),
+            ["hunks"] = new JsonArray(new JsonObject
+            {
+                ["target"] = "return 1;",
+                ["replacement"] = "return 2;",
+                ["startLine"] = 1,
+                ["endLine"] = 2,
+            }),
+        });
+
+        Assert.Equal(OumvErrorCode.ResourceNotFound, ErrorCode(response));
+        var data = response!["error"]!["data"]!;
+        Assert.Equal("target_not_found", data["reason"]!.GetValue<string>());
+        var occurrences = data["occurrences"]!.AsArray();
+        Assert.Single(occurrences);
+        Assert.Equal(5, occurrences[0]!["line"]!.GetValue<int>());
+        Assert.Equal("return 1;", occurrences[0]!["text"]!.GetValue<string>());
+        Assert.Equal(2, data["suggestedWindow"]!["startLine"]!.GetValue<int>());
+        Assert.Equal(7, data["suggestedWindow"]!["endLine"]!.GetValue<int>());
+        Assert.Equal(content, File.ReadAllText(Path.Combine(_workspace, "patch.cs")));
+    }
+
+    [Fact]
+    public async Task Patch_miss_offers_the_nearest_resembling_lines()
+    {
+        var content = "public static class Value\n{\n    public static int Number()\n    {\n        return 1; // expected\n    }\n}\n";
+        Write("patch.cs", content);
+
+        var response = await Call("oumv/applyEdit", new JsonObject
+        {
+            ["path"] = "patch.cs",
+            ["mode"] = "patch",
+            ["expectedVersion"] = OumvJson.Sha256(content),
+            ["hunks"] = new JsonArray(new JsonObject
+            {
+                ["target"] = "        return 2; // wanted",
+                ["replacement"] = "        return 3;",
+            }),
+        });
+
+        Assert.Equal(OumvErrorCode.ResourceNotFound, ErrorCode(response));
+        var data = response!["error"]!["data"]!;
+        Assert.Equal("target_not_found", data["reason"]!.GetValue<string>());
+        Assert.Null(data["occurrences"]);
+        var nearest = data["nearest"]!.AsArray();
+        Assert.NotEmpty(nearest);
+        Assert.Equal(5, nearest[0]!["line"]!.GetValue<int>());
+        Assert.Equal("return 1; // expected", nearest[0]!["text"]!.GetValue<string>());
+        Assert.Equal(2, data["suggestedWindow"]!["startLine"]!.GetValue<int>());
+        Assert.Equal(7, data["suggestedWindow"]!["endLine"]!.GetValue<int>());
+        Assert.Equal(content, File.ReadAllText(Path.Combine(_workspace, "patch.cs")));
+    }
+
+    private OumvRuntime RuntimeWith(params Endpoint[] endpoints) => new(
+        new OumvOptions { WorkspaceRoot = _workspace, Version = "test" },
+        new SourceEditor(_workspace),
+        new EndpointCatalog(new StaticEndpointDataSource(endpoints)),
+        NoDbSandbox.Instance,
+        new ServiceCollection().BuildServiceProvider(),
+        _time);
+
+    private static Task<JsonNode?> Send(OumvRuntime runtime, string method, JsonObject parameters) =>
+        runtime.HandleAsync(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = 1,
+            ["method"] = method,
+            ["params"] = parameters,
+        });
+
+    private static RouteEndpoint Probe(string target, RequestDelegate handler)
+    {
+        var space = target.IndexOf(' ');
+        var method = target[..space];
+        var path = target[(space + 1)..];
+        return new RouteEndpoint(
+            handler,
+            RoutePatternFactory.Parse(path),
+            order: 0,
+            new EndpointMetadataCollection(new HttpMethodMetadata(new[] { method })),
+            displayName: target);
+    }
+
+    private sealed class StaticEndpointDataSource(params Endpoint[] endpoints) : EndpointDataSource
+    {
+        public override IReadOnlyList<Endpoint> Endpoints => endpoints;
+
+        public override IChangeToken GetChangeToken() => new CancellationChangeToken(CancellationToken.None);
     }
 
     private sealed class ProbeContext(DbContextOptions<ProbeContext> options) : DbContext(options);

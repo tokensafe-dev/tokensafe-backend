@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { OumvRuntime, mountTokensafe, tracingMiddleware } from '../src/index.js';
-import { createWorkspace, hasConformanceRunner, runFixtures, type Workspace } from './helpers/workspace.js';
+import { createWorkspace, hasConformanceRunner, runFixtures, sha, type Workspace } from './helpers/workspace.js';
 
 describe('Express adapter', () => {
   let workspace: Workspace;
@@ -190,6 +192,37 @@ describe('Express adapter', () => {
     expect(body.result.dbDiff).toEqual({ rollback: true, queries: 1, driver: 'app-hook' });
     expect(body.result.scope.notExecuted).not.toContain('persistent database state');
     expect(probeRows).toBe(0);
+  });
+
+  it('runs an inline verify from an HTTP-transported RPC against a clean inner request', async () => {
+    const relative = 'inline_http.js';
+    const content = 'export const value = 1;\n';
+    fs.writeFileSync(path.join(workspace.dir, relative), content);
+
+    const response = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 9,
+        method: 'oumv/applyEdit',
+        params: {
+          path: relative,
+          mode: 'replace',
+          replacement: 'export const value = 2;\n',
+          expectedVersion: sha(content),
+          verify: { target: 'GET /api/orders' },
+        },
+      }),
+    });
+    const body = (await response.json()) as any;
+
+    expect(body.result.status).toBe('APPLIED');
+    expect(body.result.verifyError).toBeUndefined();
+    expect(body.result.verify.status).toBe('passed');
+    // The probe reached GET /api/orders (200), never the RPC's own POST handler
+    // (405): the inner request must not inherit the caller's framework state.
+    expect(body.result.verify.statusCode).toBe(200);
   });
 
   it('rejects a wrong session token with 401', async () => {

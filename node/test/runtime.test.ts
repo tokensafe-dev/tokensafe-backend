@@ -38,14 +38,14 @@ describe('OumvRuntime core', () => {
     expect(codeOf(() => runtime.observe({ level: 'L0', format: 'yaml' }))).toBe(-32006);
   });
 
-  it('enforces the guard order: jail -> missing -> syntax -> version -> OCC', () => {
+  it('enforces the guard order: jail -> missing -> syntax -> version -> OCC', async () => {
     const workspace = createWorkspace();
     cleanup = workspace.cleanup;
     const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
 
-    const attempt = (params: Record<string, any>) => {
+    const attempt = async (params: Record<string, any>) => {
       try {
-        runtime.applyEdit(params);
+        await runtime.applyEdit(params);
         return 'ok';
       } catch (error: any) {
         return error.code;
@@ -53,19 +53,19 @@ describe('OumvRuntime core', () => {
     };
 
     // A traversal path wins over everything else, even when the file is missing.
-    expect(attempt({ path: '../outside.js', replacement: 'x', expectedVersion: 'sha256:' + '0'.repeat(64) })).toBe(-32003);
-    expect(attempt({ path: 'missing.js', replacement: 'x', expectedVersion: 'sha256:' + '0'.repeat(64) })).toBe(-32009);
-    expect(attempt({ path: 'edit_target.js', replacement: 'export function Broken( {\n' })).toBe(-32002);
-    expect(attempt({ path: 'edit_target.js', replacement: 'export const value = 1;\n' })).toBe(-32011);
+    expect(await attempt({ path: '../outside.js', replacement: 'x', expectedVersion: 'sha256:' + '0'.repeat(64) })).toBe(-32003);
+    expect(await attempt({ path: 'missing.js', replacement: 'x', expectedVersion: 'sha256:' + '0'.repeat(64) })).toBe(-32009);
+    expect(await attempt({ path: 'edit_target.js', replacement: 'export function Broken( {\n' })).toBe(-32002);
+    expect(await attempt({ path: 'edit_target.js', replacement: 'export const value = 1;\n' })).toBe(-32011);
     expect(
-      attempt({ path: 'edit_target.js', replacement: 'export const value = 1;\n', expectedVersion: 'sha256:' + '0'.repeat(64) })
+      await attempt({ path: 'edit_target.js', replacement: 'export const value = 1;\n', expectedVersion: 'sha256:' + '0'.repeat(64) })
     ).toBe(-32001);
 
     // The same order holds for patch, symbol and every batch item: a stale version
     // paired with broken syntax answers -32002 (guard 3), never -32001 (guard 5).
     const stale = 'sha256:' + '0'.repeat(64);
     expect(
-      attempt({
+      await attempt({
         path: 'edit_target.js',
         mode: 'patch',
         hunks: [{ target: 'export const value = 41;', replacement: 'export function Broken( {' }],
@@ -73,7 +73,7 @@ describe('OumvRuntime core', () => {
       })
     ).toBe(-32002);
     expect(
-      attempt({
+      await attempt({
         path: 'symbol_target.js',
         mode: 'symbol',
         symbol: 'value',
@@ -82,7 +82,7 @@ describe('OumvRuntime core', () => {
       })
     ).toBe(-32002);
     expect(
-      attempt({
+      await attempt({
         edits: [
           { path: 'edit_target.js', mode: 'replace', replacement: 'export function Broken( {', expectedVersion: stale },
         ],
@@ -90,12 +90,12 @@ describe('OumvRuntime core', () => {
     ).toBe(-32002);
   });
 
-  it('creates a new file with mode=create and never overwrites', () => {
+  it('creates a new file with mode=create and never overwrites', async () => {
     const workspace = createWorkspace();
     cleanup = workspace.cleanup;
     const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
 
-    const created: any = runtime.applyEdit({
+    const created: any = await runtime.applyEdit({
       path: 'lib/created.js',
       replacement: 'export const created = true;\n',
       mode: 'create',
@@ -106,7 +106,7 @@ describe('OumvRuntime core', () => {
 
     let code = 0;
     try {
-      runtime.applyEdit({ path: 'lib/created.js', replacement: 'x = 1;\n', mode: 'create' });
+      await runtime.applyEdit({ path: 'lib/created.js', replacement: 'x = 1;\n', mode: 'create' });
     } catch (error: any) {
       code = error.code;
     }
@@ -114,7 +114,7 @@ describe('OumvRuntime core', () => {
 
     code = 0;
     try {
-      runtime.applyEdit({
+      await runtime.applyEdit({
         path: 'lib/other.js',
         replacement: 'x = 1;\n',
         mode: 'create',
@@ -205,7 +205,7 @@ describe('OumvRuntime core', () => {
     expect(l4.data.traceCount).toBe(1);
   });
 
-  it('publishes a state event on an applied edit and replays it by monotonic id', () => {
+  it('publishes a state event on an applied edit and replays it by monotonic id', async () => {
     const workspace = createWorkspace();
     cleanup = workspace.cleanup;
     const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
@@ -217,7 +217,7 @@ describe('OumvRuntime core', () => {
     const content = 'const value = 1;\n';
     fs.writeFileSync(path.join(workspace.dir, relative), content);
 
-    const result: any = runtime.applyEdit({
+    const result: any = await runtime.applyEdit({
       path: relative,
       mode: 'patch',
       expectedVersion: sha(content),
@@ -368,6 +368,167 @@ describe('OumvRuntime core', () => {
       expect(understood.workspaceVersion).toBe(fresh.workspaceVersion);
       const uShort: any = runtime.understand({ query: 'causality', ifVersion: fresh.workspaceVersion });
       expect(uShort.unchanged).toBe(true);
+    });
+  });
+  describe('wire 1.7.0 inline verify and -32009 hints', () => {
+    it('runs an inline verify and reports the verdict beside the applied edit', async () => {
+      const workspace = createWorkspace();
+      cleanup = workspace.cleanup;
+      const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
+      runtime.setHandler((_req, res) => {
+        res.statusCode = 201;
+        res.end('{"ok":true}');
+      });
+      const relative = 'inline_verify.js';
+      const content = 'export const value = 1;\n';
+      const replacement = 'export const value = 2;\n';
+      fs.writeFileSync(path.join(workspace.dir, relative), content);
+
+      const result: any = await runtime.applyEdit({
+        path: relative,
+        mode: 'replace',
+        replacement,
+        expectedVersion: sha(content),
+        verify: { target: 'POST /api/items', payload: { title: 'x' } },
+      });
+      await runtime.dispose();
+
+      expect(result.status).toBe('APPLIED');
+      expect(result.verify).toMatchObject({ status: 'passed', statusCode: 201 });
+      expect(result.verifyError).toBeUndefined();
+      expect(fs.readFileSync(path.join(workspace.dir, relative), 'utf-8')).toBe(replacement);
+    });
+
+    it('reports verifyError and never rolls the edit back', async () => {
+      const workspace = createWorkspace();
+      cleanup = workspace.cleanup;
+      // No application handler is mounted: the probe cannot run.
+      const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
+      const relative = 'no_rollback.js';
+      const content = 'export const value = 1;\n';
+      const replacement = 'export const value = 2;\n';
+      fs.writeFileSync(path.join(workspace.dir, relative), content);
+
+      const result: any = await runtime.applyEdit({
+        path: relative,
+        mode: 'replace',
+        replacement,
+        expectedVersion: sha(content),
+        verify: { target: 'GET /health' },
+      });
+      await runtime.dispose();
+
+      expect(result.status).toBe('APPLIED');
+      expect(result.newVersion).toBe(sha(replacement));
+      expect(result.verify).toBeUndefined();
+      expect(result.verifyError).toMatchObject({ code: -32008 });
+      expect(fs.readFileSync(path.join(workspace.dir, relative), 'utf-8')).toBe(replacement);
+    });
+
+    it('refuses verify on the batch envelope before any write', async () => {
+      const workspace = createWorkspace();
+      cleanup = workspace.cleanup;
+      const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
+      const target = 'batch_inline.js';
+
+      await expect(
+        runtime.applyEdit({
+          edits: [{ path: target, mode: 'create', replacement: 'export const batch = true;\n' }],
+          verify: { target: 'GET /health' },
+        })
+      ).rejects.toMatchObject({ code: -32011, data: { reason: 'verify_not_batchable' } });
+
+      // A refused batch is refused before staging: no file, no state event.
+      expect(fs.existsSync(path.join(workspace.dir, target))).toBe(false);
+      expect(runtime.eventsSince(0)).toHaveLength(0);
+    });
+
+    it('answers -32011 verify_not_batchable over JSON-RPC and writes nothing', async () => {
+      const workspace = createWorkspace();
+      cleanup = workspace.cleanup;
+      const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
+      const relative = 'batch_rpc.js';
+      const content = 'export const value = 1;\n';
+      fs.writeFileSync(path.join(workspace.dir, relative), content);
+
+      const { Dispatcher } = await import('../src/transport/dispatcher.js');
+      const response = await new Dispatcher(runtime).dispatch({
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'oumv/applyEdit',
+        params: {
+          edits: [{ path: relative, mode: 'replace', replacement: 'export const value = 2;\n', expectedVersion: sha(content) }],
+          verify: { target: 'GET /health' },
+        },
+      });
+
+      expect(response.error?.code).toBe(-32011);
+      expect(response.error?.data?.reason).toBe('verify_not_batchable');
+      expect(fs.readFileSync(path.join(workspace.dir, relative), 'utf-8')).toBe(content);
+    });
+
+    it('names the nearest lines and a window when a patch target is absent', async () => {
+      const workspace = createWorkspace();
+      cleanup = workspace.cleanup;
+      const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
+      const relative = 'nearest.js';
+      const content = '// app\nexport function value() {\n  return 1; // expected\n}\n';
+      fs.writeFileSync(path.join(workspace.dir, relative), content);
+
+      let error: any;
+      try {
+        await runtime.applyEdit({
+          path: relative,
+          mode: 'patch',
+          expectedVersion: sha(content),
+          hunks: [{ target: '  return 2; // wanted', replacement: '  return 3;' }],
+        });
+      } catch (err: any) {
+        error = err;
+      }
+
+      expect(error.code).toBe(-32009);
+      expect(error.data.reason).toBe('target_not_found');
+      expect(error.data.nearest[0].line).toBe(3);
+      expect(error.data.nearest[0].text).toContain('return 1');
+      expect(error.data.suggestedWindow.startLine).toBeLessThanOrEqual(3);
+      expect(error.data.suggestedWindow.endLine).toBeGreaterThanOrEqual(3);
+      // A failed hunk never writes.
+      expect(fs.readFileSync(path.join(workspace.dir, relative), 'utf-8')).toBe(content);
+    });
+
+    it('names where a windowed patch target really is', async () => {
+      const workspace = createWorkspace();
+      cleanup = workspace.cleanup;
+      const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
+      const relative = 'window_miss.js';
+      const content = 'export const a = 1;\nexport const b = 2;\nexport const value = 41;\n';
+      fs.writeFileSync(path.join(workspace.dir, relative), content);
+
+      let error: any;
+      try {
+        await runtime.applyEdit({
+          path: relative,
+          mode: 'patch',
+          expectedVersion: sha(content),
+          hunks: [{ target: 'export const value = 41;', replacement: 'export const value = 42;', startLine: 1, endLine: 1 }],
+        });
+      } catch (err: any) {
+        error = err;
+      }
+
+      expect(error.code).toBe(-32009);
+      expect(error.data.reason).toBe('target_not_found');
+      expect(error.data.occurrences).toEqual([{ line: 3, text: 'export const value = 41;' }]);
+      expect(error.data.suggestedWindow).toEqual({ startLine: 1, endLine: 4 });
+    });
+
+    it('advertises mutate.inlineVerify on 1.7.0 and still refuses 1.8.0', () => {
+      const runtime = new OumvRuntime({ workspaceDir: process.cwd() });
+      const handshake: any = runtime.handshake({ protocolVersion: '1.7.0' });
+      expect(handshake.protocolVersion).toBe('1.7.0');
+      expect(handshake.capabilities.mutate.inlineVerify).toBe(true);
+      expect(() => runtime.handshake({ protocolVersion: '1.8.0' })).toThrowError(/UNSUPPORTED_CAPABILITY/);
     });
   });
 

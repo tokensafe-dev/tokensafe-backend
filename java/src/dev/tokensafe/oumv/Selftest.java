@@ -67,7 +67,7 @@ public final class Selftest {
         // ---- handshake -------------------------------------------------
         Map<String, Object> handshake = client.call("oumv/handshake", OumvSpring.map("protocolVersion", "1.0.0"));
         Map<String, Object> handshakeResult = result(handshake, "handshake");
-        check("1.6.0".equals(handshakeResult.get("protocolVersion")), "handshake serves protocol 1.6.0");
+        check("1.7.0".equals(handshakeResult.get("protocolVersion")), "handshake serves protocol 1.7.0");
         check("backend".equals(handshakeResult.get("profile")), "handshake profile is backend");
         check(handshakeResult.get("sessionId") instanceof String, "handshake issues a sessionId");
         String sessionId = String.valueOf(handshakeResult.get("sessionId"));
@@ -75,6 +75,8 @@ public final class Selftest {
                 "without --app-url the handshake advertises L0-L3 (no L4)");
         checkEquals(deep(handshakeResult, "capabilities", "understand", "causality"), Boolean.FALSE,
                 "without --app-url the handshake does not claim causality");
+        checkEquals(deep(handshakeResult, "capabilities", "mutate", "inlineVerify"), Boolean.TRUE,
+                "the handshake advertises mutate.inlineVerify (wire 1.7.0)");
 
         // ---- observe L0/L1 ---------------------------------------------
         Map<String, Object> l0 = result(client.call("oumv/observe", OumvSpring.map("level", "L0")), "observe L0");
@@ -185,6 +187,116 @@ public final class Selftest {
         checkEquals(deep(ambiguous, "error", "data", "count"), 2L, "ambiguous patch reports count=2");
         checkEquals(deep(ambiguous, "error", "data", "lines"), List.of(1L, 2L),
                 "ambiguous patch reports occurrence lines [1, 2]");
+
+        // ---- applyEdit: -32009 hints + inline verify (wire 1.7.0) ------
+        String nearestText = "class SelftestNearest {\n    int value() {\n"
+                + "        return 1; // expected\n    }\n}\n";
+        result(client.call("oumv/applyEdit",
+                OumvSpring.map("path", "sandbox/SelftestNearest.java", "replacement", nearestText, "mode", "create")),
+                "create nearest-hint file");
+        Map<String, Object> nearestMiss = client.call("oumv/applyEdit",
+                OumvSpring.map("path", "sandbox/SelftestNearest.java", "expectedVersion", occ(nearestText),
+                        "mode", "patch",
+                        "hunks", List.of(OumvSpring.map("target", "        return 7; // wanted",
+                                "replacement", "        return 8; // wanted"))));
+        expectError(nearestMiss, -32009, "a hunk target that is nowhere is -32009");
+        checkEquals(deep(nearestMiss, "error", "data", "reason"), "target_not_found",
+                "missing-target reason is target_not_found");
+        Object nearest = deep(nearestMiss, "error", "data", "nearest");
+        check(nearest instanceof List && !((List<?>) nearest).isEmpty(),
+                "wire 1.7.0: a missing target reports the nearest resembling lines");
+        checkEquals(nearest instanceof List && !((List<?>) nearest).isEmpty()
+                ? ((Map<?, ?>) ((List<?>) nearest).get(0)).get("line") : null, 3L,
+                "nearest names the return line (3)");
+        Object missWindow = deep(nearestMiss, "error", "data", "suggestedWindow");
+        check(missWindow instanceof Map
+                && ((Number) ((Map<?, ?>) missWindow).get("startLine")).intValue() <= 3
+                && ((Number) ((Map<?, ?>) missWindow).get("endLine")).intValue() >= 3,
+                "wire 1.7.0: the suggestedWindow brackets the nearest match");
+
+        Map<String, Object> windowMiss = client.call("oumv/applyEdit",
+                OumvSpring.map("path", "sandbox/SelftestNearest.java", "expectedVersion", occ(nearestText),
+                        "mode", "patch",
+                        "hunks", List.of(OumvSpring.map("target", "        return 1; // expected",
+                                "replacement", "        return 2; // expected",
+                                "startLine", 1, "endLine", 2))));
+        expectError(windowMiss, -32009, "a target outside the requested window is -32009");
+        Object occurrences = deep(windowMiss, "error", "data", "occurrences");
+        check(occurrences instanceof List && ((List<?>) occurrences).size() == 1
+                && ((Map<?, ?>) ((List<?>) occurrences).get(0)).get("line").equals(3L),
+                "wire 1.7.0: a window miss names where the target really is (line 3)");
+        check(deep(windowMiss, "error", "data", "suggestedWindow") instanceof Map,
+                "wire 1.7.0: a window miss suggests the window that would contain the target");
+
+        Map<String, Object> inlineVerified = result(client.call("oumv/applyEdit",
+                OumvSpring.map("path", "sandbox/SelftestNearest.java", "expectedVersion", occ(nearestText),
+                        "mode", "patch",
+                        "hunks", List.of(OumvSpring.map("target", "        return 1; // expected",
+                                "replacement", "        return 2; // expected")),
+                        "verify", OumvSpring.map("target", "GET /api/products", "action", "conformance-probe"))),
+                "applyEdit inline verify");
+        checkEquals(inlineVerified.get("status"), "APPLIED", "inline verify still reports APPLIED");
+        checkEquals(deep(inlineVerified, "verify", "status"), "passed",
+                "inline verify runs the configured verification command in-process");
+        check(inlineVerified.get("verifyError") == null, "a passing inline verify carries no verifyError");
+
+        Map<String, Object> inlineVerifyError = result(client.call("oumv/applyEdit",
+                OumvSpring.map("path", "sandbox/SelftestNearest.java",
+                        "expectedVersion", inlineVerified.get("newVersion"), "mode", "patch",
+                        "hunks", List.of(OumvSpring.map("target", "        return 2; // expected",
+                                "replacement", "        return 3; // expected")),
+                        "verify", OumvSpring.map("target", ""))),
+                "applyEdit inline verify error");
+        checkEquals(inlineVerifyError.get("status"), "APPLIED",
+                "an unverifiable edit is never rolled back");
+        check(inlineVerifyError.get("verify") == null, "a verify dispatch error reports no verdict");
+        checkEquals(deep(inlineVerifyError, "verifyError", "code"), -32602L,
+                "wire 1.7.0: verifyError carries the dispatch error code");
+        checkEquals(deep(inlineVerifyError, "verifyError", "data", "reason"), "target_required",
+                "verifyError carries the dispatch error data");
+        String afterVerifyError = String.valueOf(result(client.call("oumv/getSource",
+                OumvSpring.map("path", "sandbox/SelftestNearest.java")), "getSource after verify error")
+                .get("source"));
+        check(afterVerifyError.contains("return 3; // expected"),
+                "the edit stays applied on disk after a verify error");
+        expectError(client.call("oumv/applyEdit",
+                OumvSpring.map("path", "sandbox/SelftestNearest.java",
+                        "expectedVersion", inlineVerifyError.get("newVersion"),
+                        "mode", "patch", "verify", "not-an-object",
+                        "hunks", List.of(OumvSpring.map("target", "return 3; // expected",
+                                "replacement", "return 4; // expected")))),
+                -32602, "a non-object verify is -32602 before any edit");
+        String unchangedAfterMalformedVerify = String.valueOf(result(client.call("oumv/getSource",
+                OumvSpring.map("path", "sandbox/SelftestNearest.java")), "getSource after malformed verify")
+                .get("source"));
+        check(unchangedAfterMalformedVerify.contains("return 3; // expected"),
+                "a malformed verify never writes the edit");
+
+        Map<String, Object> batchWithVerify = client.call("oumv/applyEdit",
+                OumvSpring.map("edits", List.of(
+                        OumvSpring.map("path", "sandbox/SelftestBatchA.java", "mode", "create",
+                                "replacement", "class SelftestBatchA {}\n"),
+                        OumvSpring.map("path", "sandbox/SelftestBatchB.java", "mode", "create",
+                                "replacement", "class SelftestBatchB {}\n")),
+                        "verify", OumvSpring.map("target", "GET /api/products")));
+        expectError(batchWithVerify, -32011, "wire 1.7.0: a batch that also asks for verify is -32011");
+        checkEquals(deep(batchWithVerify, "error", "data", "reason"), "verify_not_batchable",
+                "batch+verify reason is verify_not_batchable");
+        check(!Files.exists(root.resolve("sandbox/SelftestBatchA.java"))
+                && !Files.exists(root.resolve("sandbox/SelftestBatchB.java")),
+                "a refused batch writes no bytes");
+
+        Map<String, Object> batchWithoutVerify = result(client.call("oumv/applyEdit",
+                OumvSpring.map("edits", List.of(
+                        OumvSpring.map("path", "sandbox/SelftestBatchA.java", "mode", "create",
+                                "replacement", "class SelftestBatchA {}\n"),
+                        OumvSpring.map("path", "sandbox/SelftestBatchB.java", "mode", "create",
+                                "replacement", "class SelftestBatchB {}\n")))),
+                "applyEdit batch without verify");
+        checkEquals(batchWithoutVerify.get("status"), "APPLIED", "a batch without verify still applies");
+        check(Files.isRegularFile(root.resolve("sandbox/SelftestBatchA.java"))
+                && Files.isRegularFile(root.resolve("sandbox/SelftestBatchB.java")),
+                "the accepted batch wrote both files");
 
         // ---- applyEdit: replace guards ---------------------------------
         Map<String, Object> editSource = result(client.call("oumv/getSource",

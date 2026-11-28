@@ -32,6 +32,14 @@ def _cert_app(tmp_path, *, read_only: bool = False):
     (tmp_path / "conformance_rename_source.py").write_text("value = 2\n", encoding="utf-8")
 
     app = FastAPI()
+
+    # A real route, not just runtime metadata: the wire 1.7.0 inline verify
+    # (`applyEdit.verify`) and the verify cases dispatch GET /api/v1/orders
+    # in-process, and the verdict must be a real 200.
+    @app.get("/api/v1/orders")
+    def list_orders():
+        return {"orders": []}
+
     engine = create_engine(f"sqlite:///{tmp_path / 'cert.sqlite'}")
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE cert_probe (id INTEGER PRIMARY KEY, v INTEGER)"))
@@ -50,9 +58,9 @@ def _cert_app(tmp_path, *, read_only: bool = False):
             conn.execute(text("UPDATE cert_probe SET v = 1 WHERE id = 1"))
             tx.rollback()
         return {"ok": True}
-    # L2 needs a real target: a registered model and route, not a fabricated one.
+    # L2 needs a real target: a registered model (the GET route above is
+    # introspected at mount time).
     mounted.runtime.register_schema("Order", {"type": "object", "properties": {"id": {"type": "string"}}})
-    mounted.runtime.register_route("/api/v1/orders", "GET", "list_orders")
 
     markers = conformance.Markers(
         fixture_file="conformance_fixture.py",
@@ -106,7 +114,7 @@ async def test_conformance_certification(tmp_path):
     failures = [c for c in report["cases"] if c["status"] != "passed"]
     assert not failures, failures
     assert report["attainedLevel"] == 3, (report["attainedLevel"], report["levels"])
-    assert report["specVersion"] == "1.6.0"
+    assert report["specVersion"] == "1.7.0"
 
 
 @pytest.mark.asyncio
@@ -142,8 +150,8 @@ async def test_read_only_conformance_certification(tmp_path):
 
 def test_fixture_file_has_level_tagged_v6_shape():
     data = json.loads(FIXTURES.read_text(encoding="utf-8"))
-    assert data["fixtureVersion"] == 17
-    assert data["protocolVersion"] == "1.6.0"
+    assert data["fixtureVersion"] == 18
+    assert data["protocolVersion"] == "1.7.0"
     assert sorted(data["levelDefinitions"]) == ["1", "2", "3"]
     # Push cases belong to transport certificates; the native runners assert the
     # request/response suite and leave them to `oumv-certify --sse/--ws`.

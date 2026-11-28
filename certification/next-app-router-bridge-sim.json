@@ -1,10 +1,10 @@
 {
   "adapterName": "next-app-router-bridge-sim",
   "framework": "nextjs",
-  "specVersion": "1.6.0",
-  "fixtureVersion": 17,
-  "total": 51,
-  "passed": 51,
+  "specVersion": "1.7.0",
+  "fixtureVersion": 18,
+  "total": 52,
+  "passed": 52,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -235,6 +235,11 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-inline-verify",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -270,7 +275,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T19:22:53.319Z",
+  "generatedAt": "2026-11-28T22:02:10.330Z",
   "environment": {
     "transport": "http",
     "auth": "required",

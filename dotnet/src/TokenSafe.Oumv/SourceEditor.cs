@@ -131,8 +131,36 @@ public sealed class SourceEditor
             var region = current[start..end];
             var count = CountOccurrences(region, target);
             if (count == 0)
-                throw OumvException.NotFound($"RESOURCE_NOT_FOUND: hunk {index} target does not occur in the file")
-                    .With("reason", "target_not_found").With("hunk", index);
+            {
+                var data = new Dictionary<string, object?>
+                {
+                    ["reason"] = "target_not_found",
+                    ["hunk"] = index,
+                };
+                // Wire 1.7.0: a miss is actionable. If the target exists in the file
+                // but outside the requested window, say where it is; otherwise name
+                // the nearest resembling lines and the window that would contain them.
+                var outside = OccurrenceDetails(current, target, 0);
+                if (outside.Count > 0)
+                {
+                    var lineCount = LineCount(current);
+                    var hintStart = Math.Max(1, outside[0].Line - 3);
+                    var hintEnd = Math.Min(lineCount, outside[0].Line + NewlineCount(target) + 2);
+                    data["occurrences"] = OccurrenceArray(outside);
+                    data["suggestedWindow"] = OumvJson.Obj(("startLine", hintStart), ("endLine", hintEnd));
+                }
+                else
+                {
+                    var (nearest, window) = NearestLineMatches(current, target);
+                    if (nearest.Count > 0)
+                    {
+                        data["nearest"] = OccurrenceArray(nearest);
+                        data["suggestedWindow"] = window;
+                    }
+                }
+                throw OumvException.NotFound(
+                    $"RESOURCE_NOT_FOUND: hunk {index} target does not occur in the file", data);
+            }
 
             if (count > 1 && !OumvJson.Bool(hunk["replaceAll"]))
             {
@@ -204,6 +232,113 @@ public sealed class SourceEditor
             count++;
             position += needle.Length;
         }
+        return count;
+    }
+
+    /// <summary>One ambiguous or nearby hunk match: absolute 1-based line and its text.</summary>
+    private sealed record Occurrence(int Line, string Text);
+
+    private static JsonArray OccurrenceArray(IReadOnlyList<Occurrence> occurrences)
+    {
+        var array = new JsonArray();
+        foreach (var occurrence in occurrences)
+            array.Add(OumvJson.Obj(("line", occurrence.Line), ("text", occurrence.Text)));
+        return array;
+    }
+
+    /// <summary>
+    /// Reports up to five matches of <paramref name="target"/> with absolute line
+    /// numbers (wire 1.7.0), so a caller can scope a hunk without another read.
+    /// </summary>
+    private static List<Occurrence> OccurrenceDetails(string region, string target, int lineOffset)
+    {
+        var occurrences = new List<Occurrence>();
+        var offset = 0;
+        while (occurrences.Count < 5)
+        {
+            var found = region.IndexOf(target, offset, StringComparison.Ordinal);
+            if (found < 0) break;
+            var line = lineOffset + 1 + CountNewlinesPrefix(region, found);
+            var lineStart = found == 0 ? 0 : region.LastIndexOf('\n', found - 1) + 1;
+            var lineEnd = region.IndexOf('\n', found);
+            if (lineEnd < 0) lineEnd = region.Length;
+            var text = region[lineStart..lineEnd].Trim();
+            if (text.Length > 200) text = text[..200];
+            occurrences.Add(new Occurrence(line, text));
+            offset = found + target.Length;
+        }
+        return occurrences;
+    }
+
+    /// <summary>
+    /// Finds up to five lines that resemble the hunk target when the target itself
+    /// does not occur anywhere in the file (wire 1.7.0): exact &gt; substring &gt;
+    /// shared 6+ character prefix, probed with at most the three longest non-comment
+    /// target lines. The suggested window brackets the best match.
+    /// </summary>
+    private static (List<Occurrence> Nearest, JsonObject? Window) NearestLineMatches(string text, string target)
+    {
+        var probes = new List<string>();
+        foreach (var line in target.Split('\n'))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length >= 6 && !trimmed.StartsWith("//", StringComparison.Ordinal))
+                probes.Add(trimmed);
+        }
+        if (probes.Count == 0) return (new List<Occurrence>(), null);
+        // The most distinctive lines make the best probes; keep at most three.
+        probes = probes.OrderByDescending(probe => probe.Length).Take(3).ToList();
+
+        var matches = new List<(int Line, string Text, int Score)>();
+        var lines = text.Split('\n');
+        for (var index = 0; index < lines.Length; index++)
+        {
+            var trimmed = lines[index].Trim();
+            if (trimmed.Length == 0) continue;
+            var score = 0;
+            foreach (var probe in probes)
+            {
+                var current = trimmed == probe
+                    ? 4
+                    : trimmed.Contains(probe, StringComparison.Ordinal) ||
+                      probe.Contains(trimmed, StringComparison.Ordinal)
+                        ? 3
+                        : CommonPrefixLen(trimmed, probe) >= 6 ? 2 : 0;
+                if (current > score) score = current;
+            }
+            if (score == 0) continue;
+            matches.Add((index + 1, trimmed, score));
+        }
+        if (matches.Count == 0) return (new List<Occurrence>(), null);
+
+        var nearest = matches
+            .OrderByDescending(match => match.Score)
+            .ThenBy(match => match.Line)
+            .Take(5)
+            .Select(match => new Occurrence(match.Line, match.Text.Length > 200 ? match.Text[..200] : match.Text))
+            .ToList();
+        var start = Math.Max(1, nearest[0].Line - 3);
+        var end = Math.Min(LineCount(text), nearest[0].Line + NewlineCount(target) + 2);
+        return (nearest, OumvJson.Obj(("startLine", start), ("endLine", end)));
+    }
+
+    private static int CommonPrefixLen(string a, string b)
+    {
+        var limit = Math.Min(a.Length, b.Length);
+        var index = 0;
+        while (index < limit && a[index] == b[index]) index++;
+        return index;
+    }
+
+    private static int NewlineCount(string text) => text.Count(character => character == '\n');
+
+    private static int LineCount(string text) => NewlineCount(text) + 1;
+
+    private static int CountNewlinesPrefix(string text, int end)
+    {
+        var count = 0;
+        for (var index = 0; index < end && index < text.Length; index++)
+            if (text[index] == '\n') count++;
         return count;
     }
 

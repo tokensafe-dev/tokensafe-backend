@@ -351,10 +351,10 @@ class OUMVRuntime:
                 major, minor = int(parts[0]), int(parts[1])
             except (IndexError, ValueError):
                 raise OumvError(UNSUPPORTED_CAPABILITY, f"UNSUPPORTED_CAPABILITY: protocol version {requested_version!r}")
-            if major != 1 or minor > 6:
+            if major != 1 or minor > 7:
                 raise OumvError(
                     UNSUPPORTED_CAPABILITY,
-                    f"UNSUPPORTED_CAPABILITY: protocol version {requested_version} (this runtime serves 1.6.0)",
+                    f"UNSUPPORTED_CAPABILITY: protocol version {requested_version} (this runtime serves 1.7.0)",
                 )
         requested_ttl = kwargs.get("sessionTtlSeconds")
         try:
@@ -375,6 +375,11 @@ class OUMVRuntime:
                 "multiFile": True,
                 # Wire 1.6.0: dry-run with the full guard order, no bytes written.
                 "preview": True,
+                # Wire 1.7.0: applyEdit accepts the same `verify` object as
+                # oumv/verify and reports its verdict beside the applied edit.
+                # Advertised only while applyEdit is registered (read-only
+                # deployments drop the whole `mutate` block below).
+                "inlineVerify": True,
             },
             # No DOM/a11y surface exists on the backend profile.
             "verify": {
@@ -416,7 +421,7 @@ class OUMVRuntime:
         if req_formats:
             caps["observe"]["formats"] = [fmt for fmt in caps["observe"]["formats"] if fmt in req_formats]
         return {
-            "protocolVersion": "1.6.0",
+            "protocolVersion": "1.7.0",
             "profile": "backend",
             "sessionId": session_id,
             "ttlSeconds": granted_ttl,
@@ -701,6 +706,16 @@ class OUMVRuntime:
         edits = kwargs.get("edits")
         # Wire 1.5.0: a request carrying `edits` is a multi-file atomic batch.
         if isinstance(edits, list) and edits:
+            # Wire 1.7.0: verify needs one unambiguous edited file. A batch that also
+            # asks for a verdict is refused before anything is staged or written —
+            # never silently skipped, so a client never believes a probe ran.
+            if kwargs.get("verify") is not None:
+                raise OumvError(
+                    VALIDATION_FAILED,
+                    "VALIDATION_FAILED: verify is not supported on an applyEdit batch; "
+                    "send a single edit or call verify separately",
+                    {"reason": "verify_not_batchable"},
+                )
             return self._apply_edit_batch(edits)
         mode = str(kwargs.get("mode") or "replace").lower()
         if mode not in ("replace", "create", "symbol", "delete", "rename", "patch"):
@@ -711,30 +726,64 @@ class OUMVRuntime:
             )
 
         if mode == "create":
-            return self._create_source_file(path=path, replacement=replacement, expected_version=expected_version)
-        if mode == "delete":
-            return self._delete_source_file(path=path, replacement=replacement, expected_version=expected_version)
-        if mode == "rename":
-            return self._rename_source_file(
+            result = self._create_source_file(path=path, replacement=replacement, expected_version=expected_version)
+        elif mode == "delete":
+            result = self._delete_source_file(path=path, replacement=replacement, expected_version=expected_version)
+        elif mode == "rename":
+            result = self._rename_source_file(
                 path=path, rename_to=rename_to, replacement=replacement, expected_version=expected_version
             )
-        if mode == "patch":
-            return self._apply_patch_edit(
+        elif mode == "patch":
+            result = self._apply_patch_edit(
                 path=path, hunks=hunks, expected_version=expected_version
             )
-        if replacement is None:
+        elif replacement is None:
             # No replacement: report the current OCC version (getSource-style probe).
             version = self._file_version(path)
             if version is None:
                 raise OumvError(RESOURCE_NOT_FOUND, f"RESOURCE_NOT_FOUND: file not found inside project root: {path}")
             return {"status": "CURRENT", "path": path, "symbol": symbol, "version": version}
-        if mode == "symbol":
-            return self._apply_symbol_edit(
+        elif mode == "symbol":
+            result = self._apply_symbol_edit(
                 path=path, symbol=symbol, replacement=str(replacement), expected_version=expected_version
             )
-        return self._apply_source_edit(
-            path=path, symbol=symbol, replacement=replacement, expected_version=expected_version
-        )
+        else:
+            result = self._apply_source_edit(
+                path=path, symbol=symbol, replacement=replacement, expected_version=expected_version
+            )
+
+        # Wire 1.7.0 (§4.3): after a successful single-file edit, run the caller's
+        # verification request in-process. Guard order is unchanged — the bytes are
+        # already on disk, so neither a failed verdict nor a dispatch error ever
+        # rolls the edit back; exactly one of `verify`/`verifyError` is attached.
+        verify_request = kwargs.get("verify")
+        if isinstance(verify_request, dict) and result.get("status") == "APPLIED":
+            result = await self._apply_inline_verify(result, verify_request)
+        return result
+
+    async def _apply_inline_verify(
+        self, result: Dict[str, Any], verify_request: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Runs an applyEdit `verify` object and attaches its outcome beside the edit.
+
+        `verify` carries the normal verify result; `verifyError` is the JSON-RPC
+        error object `{code, message, data?}` when the dispatch itself failed
+        (unsupported sandbox mode, no probe target, no mounted executor, ...).
+        """
+        try:
+            verdict = await self.handle_oumv_verify(**verify_request)
+        except OumvError as exc:
+            error: Dict[str, Any] = {"code": exc.code, "message": exc.message}
+            if exc.data is not None:
+                error["data"] = exc.data
+            result["verifyError"] = error
+        except Exception as exc:  # noqa: BLE001 - reported as a dispatch error, never fatal
+            result["verifyError"] = {"code": INTERNAL_ERROR, "message": f"INTERNAL_ERROR: {exc}"}
+        else:
+            if hasattr(verdict, "model_dump"):
+                verdict = verdict.model_dump()
+            result["verify"] = verdict
+        return result
 
     # ------------------------------------------------------------------
     # Wire 1.6.0: previewEdit (§4.4), cancel (§3), index/query/build (§14)
@@ -1107,10 +1156,23 @@ class OUMVRuntime:
             region = text[start_off:end_off]
             count = region.count(target)
             if count == 0:
+                data: Dict[str, Any] = {"reason": "target_not_found", "hunk": index}
+                # Wire 1.7.0: a miss is actionable. If the target exists in the file
+                # but outside the requested window, say where it is; otherwise name
+                # the nearest resembling lines and the window that would hold them.
+                outside = self._occurrence_details(text, target, 0)
+                if outside:
+                    data["occurrences"] = outside
+                    data["suggestedWindow"] = self._suggested_window(text, target, outside[0]["line"])
+                else:
+                    nearest, window = self._nearest_line_matches(text, target)
+                    if nearest:
+                        data["nearest"] = nearest
+                        data["suggestedWindow"] = window
                 raise OumvError(
                     RESOURCE_NOT_FOUND,
                     f"RESOURCE_NOT_FOUND: hunk {index} target does not occur in the file",
-                    {"reason": "target_not_found", "hunk": index},
+                    data,
                 )
             if count > 1 and not hunk.get("replaceAll"):
                 lines: List[int] = []
@@ -1132,6 +1194,99 @@ class OUMVRuntime:
                 region = region.replace(target, replacement, 1)
             text = text[:start_off] + region + text[end_off:]
         return text
+
+    @staticmethod
+    def _suggested_window(text: str, target: str, line: int) -> Dict[str, int]:
+        """A 1-based inclusive line window bracketing one match (wire 1.7.0)."""
+        line_count = text.count("\n") + 1
+        return {
+            "startLine": max(1, line - 3),
+            "endLine": min(line_count, line + target.count("\n") + 2),
+        }
+
+    @staticmethod
+    def _occurrence_details(region: str, target: str, line_offset: int) -> List[Dict[str, Any]]:
+        """Up to five `{line, text}` matches, absolute 1-based, in file order.
+
+        Mirrors the Go `occurrenceDetails`: each entry quotes the full line
+        containing the match (trimmed, capped at 200 chars) so a caller can retry
+        with a scoped hunk without another read.
+        """
+        details: List[Dict[str, Any]] = []
+        if not target:
+            return details
+        offset = 0
+        while len(details) < 5:
+            found = region.find(target, offset)
+            if found < 0:
+                break
+            line = line_offset + 1 + region.count("\n", 0, found)
+            line_start = region.rfind("\n", 0, found) + 1
+            line_end = region.find("\n", found)
+            if line_end < 0:
+                line_end = len(region)
+            text = region[line_start:line_end].strip()
+            if len(text) > 200:
+                text = text[:200]
+            details.append({"line": line, "text": text})
+            offset = found + len(target)
+        return details
+
+    @classmethod
+    def _nearest_line_matches(
+        cls, text: str, target: str
+    ) -> "tuple[List[Dict[str, Any]], Optional[Dict[str, int]]]":
+        """Finds up to five lines resembling a missing hunk target (wire 1.7.0).
+
+        Probes with up to three of the longest distinct target lines (>= 6 chars,
+        non-comment). Scoring: exact line > substring containment > a shared
+        prefix of at least six characters. The suggested window brackets the best
+        match so a retry can be scoped in one call.
+        """
+        probes: List[str] = []
+        for line in target.split("\n"):
+            trimmed = line.strip()
+            if len(trimmed) >= 6 and not trimmed.startswith("//"):
+                probes.append(trimmed)
+        if not probes:
+            return [], None
+        probes.sort(key=len, reverse=True)
+        probes = probes[:3]
+
+        matches: List[Dict[str, Any]] = []
+        for index, line in enumerate(text.split("\n")):
+            trimmed = line.strip()
+            if not trimmed:
+                continue
+            score = 0
+            for probe in probes:
+                if trimmed == probe:
+                    current = 4
+                elif probe in trimmed or trimmed in probe:
+                    current = 3
+                elif cls._common_prefix_len(trimmed, probe) >= 6:
+                    current = 2
+                else:
+                    current = 0
+                if current > score:
+                    score = current
+            if score == 0:
+                continue
+            matches.append({"line": index + 1, "text": trimmed[:200], "score": score})
+        if not matches:
+            return [], None
+        matches.sort(key=lambda item: (-item["score"], item["line"]))
+        nearest = [{"line": match["line"], "text": match["text"]} for match in matches[:5]]
+        return nearest, cls._suggested_window(text, target, nearest[0]["line"])
+
+    @staticmethod
+    def _common_prefix_len(a: str, b: str) -> int:
+        """Counts the leading characters two strings share."""
+        limit = min(len(a), len(b))
+        index = 0
+        while index < limit and a[index] == b[index]:
+            index += 1
+        return index
 
     def _apply_edit_batch(self, edits: List[Any]) -> Dict[str, Any]:
         """Multi-file atomic applyEdit (wire 1.5.0, spec §4.3).

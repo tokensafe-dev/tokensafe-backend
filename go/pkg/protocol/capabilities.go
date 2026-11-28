@@ -36,6 +36,9 @@ type MutateCapability struct {
 	MultiFile bool `json:"multiFile,omitempty"`
 	// Preview advertises the §4.4 dry-run `oumv/previewEdit` (wire 1.6.0).
 	Preview bool `json:"preview,omitempty"`
+	// InlineVerify advertises `applyEdit.verify` (wire 1.7.0): the edit and its
+	// verification run in the same call. Off whenever applyEdit is not registered.
+	InlineVerify bool `json:"inlineVerify,omitempty"`
 	// Not implemented: kept off the wire entirely (schema forbids unknown fields).
 	TypeGuard bool `json:"-"`
 }
@@ -58,7 +61,7 @@ type VerifyCapability struct {
 	// SandboxRollback is advertised only when a database sandbox is configured.
 	SandboxRollback bool `json:"sandboxRollback,omitempty"`
 	// Build advertises the §14.3 `oumv/build` structured diagnostics (wire 1.6.0).
-	Build bool `json:"build,omitempty"`
+	Build       bool `json:"build,omitempty"`
 	DBSandbox   bool `json:"-"`
 	PayloadDiff bool `json:"-"`
 }
@@ -134,11 +137,12 @@ func DefaultBackendCapabilities() OumvCapabilities {
 			TypeGraph:      false,
 		},
 		Mutate: MutateCapability{
-			OCC:         true,
-			SyntaxGuard: true,
-			MultiFile:   true,
-			Preview:     true,
-			TypeGuard:   false,
+			OCC:          true,
+			SyntaxGuard:  true,
+			MultiFile:    true,
+			Preview:      true,
+			InlineVerify: true,
+			TypeGuard:    false,
 		},
 		Verify: VerifyCapability{
 			MultiMetric: true,

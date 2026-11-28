@@ -1,7 +1,7 @@
 # OUMV PHP sidecar (`oumv-php`)
 
 A **dependency-free** PHP implementation of the OUMV backend profile (wire
-`protocolVersion` **1.6.0**, spec `agent-oumv/spec/SPEC.md`). One file, no
+`protocolVersion` **1.7.0**, spec `agent-oumv/spec/SPEC.md`). One file, no
 Composer, no framework boot:
 
 ```

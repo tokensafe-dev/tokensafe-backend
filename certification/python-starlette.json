@@ -1,10 +1,10 @@
 {
   "adapterName": "python-starlette",
   "framework": "starlette",
-  "specVersion": "1.6.0",
-  "fixtureVersion": 17,
-  "total": 48,
-  "passed": 48,
+  "specVersion": "1.7.0",
+  "fixtureVersion": 18,
+  "total": 49,
+  "passed": 49,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -250,12 +250,17 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-inline-verify",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T19:22:32.650Z",
+  "generatedAt": "2026-11-28T22:02:47.550Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

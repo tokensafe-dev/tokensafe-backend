@@ -1,8 +1,8 @@
 {
   "adapterName": "dotnet-aspnetcore",
   "framework": "aspnetcore",
-  "specVersion": "1.6.0",
-  "fixtureVersion": 17,
+  "specVersion": "1.7.0",
+  "fixtureVersion": 18,
   "total": 31,
   "passed": 31,
   "failed": 0,
@@ -170,7 +170,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T19:02:58.931Z",
+  "generatedAt": "2026-11-28T22:03:25.350Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

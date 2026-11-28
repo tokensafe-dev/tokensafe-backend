@@ -18,10 +18,12 @@ package dev.tokensafe.oumv;
  *   - verify runs the real configured command (default `javac {file}`) and reports
  *     its real exit status; it never claims an HTTP dispatch it did not perform.
  *
- * Wire contract: OUMV wire 1.6.0 (spec v1.14), backend profile, including the
- * §4.1 result versioning, §3 correlation/cancel, the §4.3 batch/preview/index/build
- * extensions and — when `--app-url` points at the running application — L4 request
- * traces from real `verify` dispatches (§4.1, §4.5).
+ * Wire contract: OUMV wire 1.7.0, backend profile, including the §4.1 result
+ * versioning, §3 correlation/cancel, the §4.3 batch/preview/index/build
+ * extensions, the §4.3 `applyEdit.verify` inline verification and the actionable
+ * `-32009` patch-hunk hints (occurrences/nearest + suggestedWindow), and — when
+ * `--app-url` points at the running application — L4 request traces from real
+ * `verify` dispatches (§4.1, §4.5).
  */
 
 import com.sun.net.httpserver.Headers;
@@ -79,9 +81,9 @@ public final class OumvSpring {
 
     static final String NAME = "oumv-java-spring";
     static final String VERSION = "0.4.0";
-    static final String PROTOCOL_VERSION = "1.6.0";
+    static final String PROTOCOL_VERSION = "1.7.0";
     static final int SUPPORTED_MAJOR = 1;
-    static final int SUPPORTED_MINOR_MAX = 6;
+    static final int SUPPORTED_MINOR_MAX = 7;
     static final String PROFILE = "backend";
     static final String FRAMEWORK = "spring";
     static final String[] OBSERVE_LEVELS = { "L0", "L1", "L2", "L3" };
@@ -2312,7 +2314,8 @@ public final class OumvSpring {
                 capabilities.put("readOnly", true);
                 ((Map<String, Object>) capabilities.get("sessions")).remove("idempotency");
             } else {
-                capabilities.put("mutate", map("occ", true, "syntaxGuard", true, "multiFile", true, "preview", true));
+                capabilities.put("mutate", map("occ", true, "syntaxGuard", true, "multiFile", true,
+                        "preview", true, "inlineVerify", true));
                 capabilities.put("verify", map("multiMetric", true, "build", true));
             }
             return map(
@@ -2813,9 +2816,25 @@ public final class OumvSpring {
                 Arrays.asList("replace", "create", "symbol", "delete", "rename", "patch"));
 
         Map<String, Object> applyEdit(Map<String, Object> params) throws RpcException {
+            // Wire 1.7.0: `verify` is the same object as oumv/verify. It is decoded
+            // before any byte is written (a malformed one is a request error, never a
+            // half-applied edit) and runs after the edit, outside the mutation lock.
+            Object verifyRaw = params.get("verify");
+            if (verifyRaw != null && !(verifyRaw instanceof Map)) {
+                throw RpcException.invalidParams("verify_invalid", "verify must be an object");
+            }
             // Wire 1.5.0: a request carrying `edits` is a multi-file atomic batch.
             Object batchRaw = params.get("edits");
             if (batchRaw instanceof List && !((List<?>) batchRaw).isEmpty()) {
+                // Wire 1.7.0: verify needs one unambiguous edited file. A batch that
+                // also asks for a verdict is refused before any write instead of
+                // silently skipping it — a client must never believe a probe ran when
+                // it did not.
+                if (verifyRaw != null) {
+                    throw RpcException.validation("verify_not_batchable",
+                            "verify is not supported on an applyEdit batch; send a single edit or call verify separately",
+                            null);
+                }
                 return applyEditBatch(params, (List<?>) batchRaw);
             }
             String requestedPath = firstNonBlank(str(params, "path"), str(params, "filePath"));
@@ -2825,6 +2844,7 @@ public final class OumvSpring {
             }
             String replacement = firstNonBlank(str(params, "replacement"), str(params, "source"));
             String expectedVersion = str(params, "expectedVersion");
+            Map<String, Object> result;
             synchronized (mutateLock) {
                 Path file = ws.resolve(requestedPath); // guard 1: boundary (-32003)
                 if (!MODES.contains(mode)) {
@@ -2833,19 +2853,58 @@ public final class OumvSpring {
                 }
                 switch (mode) {
                     case "create":
-                        return createFile(requestedPath, file, replacement, expectedVersion);
+                        result = createFile(requestedPath, file, replacement, expectedVersion);
+                        break;
                     case "patch":
-                        return patchFile(params, requestedPath, file, replacement, expectedVersion);
+                        result = patchFile(params, requestedPath, file, replacement, expectedVersion);
+                        break;
                     case "delete":
-                        return deleteFile(requestedPath, file, replacement, expectedVersion);
+                        result = deleteFile(requestedPath, file, replacement, expectedVersion);
+                        break;
                     case "rename":
-                        return renameFile(params, requestedPath, file, replacement, expectedVersion);
+                        result = renameFile(params, requestedPath, file, replacement, expectedVersion);
+                        break;
                     case "symbol":
-                        return symbolReplace(requestedPath, file, replacement, expectedVersion, str(params, "symbol"));
+                        result = symbolReplace(requestedPath, file, replacement, expectedVersion, str(params, "symbol"));
+                        break;
                     default:
-                        return replaceFile(requestedPath, file, replacement, expectedVersion, str(params, "symbol"));
+                        result = replaceFile(requestedPath, file, replacement, expectedVersion, str(params, "symbol"));
+                        break;
                 }
             }
+            return applyInlineVerify(params, result);
+        }
+
+        /**
+         * Wire 1.7.0: run `applyEdit.verify` in-process after a successful single-file
+         * edit. The edit is already written and is never rolled back because the probe
+         * failed or could not run: the verdict (`verify`) or the dispatch error
+         * (`verifyError`) is reported beside it. Batch requests never verify.
+         */
+        Map<String, Object> applyInlineVerify(Map<String, Object> params, Map<String, Object> result)
+                throws RpcException {
+            if (result == null || !"APPLIED".equals(result.get("status"))) {
+                return result;
+            }
+            Object raw = params.get("verify");
+            if (!(raw instanceof Map)) {
+                return result;
+            }
+            try {
+                result.put("verify", verify(castMap(raw)));
+            } catch (RpcException err) {
+                result.put("verifyError", errorObject(err.code, err.getMessage(), err.data));
+            }
+            return result;
+        }
+
+        /** The wire shape of an error object, reused for the inline `verifyError`. */
+        static Map<String, Object> errorObject(int code, String message, Map<String, Object> data) {
+            Map<String, Object> error = map("code", code, "message", message);
+            if (data != null) {
+                error.put("data", data);
+            }
+            return error;
         }
 
         /** §3 idempotency: a retry carrying the same key replays the first final result. */
@@ -3533,8 +3592,27 @@ public final class OumvSpring {
             String region = text.substring(from, to);
             int count = countOccurrences(region, target);
             if (count == 0) {
-                throw RpcException.resourceNotFound("target_not_found",
-                        "hunk " + index + " target does not occur in the file");
+                Map<String, Object> data = map("reason", "target_not_found", "hunk", index);
+                // Wire 1.7.0: a miss is actionable. If the target exists in the file
+                // but outside the requested window, say where it is; otherwise name
+                // the nearest resembling lines and the window that would contain them.
+                List<Object> outside = occurrenceDetails(text, target, 0);
+                if (!outside.isEmpty()) {
+                    int foundLine = ((Number) ((Map<?, ?>) outside.get(0)).get("line")).intValue();
+                    int lineCount = new SourceText(text).lineCount();
+                    int start = Math.max(1, foundLine - 3);
+                    int end = Math.min(lineCount, foundLine + newlineCount(target) + 2);
+                    data.put("occurrences", outside);
+                    data.put("suggestedWindow", map("startLine", start, "endLine", end));
+                } else {
+                    NearestHint hint = nearestLineMatches(text, target);
+                    if (hint != null) {
+                        data.put("nearest", hint.nearest);
+                        data.put("suggestedWindow", hint.window);
+                    }
+                }
+                throw new RpcException(-32009,
+                        "RESOURCE_NOT_FOUND: hunk " + index + " target does not occur in the file", data);
             }
             if (count > 1 && !replaceAll) {
                 Map<String, Object> data = map("hunk", index, "count", count,
@@ -3584,6 +3662,144 @@ public final class OumvSpring {
                 offset = found + target.length();
             }
             return lines;
+        }
+
+        static int newlineCount(String value) {
+            int count = 0;
+            for (int index = 0; index < value.length(); index++) {
+                if (value.charAt(index) == '\n') {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        /** Leading characters two strings share (the wire 1.7.0 nearest-line probe). */
+        static int commonPrefixLen(String a, String b) {
+            int limit = Math.min(a.length(), b.length());
+            int index = 0;
+            while (index < limit && a.charAt(index) == b.charAt(index)) {
+                index++;
+            }
+            return index;
+        }
+
+        /**
+         * Wire 1.7.0: one hunk match as {@code {line,text}} (at most five), compacted
+         * so a caller can retry with a scoped hunk without another read.
+         */
+        static List<Object> occurrenceDetails(String region, String target, int lineOffset) {
+            List<Object> out = new ArrayList<>();
+            int offset = 0;
+            while (out.size() < 5) {
+                int found = region.indexOf(target, offset);
+                if (found < 0) {
+                    break;
+                }
+                int line = lineOffset + 1 + newlineCount(region.substring(0, found));
+                int lineStart = region.lastIndexOf('\n', found - 1) + 1;
+                int lineEnd = region.indexOf('\n', found);
+                if (lineEnd < 0) {
+                    lineEnd = region.length();
+                }
+                String text = region.substring(lineStart, lineEnd).trim();
+                if (text.length() > 200) {
+                    text = text.substring(0, 200);
+                }
+                out.add(map("line", line, "text", text));
+                offset = found + target.length();
+            }
+            return out;
+        }
+
+        static final class NearestCandidate {
+            final int line;
+            final String text;
+            final int score;
+
+            NearestCandidate(int line, String text, int score) {
+                this.line = line;
+                this.text = text;
+                this.score = score;
+            }
+        }
+
+        /** The wire 1.7.0 `nearest` list plus the window that would contain it. */
+        static final class NearestHint {
+            final List<Object> nearest;
+            final Map<String, Object> window;
+
+            NearestHint(List<Object> nearest, Map<String, Object> window) {
+                this.nearest = nearest;
+                this.window = window;
+            }
+        }
+
+        /**
+         * Wire 1.7.0: find up to five lines that resemble the hunk target when the
+         * target itself occurs nowhere in the file. The probe is up to three longest
+         * non-empty, non-comment target lines: an exact line wins, then substring
+         * containment, then a shared prefix of at least six characters. The suggested
+         * window brackets the best match so a retry can be scoped in one call.
+         */
+        static NearestHint nearestLineMatches(String text, String target) {
+            List<String> probes = new ArrayList<>();
+            for (String line : target.split("\n", -1)) {
+                String trimmed = line.trim();
+                if (trimmed.length() >= 6 && !trimmed.startsWith("//")) {
+                    probes.add(trimmed);
+                }
+            }
+            if (probes.isEmpty()) {
+                return null;
+            }
+            probes.sort(Comparator.comparingInt(String::length).reversed());
+            if (probes.size() > 3) {
+                probes = new ArrayList<>(probes.subList(0, 3));
+            }
+            List<NearestCandidate> matches = new ArrayList<>();
+            String[] lines = text.split("\n", -1);
+            for (int index = 0; index < lines.length; index++) {
+                String trimmed = lines[index].trim();
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                int score = 0;
+                for (String probe : probes) {
+                    int current = 0;
+                    if (trimmed.equals(probe)) {
+                        current = 4;
+                    } else if (trimmed.contains(probe) || probe.contains(trimmed)) {
+                        current = 3;
+                    } else if (commonPrefixLen(trimmed, probe) >= 6) {
+                        current = 2;
+                    }
+                    if (current > score) {
+                        score = current;
+                    }
+                }
+                if (score > 0) {
+                    matches.add(new NearestCandidate(index + 1, trimmed, score));
+                }
+            }
+            if (matches.isEmpty()) {
+                return null;
+            }
+            matches.sort((a, b) -> a.score != b.score
+                    ? Integer.compare(b.score, a.score)
+                    : Integer.compare(a.line, b.line));
+            if (matches.size() > 5) {
+                matches = new ArrayList<>(matches.subList(0, 5));
+            }
+            List<Object> nearest = new ArrayList<>();
+            for (NearestCandidate match : matches) {
+                String lineText = match.text.length() > 200 ? match.text.substring(0, 200) : match.text;
+                nearest.add(map("line", match.line, "text", lineText));
+            }
+            int lineCount = new SourceText(text).lineCount();
+            int start = Math.max(1, matches.get(0).line - 3);
+            int end = Math.min(lineCount, matches.get(0).line + newlineCount(target) + 2);
+            return new NearestHint(nearest, map("startLine", start, "endLine", end));
         }
 
         Map<String, Object> deleteFile(String requestedPath, Path file, String replacement,
