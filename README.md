@@ -29,7 +29,7 @@
 ## Certification (spec §10)
 
 <!-- certification:start -->
-**12 adapters certified at Level 3** — 49 language-neutral cases (`fixtureVersion` 19) over the transport an agent actually uses. Generated from `certification/*.json` by `scripts/render_certification.py`; CI fails when this block no longer matches the reports.
+**14 adapters certified at Level 3** — 49 language-neutral cases (`fixtureVersion` 19) over the transport an agent actually uses. Generated from `certification/*.json` by `scripts/render_certification.py`; CI fails when this block no longer matches the reports.
 
 | Adapter | Framework | Transport exercised | Level | Cases | Report |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -43,10 +43,12 @@
 | `node-express` | Express | Node `POST /__oumv/rpc` | **3** | 50/50 | [certification/node-express.json](certification/node-express.json) |
 | `node-fastify` | Fastify | Node `POST /__oumv/rpc` | **3** | 50/50 | [certification/node-fastify.json](certification/node-fastify.json) |
 | `php-laravel` | Laravel / Symfony | PHP `POST /__oumv/rpc` + stdio | **3** | 49/49 | [certification/php-laravel.json](certification/php-laravel.json) |
+| `python-django` | Django (WSGI) | WSGI `POST /__oumv/rpc` | **3** | 50/50 | [certification/python-django.json](certification/python-django.json) |
 | `python-fastapi` | FastAPI | ASGI `POST /__oumv/rpc` | **3** | 50/50 | [certification/python-fastapi.json](certification/python-fastapi.json) |
-| `python-starlette` | starlette | — | **3** | 50/50 | [certification/python-starlette.json](certification/python-starlette.json) |
+| `python-flask` | Flask (WSGI) | WSGI `POST /__oumv/rpc` | **3** | 50/50 | [certification/python-flask.json](certification/python-flask.json) |
+| `python-starlette` | Starlette | ASGI `POST /__oumv/rpc` | **3** | 50/50 | [certification/python-starlette.json](certification/python-starlette.json) |
 
-Read-only deployments (§8.5) are a second run of the same runtime with the writing pillars off: the mutating/verifying methods are absent from the registry and answer `-32601`, the handshake advertises `capabilities.readOnly`, and the six `read-only-*` cases prove it. 12 profiles certified, one per runtime:
+Read-only deployments (§8.5) are a second run of the same runtime with the writing pillars off: the mutating/verifying methods are absent from the registry and answer `-32601`, the handshake advertises `capabilities.readOnly`, and the six `read-only-*` cases prove it. 14 profiles certified, one per runtime:
 
 | Certificate | Adapter | Level | Cases |
 | :--- | :--- | :--- | :--- |
@@ -60,7 +62,9 @@ Read-only deployments (§8.5) are a second run of the same runtime with the writ
 | [certification/node-express-readonly.json](certification/node-express-readonly.json) | `node-express` | **3** | 27/27 |
 | [certification/node-fastify-readonly.json](certification/node-fastify-readonly.json) | `node-fastify` | **3** | 27/27 |
 | [certification/php-laravel-readonly.json](certification/php-laravel-readonly.json) | `php-laravel` | **3** | 27/27 |
+| [certification/python-django-readonly.json](certification/python-django-readonly.json) | `python-django` | **3** | 29/29 |
 | [certification/python-fastapi-readonly.json](certification/python-fastapi-readonly.json) | `python-fastapi` | **3** | 29/29 |
+| [certification/python-flask-readonly.json](certification/python-flask-readonly.json) | `python-flask` | **3** | 29/29 |
 | [certification/python-starlette-readonly.json](certification/python-starlette-readonly.json) | `python-starlette` | **3** | 29/29 |
 
 Workspace policy (§14.2) is certified by running the same suite against a runtime whose `permissions.query` is off: `oumv/query` stays registered and answers `-32007` with `reason="query_disabled"`, while observation is unaffected (the two `policy-*` cases):
@@ -69,7 +73,9 @@ Workspace policy (§14.2) is certified by running the same suite against a runti
 | :--- | :--- | :--- | :--- |
 | [certification/bun-elysia-query-disabled.json](certification/bun-elysia-query-disabled.json) | `bun-elysia` | **3** | 53/53 |
 | [certification/go-stdhttp-query-disabled.json](certification/go-stdhttp-query-disabled.json) | `go-stdhttp` | **3** | 50/50 |
+| [certification/python-django-query-disabled.json](certification/python-django-query-disabled.json) | `python-django` | **3** | 50/50 |
 | [certification/python-fastapi-query-disabled.json](certification/python-fastapi-query-disabled.json) | `python-fastapi` | **3** | 50/50 |
+| [certification/python-flask-query-disabled.json](certification/python-flask-query-disabled.json) | `python-flask` | **3** | 50/50 |
 | [certification/python-starlette-query-disabled.json](certification/python-starlette-query-disabled.json) | `python-starlette` | **3** | 50/50 |
 
 Transport certificates run the same suite over the optional bindings, plus the fixture v8 push cases (§2.3 `state` with `Last-Event-ID` replay, §2.4 `notifications/oumv.state`):

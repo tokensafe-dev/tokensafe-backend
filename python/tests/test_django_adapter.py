@@ -1,0 +1,70 @@
+"""The Django adapter over WSGI: handshake, URL discovery, read-only absence."""
+
+import os
+
+import django
+import pytest
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _django_settings():
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "cert_app_django_settings")
+    django.setup()
+
+
+def _application(tmp_path, **kwargs):
+    from django.core.wsgi import get_wsgi_application
+
+    from tokensafe_python.adapters.django import mount_tokensafe
+
+    mounted = mount_tokensafe(
+        get_wsgi_application(),
+        auto_discover=False,
+        project_root=str(tmp_path),
+        **kwargs,
+    )
+    return mounted.application
+
+
+def _rpc(application, method, params=None):
+    import json
+
+    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode()
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+
+    environ = {
+        "REQUEST_METHOD": "POST",
+        "PATH_INFO": "/__oumv/rpc",
+        "CONTENT_TYPE": "application/json",
+        "CONTENT_LENGTH": str(len(payload)),
+        "wsgi.input": __import__("io").BytesIO(payload),
+        "wsgi.url_scheme": "http",
+        "SERVER_NAME": "testserver",
+        "SERVER_PORT": "80",
+    }
+    body = b"".join(application(environ, start_response))
+    return json.loads(body.decode())
+
+
+def test_handshake_serves_wire_1_8_and_discovers_urls(tmp_path):
+    application = _application(tmp_path)
+    handshake = _rpc(application, "oumv/handshake", {"protocolVersion": "1.8.0"})["result"]
+    assert handshake["protocolVersion"] == "1.8.0"
+    assert handshake["runtimeInfo"]["framework"] == "django"
+    assert "sse" not in handshake["capabilities"]["transports"]
+
+    surface = _rpc(application, "oumv/observe", {"level": "L1"})["result"]
+    routes = {f"{entry['method']} {entry['path']}" for entry in surface["data"]["endpoints"]}
+    assert "/api/v1/orders" in " ".join(routes)
+    assert not any("__oumv" in route for route in routes)
+
+
+def test_read_only_deployment_removes_the_writing_methods(tmp_path):
+    application = _application(tmp_path, read_only=True)
+    handshake = _rpc(application, "oumv/handshake", {})["result"]
+    assert handshake["capabilities"]["readOnly"] is True
+    refused = _rpc(application, "oumv/applyEdit", {"path": "x.py", "replacement": "value = 1\n"})
+    assert refused["error"]["code"] == -32601

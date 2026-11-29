@@ -43,7 +43,9 @@ dependencies = [
 
 [project.optional-dependencies]
 sqlalchemy = ["sqlalchemy>=2.0.0"]
-all = ["sqlalchemy>=2.0.0", "websockets>=12", "uvicorn>=0.30"]
+flask = ["flask>=3.0"]
+django = ["django>=4.2"]
+all = ["sqlalchemy>=2.0.0", "websockets>=12", "uvicorn>=0.30", "flask>=3.0", "django>=4.2"]
 
 [project.scripts]
 tokensafe-oumv-stdio = "tokensafe_python.stdio:main"

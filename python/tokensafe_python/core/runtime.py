@@ -71,8 +71,13 @@ class OUMVRuntime:
     """Unified runtime coordinator implementing UARP protocol across Python backends."""
 
     def __init__(self, framework: str = "fastapi", db_engine: Optional[Any] = None, project_root: Optional[str] = None,
-                 permissions: Optional[Dict[str, Any]] = None, read_only: bool = False):
+                 permissions: Optional[Dict[str, Any]] = None, read_only: bool = False,
+                 transports: Optional[List[str]] = None):
         self.framework = framework
+        # §2.3/§2.4: only the bindings this deployment actually mounts. The ASGI
+        # adapters serve HTTP+SSE+WS; a WSGI adapter passes ["http"] and never claims
+        # a server-push channel it cannot express.
+        self.transports: List[str] = list(transports) if transports else ["http", "sse", "ws"]
         self.causality = CausalityGraph()
         self.state = StateManager()
         self.db_sandbox = DBSandbox(engine=db_engine)
@@ -412,7 +417,7 @@ class OUMVRuntime:
             "index": {"symbols": True},
             "observeQuery": {"readOnly": self.db_sandbox.has_engine()},
             # Bindings this runtime mounts (spec §2.3/§2.4).
-            "transports": ["http", "sse", "ws"],
+            "transports": list(self.transports),
             # Wire 1.5.0/1.6.0: lifetime negotiation, best-effort cancel, idempotent retries.
             # Wire 1.8.0: the per-session request budget is negotiated at handshake.
             "sessions": {"ttlSeconds": True, "cancel": True, "idempotency": True, "rateLimit": True},

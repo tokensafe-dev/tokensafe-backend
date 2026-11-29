@@ -41,6 +41,9 @@ FRAMEWORK = {
     "elysia": "Elysia (Bun)",
     "spring": "Spring Boot",
     "laravel": "Laravel / Symfony",
+    "starlette": "Starlette",
+    "flask": "Flask (WSGI)",
+    "django": "Django (WSGI)",
 }
 TRANSPORT = {
     "gin": "HTTP `POST /__oumv/rpc`",
@@ -54,6 +57,9 @@ TRANSPORT = {
     "elysia": "Bun `POST /__oumv/rpc` + SSE/WS",
     "spring": "JDK `POST /__oumv/rpc` + stdio",
     "laravel": "PHP `POST /__oumv/rpc` + stdio",
+    "starlette": "ASGI `POST /__oumv/rpc`",
+    "flask": "WSGI `POST /__oumv/rpc`",
+    "django": "WSGI `POST /__oumv/rpc`",
 }
 
 

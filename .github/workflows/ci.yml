@@ -253,6 +253,20 @@ jobs:
           REPORT_DIR: ${{ github.workspace }}/cert-fresh
         run: ./python/certify-starlette.sh
 
+      # Flask and Django are WSGI hosts: HTTP only, their own certificates at
+      # their own keys, plus the §8.5 read-only and §14.2 policy shapes.
+      - name: Generate Python (Flask) adapter reports
+        env:
+          OUMV_REPO: ${{ github.workspace }}/vendor/oumv
+          REPORT_DIR: ${{ github.workspace }}/cert-fresh
+        run: ./python/certify-flask.sh
+
+      - name: Generate Python (Django) adapter reports
+        env:
+          OUMV_REPO: ${{ github.workspace }}/vendor/oumv
+          REPORT_DIR: ${{ github.workspace }}/cert-fresh
+        run: ./python/certify-django.sh
+
       # §14.2 workspace policy: the same runtimes started with permissions.query=false.
       # The refusal is -32007 query_disabled on a registered method, the shape §3.1
       # rule 5 reserves for policy — it cannot come from a read-only certificate.
