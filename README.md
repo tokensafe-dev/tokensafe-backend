@@ -283,7 +283,7 @@ applyEdit, no bytes written), `oumv/index` (ranked repo-wide symbol search), `ou
 
 ### Go Runtime (`go/`)
 ```bash
-go get github.com/tokensafe-dev/tokensafe-backend/go@v0.11.0
+go get github.com/tokensafe-dev/tokensafe-backend/go@v0.20.0
 ```
 `go/` is a nested module, so it resolves against `go/vX.Y.Z` tags (the release
 workflow creates them alongside every `vX.Y.Z` release tag). A plain `vX.Y.Z`
