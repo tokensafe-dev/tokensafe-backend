@@ -3,8 +3,8 @@
   "framework": "nextjs",
   "specVersion": "1.8.0",
   "fixtureVersion": 19,
-  "total": 52,
-  "passed": 52,
+  "total": 53,
+  "passed": 53,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -200,6 +200,11 @@
       "status": "passed"
     },
     {
+      "id": "verify-sandbox-rolls-back",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-batch-applies-all",
       "level": 3,
       "status": "passed"
@@ -275,7 +280,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-29T16:33:19.015Z",
+  "generatedAt": "2026-11-29T23:45:40.984Z",
   "environment": {
     "transport": "http",
     "auth": "required",

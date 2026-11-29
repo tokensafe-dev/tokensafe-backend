@@ -17,12 +17,27 @@ const require = createRequire(import.meta.url);
 // §12: the certificate runs against a token-guarded binding.
 const CERT_TOKEN = 'oumv-cert-token';
 
+// Rows the sandbox probe wrote; the hook must restore them to prove rollback.
+let probeRows = 0;
+let probeWrites = 0;
+
 /**
- * §14.2: Next has no app object to introspect, so the adopter passes the hook. The
- * harness database answers exactly one read — enough to prove the capability.
+ * §14.2: Next has no app object to introspect, so the adopter passes the hook.
+ * The harness database answers exactly one read, and `run` executes the verify
+ * request inside a transaction it always rolls back — the probe below writes a
+ * row so the rollback is observed rather than asserted.
  */
-const QUERY_SANDBOX = {
+const CERT_SANDBOX = {
   db: {
+    run: async <T>(fn: () => Promise<T> | T) => {
+      const before = probeRows;
+      try {
+        const result = await fn();
+        return { result, rolledBack: true, queries: 1 };
+      } finally {
+        probeRows = before; // the sandbox rolls back whatever the probe wrote
+      }
+    },
     query: async (sql: string, _params: unknown[], _limit: number) => {
       if (/^\s*select\s+1\s*;?\s*$/i.test(sql)) {
         return { columns: ['value'], rows: [[1]] };
@@ -91,6 +106,20 @@ describe('Next.js App Router adapter', () => {
     const groupDir = path.join(workspace.dir, 'app', '(marketing)', 'pricing');
     fs.mkdirSync(groupDir, { recursive: true });
     fs.writeFileSync(path.join(groupDir, 'route.ts'), 'export function GET() { return new Response("ok"); }\n', 'utf-8');
+    // The sandbox case calls POST /__oumv_sandbox_probe; the route file makes it
+    // part of the App Router table, and verifyFetch below answers it in-process.
+    const probeDir = path.join(workspace.dir, 'app', '__oumv_sandbox_probe');
+    fs.mkdirSync(probeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(probeDir, 'route.ts'),
+      'export async function POST(request: Request) {\n' +
+        '  if (request.headers.get("x-tokensafe-dry-run") !== "true") {\n' +
+        '    return Response.json({ error: "dry-run header required" }, { status: 400 });\n' +
+        '  }\n' +
+        '  return Response.json({ ok: true });\n' +
+        '}\n',
+      'utf-8'
+    );
   }
 
   it('scans App Router route files and keeps route groups out of the path', () => {
@@ -101,7 +130,7 @@ describe('Next.js App Router adapter', () => {
         workspaceDir: workspace.dir,
         authToken: CERT_TOKEN,
         descriptor: false,
-        sandbox: QUERY_SANDBOX,
+        sandbox: CERT_SANDBOX,
       });
       return handlers
         .POST(
@@ -149,12 +178,14 @@ describe('Next.js App Router adapter', () => {
     async () => {
       const workspace = createWorkspace();
       seedNextApp(workspace);
+      probeRows = 0;
+      probeWrites = 0;
       const handlers = createNextRouteHandlers({
         workspaceDir: workspace.dir,
         authToken: CERT_TOKEN,
         descriptor: false,
-        // §14.2: the adopter supplies the read hook; the capability is proven here.
-        sandbox: QUERY_SANDBOX,
+        // §4: the adopter supplies the transaction, the capability is proven here.
+        sandbox: CERT_SANDBOX,
         // The cert app's route table, dispatched in-process exactly as an adopter
         // would wire its own Route Handler modules for oumv/verify.
         verifyFetch: async (request) => {
@@ -164,6 +195,14 @@ describe('Next.js App Router adapter', () => {
           }
           if (request.method === 'POST' && url.pathname === '/api/orders') {
             return Response.json({ id: 1 }, { status: 201 });
+          }
+          if (request.method === 'POST' && url.pathname === '/__oumv_sandbox_probe') {
+            if (request.headers.get('x-tokensafe-dry-run') !== 'true') {
+              return Response.json({ error: 'dry-run header required' }, { status: 400 });
+            }
+            probeRows += 1;
+            probeWrites += 1;
+            return Response.json({ ok: true });
           }
           return new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
         },
@@ -190,6 +229,12 @@ describe('Next.js App Router adapter', () => {
         expect(report.failed).toBe(0);
         expect(report.attainedLevel).toBe(3);
         expect(report.cases.filter((entry: any) => entry.id.startsWith('auth-'))).toHaveLength(3);
+        // §4: the sandbox case runs only because the handshake advertises the
+        // capability; the probe row proves the write happened and was rolled back.
+        const sandboxCase = report.cases.find((entry: any) => entry.id === 'verify-sandbox-rolls-back');
+        expect(sandboxCase?.status).toBe('passed');
+        expect(probeWrites).toBe(1);
+        expect(probeRows).toBe(0);
         const outDir = process.env.CERT_OUT_DIR;
         if (outDir) {
           fs.mkdirSync(outDir, { recursive: true });
