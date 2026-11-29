@@ -30,6 +30,56 @@ public final class Selftest {
     static int checks;
     static int failures;
 
+    /** Creates the §14.2 fixture table the sidecar is allowed to read. */
+    static void prepareQueryFixture(Path db) throws Exception {
+        try (java.sql.Connection connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + db);
+             java.sql.Statement statement = connection.createStatement()) {
+            statement.execute("DROP TABLE IF EXISTS oumv_selftest");
+            statement.execute("CREATE TABLE oumv_selftest (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+            statement.execute("INSERT INTO oumv_selftest (id, name) VALUES (1, 'probe')");
+        }
+    }
+
+    static void runQuery(Client client) throws Exception {
+        System.out.println();
+        System.out.println("---- §14.2 read-only query (--db)");
+        Map<String, Object> handshake = result(client.call("oumv/handshake",
+                OumvSpring.map("protocolVersion", "1.8.0")), "handshake");
+        checkEquals(deep(handshake, "capabilities", "observeQuery", "readOnly"), Boolean.TRUE,
+                "with --db the handshake advertises observeQuery.readOnly");
+
+        Map<String, Object> rows = result(client.call("oumv/query",
+                OumvSpring.map("sql", "SELECT id, name FROM oumv_selftest ORDER BY id")), "query select");
+        checkEquals(rows.get("columns"), List.of("id", "name"), "query answers the column labels");
+        check(((Number) rows.get("rowCount")).intValue() == 1, "query answers one row");
+        Object firstRow = ((List<?>) rows.get("rows")).get(0);
+        checkEquals(firstRow, List.of(1L, "probe"), "query answers the row values");
+        checkEquals(rows.get("truncated"), Boolean.FALSE, "query reports untruncated");
+
+        Map<String, Object> star = result(client.call("oumv/query", OumvSpring.map("sql", "SELECT 1")), "query select 1");
+        check(((Number) star.get("rowCount")).intValue() == 1, "SELECT 1 answers one row");
+
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "INSERT INTO oumv_selftest (name) VALUES ('x')")),
+                -32003, "a write statement is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "DELETE FROM oumv_selftest")),
+                -32003, "a delete statement is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "SELECT 1; DROP TABLE oumv_selftest")),
+                -32003, "a stacked statement is -32003");
+    }
+
+    static void runQueryPolicy(Client client) throws Exception {
+        System.out.println();
+        System.out.println("---- §14.2 workspace policy (--no-query)");
+        Map<String, Object> handshake = result(client.call("oumv/handshake",
+                OumvSpring.map("protocolVersion", "1.8.0")), "policy handshake");
+        checkEquals(deep(handshake, "capabilities", "observeQuery", "readOnly"), Boolean.TRUE,
+                "policy keeps the capability advertised");
+        Map<String, Object> refused = client.call("oumv/query", OumvSpring.map("sql", "SELECT 1"));
+        expectError(refused, -32007, "a query under policy is -32007");
+        checkEquals(deep(refused, "error", "data", "reason"), "query_disabled",
+                "the policy refusal reason is query_disabled");
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length < 3) {
             System.err.println("usage: Selftest <fixtureRoot> <verifyFile> <OumvSpring.java>");
@@ -54,6 +104,31 @@ public final class Selftest {
                 "--verify-file", verifyFile.toString(),
                 "--verify-cmd", "javac -d " + quote(classes.toString()) + " {file}")) {
             run(client, root);
+        }
+
+        // Optional §14.2 block: with a SQLite driver on the classpath the harness sets
+        // OUMV_SELFTEST_DB and we prove the read-only query surface end to end.
+        String dbPath = System.getenv("OUMV_SELFTEST_DB");
+        if (dbPath != null && !dbPath.isBlank()) {
+            Path db = Paths.get(dbPath).toAbsolutePath().normalize();
+            prepareQueryFixture(db);
+            try (Client client = new Client(
+                    "java", adapter.toString(),
+                    "--root", root.toString(),
+                    "--stdio",
+                    "--db", "jdbc:sqlite:" + db,
+                    "--verify-file", verifyFile.toString(),
+                    "--verify-cmd", "javac -d " + quote(classes.toString()) + " {file}")) {
+                runQuery(client);
+            }
+            try (Client client = new Client(
+                    "java", adapter.toString(),
+                    "--root", root.toString(),
+                    "--stdio",
+                    "--db", "jdbc:sqlite:" + db,
+                    "--no-query")) {
+                runQueryPolicy(client);
+            }
         }
 
         System.out.println();
@@ -566,7 +641,19 @@ public final class Selftest {
         long nextId = 1;
 
         Client(String... command) throws IOException {
-            ProcessBuilder builder = new ProcessBuilder(command);
+            // The adapter runs as a child JVM: give it the same classpath this test
+            // runs with, so an optional JDBC driver (§14.2 block) is visible to it.
+            String inherited = System.getProperty("java.class.path");
+            List<String> argv = new java.util.ArrayList<>();
+            argv.add(command[0]);
+            if (inherited != null && !inherited.isBlank()) {
+                argv.add("-cp");
+                argv.add(inherited);
+            }
+            for (int index = 1; index < command.length; index++) {
+                argv.add(command[index]);
+            }
+            ProcessBuilder builder = new ProcessBuilder(argv);
             builder.redirectError(ProcessBuilder.Redirect.INHERIT);
             this.process = builder.start();
             this.writer = new BufferedWriter(

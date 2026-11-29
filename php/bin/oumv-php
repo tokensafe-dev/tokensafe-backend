@@ -3725,7 +3725,7 @@ final class SessionRegistry
 }
 
 /** @return array<string,mixed> */
-function oumv_capabilities(bool $readOnly = false, string $transport = 'http', bool $traces = false): array
+function oumv_capabilities(bool $readOnly = false, string $transport = 'http', bool $traces = false, bool $query = false): array
 {
     $levels = ['L0', 'L1', 'L2', 'L3'];
     if ($traces) {
@@ -3736,6 +3736,9 @@ function oumv_capabilities(bool $readOnly = false, string $transport = 'http', b
         // Causality is advertised only where a real dispatch can be observed.
         'understand' => ['causality' => $traces, 'impactAnalysis' => true],
         'index' => ['symbols' => true],
+        // §14.2: read-only data access exists only when --db wires a database. A
+        // workspace policy (--no-query) keeps the capability and refuses the calls.
+        'observeQuery' => ['readOnly' => $query],
         // Wire 1.8.0: the per-session request budget is negotiated at handshake.
         'sessions' => ['ttlSeconds' => true, 'cancel' => true, 'rateLimit' => true],
         'transports' => [$transport],
@@ -3871,6 +3874,13 @@ final class Adapter
     public bool $readOnly;
     /** Base URL of the running application; null means no dispatch and no L4. */
     public ?string $appUrl;
+    /** §14.2 read-only data access: a PDO DSN, or null when no database is wired. */
+    public ?string $dbDsn;
+    public string $dbUser;
+    /** Environment variable holding the password — never a literal option. */
+    public ?string $dbPasswordEnv;
+    /** §14.2 workspace policy: keep the capability, refuse every query. */
+    public bool $queryDisabled;
     /** §3 idempotency: sessionId:key -> the first final result. */
     private array $idempotency = [];
     /** §3 cooperative cancellation: requestId -> requested flag. */
@@ -3888,6 +3898,12 @@ final class Adapter
         $rawAppUrl = $options['appUrl'] ?? null;
         $this->appUrl = is_string($rawAppUrl) && $rawAppUrl !== '' ? rtrim($rawAppUrl, '/') : null;
         $this->verifyCommand = (string) ($options['verifyCmd'] ?? (PHP_BINARY . ' -l {file}'));
+        $rawDb = $options['db'] ?? null;
+        $this->dbDsn = is_string($rawDb) && $rawDb !== '' ? $rawDb : null;
+        $this->dbUser = (string) ($options['dbUser'] ?? '');
+        $rawPasswordEnv = $options['dbPasswordEnv'] ?? null;
+        $this->dbPasswordEnv = is_string($rawPasswordEnv) && $rawPasswordEnv !== '' ? $rawPasswordEnv : null;
+        $this->queryDisabled = (bool) ($options['queryDisabled'] ?? false);
     }
 
     /** @return array<string,mixed>|null null for a notification */
@@ -4007,6 +4023,9 @@ final class Adapter
             case 'oumv/build':
                 return oumv_build($this->workspace, $params, $this->verifyCommand);
 
+            case 'oumv/query':
+                return $this->query($params);
+
             case 'oumv/cancel':
                 return $this->cancel($params);
 
@@ -4048,7 +4067,7 @@ final class Adapter
             }
         }
 
-        $capabilities = oumv_capabilities($this->readOnly, $this->transport, $this->appUrl !== null);
+        $capabilities = oumv_capabilities($this->readOnly, $this->transport, $this->appUrl !== null, $this->dbDsn !== null);
         $requestedCapabilities = $params['requestedCapabilities'] ?? null;
         if (is_array($requestedCapabilities)) {
             $capabilities = oumv_narrow_capabilities($capabilities, $requestedCapabilities);
@@ -4081,6 +4100,95 @@ final class Adapter
             'workspace' => $this->workspace->root,
             'framework' => $this->workspace->catalog()->framework,
         ];
+    }
+
+    /**
+     * §14.2 read-only data access over --db. The allow-list runs before the
+     * connection is opened, the connection itself is put in read-only mode where the
+     * driver supports it, and a statement that produces no result set is refused.
+     */
+    private function query(array $params): array
+    {
+        // §3.1 rule 5 / §14.2: workspace policy keeps the method registered and the
+        // capability advertised; the refusal happens before the statement allow-list.
+        if ($this->queryDisabled) {
+            throw new OumvError(-32007, 'PERMISSION_DENIED: oumv/query is disabled by workspace policy',
+                ['reason' => 'query_disabled']);
+        }
+        if ($this->dbDsn === null) {
+            throw new OumvError(-32006, 'UNSUPPORTED_CAPABILITY: no database is wired; start the sidecar with --db',
+                ['reason' => 'query_unavailable']);
+        }
+        $sql = trim((string) ($params['sql'] ?? ''));
+        if ($sql === '') {
+            throw new OumvError(-32602, 'INVALID_PARAMS: oumv/query requires a sql string', ['reason' => 'missing_sql']);
+        }
+        $normalized = strtoupper((string) preg_replace('/\s+/', ' ', $sql));
+        $single = str_ends_with($normalized, ';') ? substr($normalized, 0, -1) : $normalized;
+        if (str_contains($single, ';')) {
+            throw new OumvError(-32003, 'SECURITY_VIOLATION: oumv/query accepts a single read-only statement',
+                ['reason' => 'query_forbidden']);
+        }
+        $readOnlyStatement = false;
+        foreach (['SELECT', 'EXPLAIN', 'PRAGMA', 'WITH'] as $prefix) {
+            if ($single === $prefix || str_starts_with($single, $prefix . ' ')) {
+                $readOnlyStatement = true;
+                break;
+            }
+        }
+        if (!$readOnlyStatement) {
+            throw new OumvError(-32003, 'SECURITY_VIOLATION: only SELECT/EXPLAIN/PRAGMA/WITH statements are accepted',
+                ['reason' => 'query_forbidden']);
+        }
+        $limit = max(1, min((int) ($params['limit'] ?? 100), 1000));
+        $bindings = is_array($params['params'] ?? null) ? array_values($params['params']) : [];
+        $password = $this->dbPasswordEnv !== null ? (getenv($this->dbPasswordEnv) ?: null) : null;
+        $started = microtime(true);
+        try {
+            $pdo = new PDO(
+                $this->dbDsn,
+                $this->dbUser !== '' ? $this->dbUser : null,
+                $password,
+                [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5]
+            );
+            if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                // A read-only connection: a write that slips past the allow-list still fails.
+                $pdo->exec('PRAGMA query_only = 1');
+            }
+            $statement = $pdo->prepare($sql);
+            $statement->execute($bindings);
+            $columns = [];
+            $columnCount = $statement->columnCount();
+            for ($column = 0; $column < $columnCount; $column++) {
+                $meta = $statement->getColumnMeta($column);
+                $columns[] = is_array($meta) && isset($meta['name']) ? (string) $meta['name'] : 'column_' . ($column + 1);
+            }
+            if ($columnCount === 0) {
+                throw new OumvError(-32003, 'SECURITY_VIOLATION: the statement produced no result set',
+                    ['reason' => 'query_forbidden']);
+            }
+            $rows = [];
+            $truncated = false;
+            while (($row = $statement->fetch(PDO::FETCH_NUM)) !== false) {
+                if (count($rows) >= $limit) {
+                    $truncated = true;
+                    break;
+                }
+                $rows[] = array_map(static fn ($value) => is_scalar($value) || $value === null ? $value : (string) $value, $row);
+            }
+            return [
+                'columns' => $columns,
+                'rows' => $rows,
+                'rowCount' => count($rows),
+                'truncated' => $truncated,
+                'driver' => (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME),
+                'durationMs' => (int) round((microtime(true) - $started) * 1000),
+                'limit' => $limit,
+            ];
+        } catch (PDOException $error) {
+            throw new OumvError(-32603, 'INTERNAL_ERROR: query failed: ' . $error->getMessage(),
+                ['reason' => 'query_failed', 'driver' => 'pdo']);
+        }
     }
 
     /** §3 idempotency: a retry carrying the same key replays the first final result. */
@@ -4410,6 +4518,18 @@ function oumv_parse_cli(array $argv): array
             }
             case '--read-only':
                 $options['readOnly'] = true;
+                break;
+            case '--db':
+                $options['db'] = (string) ($argv[++$i] ?? '');
+                break;
+            case '--db-user':
+                $options['dbUser'] = (string) ($argv[++$i] ?? '');
+                break;
+            case '--db-password-env':
+                $options['dbPasswordEnv'] = (string) ($argv[++$i] ?? '');
+                break;
+            case '--no-query':
+                $options['queryDisabled'] = true;
                 break;
             case '--register':
                 $options['register'] = true;

@@ -46,6 +46,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -71,6 +77,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -169,6 +176,17 @@ public final class OumvSpring {
          * static verification command and answers L4 with -32006.
          */
         String appUrl;
+        /**
+         * JDBC URL of a database this sidecar may read (§14.2 {@code oumv/query}).
+         * The driver must be on the classpath; the connection is opened read-only and
+         * the statement allow-list is enforced before it is even opened.
+         */
+        String dbUrl;
+        String dbUser;
+        /** Name of the environment variable holding the password — never a literal. */
+        String dbPasswordEnv;
+        /** Workspace policy: keep the capability advertised but refuse every query. */
+        boolean queryDisabled;
 
         static final String USAGE = String.join("\n",
                 "oumv-java-spring — JDK-only OUMV backend adapter for Spring Boot workspaces",
@@ -190,6 +208,12 @@ public final class OumvSpring {
                 "  --app-url <base>          running application base URL (e.g. http://127.0.0.1:8080):",
                 "                            verify dispatches endpoint targets over HTTP and records",
                 "                            each real response as an L4 trace",
+                "  --db <jdbc-url>           read-only database for oumv/query (§14.2); the driver",
+                "                            must be on the classpath (e.g. --class-path h2.jar)",
+                "  --db-user <user>          database user for --db",
+                "  --db-password-env <NAME>  environment variable holding the database password",
+                "  --no-query                workspace policy permissions.query=false: the capability",
+                "                            stays advertised and oumv/query answers -32007",
                 "  --no-descriptor           do not write ~/.tokensafe/runtimes/<hash>.json",
                 "  --read-only               do not register applyEdit/verify (spec §8.5)",
                 "  --scan                    print the statically scanned route table and exit",
@@ -243,6 +267,18 @@ public final class OumvSpring {
                     }
                     case "--no-descriptor":
                         o.descriptor = false;
+                        break;
+                    case "--db":
+                        o.dbUrl = requireValue(args, ++i, arg).trim();
+                        break;
+                    case "--db-user":
+                        o.dbUser = requireValue(args, ++i, arg);
+                        break;
+                    case "--db-password-env":
+                        o.dbPasswordEnv = requireValue(args, ++i, arg);
+                        break;
+                    case "--no-query":
+                        o.queryDisabled = true;
                         break;
                     case "--read-only":
                         o.readOnly = true;
@@ -2372,6 +2408,10 @@ public final class OumvSpring {
                     // with --app-url the verify probe feeds the trace ring.
                     "understand", map("causality", opts.appUrl != null, "impactAnalysis", true),
                     "index", map("symbols", true),
+                    // §14.2: read-only data access exists only when --db wires a database.
+                    // The capability describes what the code can do; a workspace policy
+                    // (--no-query) keeps it advertised and refuses every call instead.
+                    "observeQuery", map("readOnly", !blank(opts.dbUrl)),
                     // Wire 1.8.0: the per-session request budget is negotiated at handshake.
                     "sessions", map("ttlSeconds", true, "cancel", true,
                             "idempotency", !opts.readOnly ? true : null, "rateLimit", true),
@@ -3389,6 +3429,124 @@ public final class OumvSpring {
                     "path", fm.rel,
                     "line", member.startLine,
                     "rank", rank));
+        }
+
+        // ---- query (wire 1.6.0, §14.2): read-only data access over --db
+
+        /** Statement prefixes §14.2 allows; everything else is -32003 query_forbidden. */
+        private static final List<String> READ_QUERY_PREFIXES =
+                Arrays.asList("SELECT", "EXPLAIN", "PRAGMA", "WITH");
+
+        Map<String, Object> query(Map<String, Object> params) throws RpcException {
+            // §3.1 rule 5 / §14.2: workspace policy keeps the method registered and the
+            // capability advertised; the refusal happens before the statement allow-list.
+            if (opts.queryDisabled) {
+                throw RpcException.permission("query_disabled",
+                        "oumv/query is disabled by workspace policy (permissions.query=false)");
+            }
+            if (blank(opts.dbUrl)) {
+                throw RpcException.unsupported("query_unavailable",
+                        "no database is wired; start the sidecar with --db <jdbc-url>");
+            }
+            String sql = str(params, "sql", "").trim();
+            if (sql.isEmpty()) {
+                throw RpcException.invalidParams("missing_sql", "oumv/query requires a sql string");
+            }
+            String normalized = sql.replaceAll("\\s+", " ").trim().toUpperCase(Locale.ROOT);
+            // One statement only: a stacked "SELECT 1; DROP TABLE" is not a read.
+            String withoutTrailingSemicolon = normalized.endsWith(";")
+                    ? normalized.substring(0, normalized.length() - 1) : normalized;
+            if (withoutTrailingSemicolon.contains(";")) {
+                throw RpcException.security("query_forbidden",
+                        "oumv/query accepts a single read-only statement");
+            }
+            boolean readOnlyStatement = false;
+            for (String prefix : READ_QUERY_PREFIXES) {
+                if (withoutTrailingSemicolon.equals(prefix) || withoutTrailingSemicolon.startsWith(prefix + " ")) {
+                    readOnlyStatement = true;
+                    break;
+                }
+            }
+            if (!readOnlyStatement) {
+                throw RpcException.security("query_forbidden",
+                        "only " + String.join("/", READ_QUERY_PREFIXES) + " statements are accepted");
+            }
+            int limit = 100;
+            Object requestedLimit = params.get("limit");
+            if (requestedLimit instanceof Number) {
+                limit = Math.max(1, Math.min(((Number) requestedLimit).intValue(), 1000));
+            }
+            List<Object> sqlParams = new ArrayList<>();
+            Object rawParams = params.get("params");
+            if (rawParams instanceof List) {
+                sqlParams.addAll((List<?>) rawParams);
+            }
+
+            Properties props = new Properties();
+            if (!blank(opts.dbUser)) {
+                props.setProperty("user", opts.dbUser);
+            }
+            if (!blank(opts.dbPasswordEnv)) {
+                String password = System.getenv(opts.dbPasswordEnv);
+                if (password != null) {
+                    props.setProperty("password", password);
+                }
+            }
+            long started = System.nanoTime();
+            List<String> columns = new ArrayList<>();
+            List<List<Object>> rows = new ArrayList<>();
+            boolean truncated = false;
+            try (Connection connection = DriverManager.getConnection(opts.dbUrl, props)) {
+                // Downstream callers cannot promote this connection to a writer.
+                try {
+                    connection.setReadOnly(true);
+                } catch (SQLException ignored) {
+                    // Some drivers refuse the hint; the allow-list above still holds.
+                }
+                try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                    statement.setMaxRows(limit + 1);
+                    for (int index = 0; index < sqlParams.size(); index++) {
+                        statement.setObject(index + 1, sqlParams.get(index));
+                    }
+                    boolean hasResultSet = statement.execute();
+                    if (!hasResultSet) {
+                        throw RpcException.security("query_forbidden",
+                                "the statement produced no result set; only reads are accepted");
+                    }
+                    try (ResultSet resultSet = statement.getResultSet()) {
+                        ResultSetMetaData meta = resultSet.getMetaData();
+                        int columnCount = meta.getColumnCount();
+                        for (int column = 1; column <= columnCount; column++) {
+                            columns.add(meta.getColumnLabel(column));
+                        }
+                        while (resultSet.next()) {
+                            if (rows.size() >= limit) {
+                                truncated = true;
+                                break;
+                            }
+                            List<Object> row = new ArrayList<>(columnCount);
+                            for (int column = 1; column <= columnCount; column++) {
+                                Object value = resultSet.getObject(column);
+                                // JSON-safe: a driver may hand back a binary/blob object.
+                                row.add(value == null || value instanceof Number || value instanceof Boolean
+                                        || value instanceof String ? value : String.valueOf(value));
+                            }
+                            rows.add(row);
+                        }
+                    }
+                }
+            } catch (SQLException error) {
+                throw new RpcException(-32603, "INTERNAL_ERROR: query failed: " + error.getMessage(),
+                        map("reason", "query_failed", "driver", error.getClass().getSimpleName()));
+            }
+            return map(
+                    "columns", columns,
+                    "rows", rows,
+                    "rowCount", rows.size(),
+                    "truncated", truncated,
+                    "driver", "jdbc",
+                    "durationMs", (System.nanoTime() - started) / 1_000_000L,
+                    "limit", limit);
         }
 
         // ---- build (wire 1.6.0, §14.3): run a command, return structured diagnostics
@@ -4618,6 +4776,8 @@ public final class OumvSpring {
                     return indexSymbols(params);
                 case "oumv/build":
                     return build(params);
+                case "oumv/query":
+                    return query(params);
                 case "oumv/cancel":
                     return cancel(params);
                 case "oumv/verify":

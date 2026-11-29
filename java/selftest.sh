@@ -30,8 +30,31 @@ mkdir -p "$WORK/classes" "$WORK/adapter-classes"
 echo "== compiling adapter + selftest (javac, no dependencies)"
 javac -d "$WORK/adapter-classes" "$SRC/OumvSpring.java" "$SRC/Selftest.java"
 
+# §14.2 query block: a JDBC driver is only needed to prove the read-only surface.
+# It is pinned and cached like every other managed download in this repo.
+SQLITE_VERSION="3.47.1.0"
+SQLITE_SHA256="4164d95347aeab42b754cabb7945b93e54f29ddb2eded967dbe979b4045cb685"
+CACHE="${TOKENSAFE_CACHE_DIR:-$HOME/.tokensafe/cache}"
+SQLITE_JAR="$CACHE/sqlite-jdbc-$SQLITE_VERSION.jar"
+if [ ! -f "$SQLITE_JAR" ]; then
+  if command -v curl >/dev/null 2>&1; then
+    mkdir -p "$CACHE"
+    curl -fsSL -o "$SQLITE_JAR" \
+      "https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/$SQLITE_VERSION/sqlite-jdbc-$SQLITE_VERSION.jar" || rm -f "$SQLITE_JAR"
+  fi
+fi
+if [ -f "$SQLITE_JAR" ] && echo "$SQLITE_SHA256  $SQLITE_JAR" | { command -v sha256sum >/dev/null 2>&1 && sha256sum -c - >/dev/null 2>&1 || shasum -a 256 -c - >/dev/null 2>&1; }; then
+  echo "== query block enabled (sqlite-jdbc $SQLITE_VERSION)"
+  CLASSPATH="$WORK/adapter-classes:$SQLITE_JAR"
+  export OUMV_SELFTEST_DB="$WORK/selftest.db"
+else
+  echo "! sqlite-jdbc unavailable or hash mismatch: the §14.2 query block is skipped"
+  CLASSPATH="$WORK/adapter-classes"
+  unset OUMV_SELFTEST_DB
+fi
+
 echo "== running selftest against a temp copy of testdata/spring-app"
-java -cp "$WORK/adapter-classes" dev.tokensafe.oumv.Selftest \
+java -cp "$CLASSPATH" dev.tokensafe.oumv.Selftest \
   "$WORK/app" "$WORK/plain/Probe.java" "$SRC/OumvSpring.java"
 
 echo

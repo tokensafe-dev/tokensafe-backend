@@ -131,10 +131,27 @@ done
 [ "$APP_READY" -eq 1 ] || { echo "✗ the Spring Boot app did not answer /api/products; log:" >&2; tail -40 "$APP_LOG" >&2; exit 1; }
 APP_URL="http://127.0.0.1:$APP_PORT"
 echo "▸ app under test: $APP_URL (verify dispatches here; each response is an L4 trace)"
+
+# --- §14.2 read-only query: a JDBC driver is harness-only, pinned and cached the
+# same way Maven is. The sidecar itself stays dependency-free.
+SQLITE_VERSION="3.47.1.0"
+SQLITE_SHA256="4164d95347aeab42b754cabb7945b93e54f29ddb2eded967dbe979b4045cb685"
+CACHE="${TOKENSAFE_CACHE_DIR:-$HOME/.tokensafe/cache}"
+SQLITE_JAR="$CACHE/sqlite-jdbc-$SQLITE_VERSION.jar"
+if [ ! -f "$SQLITE_JAR" ]; then
+  mkdir -p "$CACHE"
+  curl -fsSL -o "$SQLITE_JAR" \
+    "https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/$SQLITE_VERSION/sqlite-jdbc-$SQLITE_VERSION.jar"
+fi
+echo "$SQLITE_SHA256  $SQLITE_JAR" | verify_sha256 >/dev/null
+DB_FILE="$WORK/oumv-cert.db"
+JDBC_CLASSPATH="$SQLITE_JAR"
+echo "▸ query database: jdbc:sqlite:$DB_FILE (sqlite-jdbc $SQLITE_VERSION)"
+
 echo "▸ verify command for non-endpoint targets: javac -d $WORK/classes {file}"
 echo
 
-STDIO_CMD="java \"$ADAPTER\" --root \"$WORK/app\" --stdio --verify-file \"$VERIFY_FILE\" --verify-cmd \"javac -d $WORK/classes {file}\" --app-url \"$APP_URL\""
+STDIO_CMD="java --class-path \"$JDBC_CLASSPATH\" \"$ADAPTER\" --root \"$WORK/app\" --stdio --verify-file \"$VERIFY_FILE\" --verify-cmd \"javac -d $WORK/classes {file}\" --app-url \"$APP_URL\" --db \"jdbc:sqlite:$DB_FILE\""
 
 set +e
 node "$CERTIFY" \
@@ -208,9 +225,9 @@ if [ "$WITH_HTTP" -eq 1 ]; then
   # HTTP run needs its own pristine copy of the fixture project.
   cp -R "$HERE/testdata/spring-app" "$WORK/app-http"
   mkdir -p "$WORK/classes-http"
-  java "$ADAPTER" --root "$WORK/app-http" --port 0 \
+  java --class-path "$JDBC_CLASSPATH" "$ADAPTER" --root "$WORK/app-http" --port 0 \
     --verify-file "$VERIFY_FILE" --verify-cmd "javac -d $WORK/classes-http {file}" \
-    --app-url "$APP_URL" \
+    --app-url "$APP_URL" --db "jdbc:sqlite:$WORK/oumv-cert-http.db" \
     >"$WORK/http.out" 2>"$WORK/http.err" &
   SERVER_PID=$!
   for _ in $(seq 1 100); do

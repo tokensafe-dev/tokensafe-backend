@@ -3,8 +3,8 @@
   "framework": "laravel",
   "specVersion": "1.8.0",
   "fixtureVersion": 19,
-  "total": 47,
-  "passed": 47,
+  "total": 49,
+  "passed": 49,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -230,6 +230,16 @@
       "status": "passed"
     },
     {
+      "id": "query-read-only-select-answers-columns-rows",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "query-rejects-write-statement",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "build-returns-status-and-diagnostics",
       "level": 3,
       "status": "passed"
@@ -250,7 +260,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-29T13:23:53.155Z",
+  "generatedAt": "2026-11-29T16:18:11.111Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

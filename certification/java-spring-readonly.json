@@ -150,7 +150,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-29T13:23:45.085Z",
+  "generatedAt": "2026-11-29T16:16:44.732Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

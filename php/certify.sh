@@ -143,12 +143,15 @@ echo
 mkdir -p "$REPORT_DIR"
 
 set +e
+# §14.2: a SQLite database for the read-only query cases; the sidecar opens it
+# through PDO and puts the connection in read-only mode.
+DB_FILE="$TMP/oumv-cert.db"
 "$NODE" "$CERTIFY" \
   --adapter php-laravel \
   --framework laravel \
   --profile backend \
   --fixtures "$FIXTURES" \
-  --stdio "$PHP $ADAPTER --root $TMP/app --stdio --app-url $APP_URL" \
+  --stdio "$PHP $ADAPTER --root $TMP/app --stdio --app-url $APP_URL --db sqlite:$DB_FILE" \
   --markers "@$MARKERS" \
   --report "$REPORT" \
   --min-level 3
