@@ -317,6 +317,12 @@ jobs:
           --reports "${{ github.workspace }}/cert-fresh"
           --reports "${{ github.workspace }}/certification"
 
+      # The other half of the honesty question: an adapter that silently lacks an
+      # applicable capability is incomplete, not "done". Every gap must be a written
+      # waiver, and a waiver for a claimed capability fails as stale.
+      - name: Check profile completeness
+        run: node vendor/oumv/scripts/check_profile_completeness.mjs
+
       - name: README certification block is current
         run: python3 scripts/render_certification.py --check
 

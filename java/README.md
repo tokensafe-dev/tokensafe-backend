@@ -12,7 +12,7 @@ performs OCC-guarded source mutations with a workspace jail.
 * **No modification of the project.** It never boots the application itself and
   never writes into it except through `oumv/applyEdit` (plus `.tokensafe/backups/`
   and the out-of-repository discovery descriptor).
-* **Conformance claim: Level 3** (fixtures v17 / wire `1.6.0`, 45/45) when started
+* **Conformance claim: Level 3** (fixtures v19 / wire `1.8.0`, 49/49) when started
   with `--app-url` pointing at the running Spring application: `oumv/verify`
   dispatches endpoint targets to it over HTTP and the real responses become L4
   traces. Without `--app-url` no request exists to observe, so L4 answers
@@ -248,7 +248,7 @@ application state. No rollback is ever claimed.
 ## Certification
 
 Report: [`../certification/java-spring.json`](../certification/java-spring.json) —
-**attainedLevel 2**, **32/33** fixtures passed (fixtures v11, wire 1.6.0). The single failure is the Level 3 case
+**attainedLevel 3**, **49/49** fixtures passed (fixtures v19, wire 1.8.0), including the L4 trace case: with `--app-url` the sidecar dispatches every verified target to the running application
 `observe-l4-returns-recorded-traces`, which answers `-32006` by design:
 
 ```
@@ -283,7 +283,7 @@ node /path/to/agent-oumv/packages/conformance/dist/cli/certify.js \
   --fixtures /path/to/agent-oumv/fixtures/conformance-cases.json \
   --markers @/abs/java/testdata/markers-spring.json \
   --report /abs/tokensafe-backend/certification/java-spring.json \
-  --min-level 2
+  --min-level 3
 ```
 
 `oumv-certify` exits `1` when any case fails, which is expected here because of the

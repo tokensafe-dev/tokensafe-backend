@@ -22,7 +22,7 @@ a workspace jail, a `php -l` pre-flight and automatic backups.
 | 3 | passed | 9/9 |
 
 Report: [`certification/php-laravel.json`](../certification/php-laravel.json)
-(fixtures v17, spec wire 1.6.0, 45/45 cases).
+(fixtures v19, spec wire 1.8.0, 49/49 cases).
 
 Level 3 needs L4 request traces and runtime causality from real executions, so
 run the sidecar with `--app-url` pointing at the running application:
@@ -244,7 +244,7 @@ dispatched.
 ```bash
 cd tokensafe-backend/php
 
-# Level 1+2 certification report (writes ../certification/php-laravel.json)
+# Level 3 certification report (--app-url) (writes ../certification/php-laravel.json)
 ./certify.sh
 
 # Equivalent manual run (the fixtures path is needed outside the agent-oumv tree)
@@ -253,7 +253,7 @@ node ../../agent-oumv/packages/conformance/dist/cli/certify.js \
   --fixtures ../../agent-oumv/fixtures/conformance-cases.json \
   --stdio "/opt/homebrew/bin/php $PWD/bin/oumv-php --root <tmpapp> --stdio" \
   --markers @$PWD/testdata/markers-php.json \
-  --report ../certification/php-laravel.json --min-level 2
+  --report ../certification/php-laravel.json --min-level 3
 
 # Direct assertions: 126 stdio checks + 17 Symfony scan checks + 9 HTTP checks
 ./selftest.sh

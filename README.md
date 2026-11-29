@@ -4,7 +4,7 @@
 
 [![Go Report Card](https://goreportcard.com/badge/github.com/tokensafe-dev/tokensafe-backend/go)](https://goreportcard.com/report/github.com/tokensafe-dev/tokensafe-backend/go)
 [![Protocol Specification](https://img.shields.io/badge/OUMV-v1.10--canonical-orange)](https://github.com/tokensafe-dev/oumv/blob/main/spec/SPEC.md)
-[![OUMV conformance](https://img.shields.io/badge/OUMV-certified_L3_%C2%B7_7_adapters-10B981)](#certification-spec-10)
+[![OUMV conformance](https://img.shields.io/badge/OUMV-certified_L3_%C2%B7_15_adapters-10B981)](#certification-spec-10)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 > `tokensafe-backend` is the unified backend repository for the **OUMV (Observe, Understand, Mutate, Verify)** protocol. It houses backend runtime instrumentation and adapters across major server-side technologies:
@@ -100,7 +100,7 @@ Transport certificates run the same suite over the optional bindings, plus the f
 | [transports/python-stdio.json](certification/transports/python-stdio.json) | `python-stdio` | stdio | 47/47 |
 <!-- certification:end -->
 
-Levels are cumulative and a skipped case never counts as a pass — a missing capability caps the claim instead of inflating it. The transport certificates above cover **stdio** (§2.5) plus the optional **SSE** (§2.3) and **WebSocket** (§2.4) bindings for Go net/http, Node Express/Fastify, Python FastAPI and ASP.NET Core; those runs include the push cases (SSE `state` with `Last-Event-ID` replay, WS `notifications/oumv.state`) and are Level 3, 38/38. Regenerate locally:
+Levels are cumulative and a skipped case never counts as a pass — a missing capability caps the claim instead of inflating it. The transport certificates above cover **stdio** (§2.5) plus the optional **SSE** (§2.3) and **WebSocket** (§2.4) bindings for Go net/http, Node Express/Fastify, Python FastAPI and ASP.NET Core; those runs include the push cases (SSE `state` with `Last-Event-ID` replay, WS `notifications/oumv.state`) and are Level 3, at their own per-report totals. Regenerate locally:
 
 ```bash
 # Go adapters (writes certification/*.json)
@@ -271,7 +271,7 @@ no network hop. With `AddTokensafe()` present, a sandboxed verify opens one tran
 per discovered `DbContext`, dispatches with `X-TokenSafe-Dry-Run: true`, rolls back, and
 reports `rollbackStatus: "verified"` only when the rollback was observed.
 
-The wire 1.6.0 surface is implemented as well: `oumv/previewEdit` (the same guard chain as
+The wire 1.8.0 surface is implemented as well: `oumv/previewEdit` (the same guard chain as
 applyEdit, no bytes written), `oumv/index` (ranked repo-wide symbol search), `oumv/query`
 (read-only SQL over the discovered `DbContext` connection, writes refused with `-32003`),
 `oumv/build` (`OumvOptions.BuildCommand`, honest `skipped` without one) and `oumv/cancel`
@@ -350,7 +350,7 @@ resulting `surfaceDiff`. With no page attached, a DOM target answers `-32008`. T
 bridge is a development tool: both Route Handlers answer `404` when
 `NODE_ENV=production`.
 
-Certified two ways on fixtures v15: the scripted-page certificate
+Certified two ways on fixtures v19: the scripted-page certificate
 (`certification/next-app-router-bridge-sim.json`, 51/51 incl. browser + auth cases,
 reproduced in CI) and a real headless-Chrome session through `next dev`
 (`certification/browser/next-app-router-browser.json`, 48/48, run by
@@ -362,7 +362,7 @@ reproduced in CI) and a real headless-Chrome session through `next dev`
 
 | Run | Result | Evidence |
 | :--- | :--- | :--- |
-| Conformance | 7 adapters at Level 3, 37/37 each | `certification/*.json`, regenerated in CI |
+| Conformance | 15 adapters at Level 3, 49-55 cases each | `certification/*.json`, regenerated in CI |
 | Three-arm, order-processing sandbox | `oumv` arm **measured** (740 payload tokens, 5 round trips, oracle 12/12) vs `baseline` **simulated** (33,960 trace tokens, 6 turns, 12/12) | [THREE_ARM_REPORT.md](go/benchmark/THREE_ARM_REPORT.md) |
 | Agent benchmark (DeepSeek, real agent) | **Go, 3 arms: OUMV 9/9, −45.8% input tokens / −33.1% cost vs baseline; TokenSafe-tools arm 7/9** | [OUMV_AGENT_MATRIX.md](go/benchmark/OUMV_AGENT_MATRIX.md) |
 

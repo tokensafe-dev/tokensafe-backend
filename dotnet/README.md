@@ -4,7 +4,7 @@ The OUMV (Universal Agent-Runtime Protocol) adapter for ASP.NET Core. It serves 
 protocol from inside the app: JSON-RPC over HTTP, an SSE event stream and a WebSocket
 binding, all backed by the app's own endpoints.
 
-Certified **Level 3 (50/50)** on fixtures v13 / wire 1.6.0, plus SSE (51/51) and
+Certified **Level 3 (53/53)** on fixtures v19 / wire 1.8.0, plus SSE (54/54) and
 WebSocket (48/48) transport certificates that include the pushed `state` events.
 The optional wire 1.6.0 surface — `oumv/previewEdit`, `oumv/index`, `oumv/query`,
 `oumv/build`, `oumv/cancel` — is implemented and proven by its capability cases,
