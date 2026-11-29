@@ -39,7 +39,7 @@ describe('Elysia plugin', () => {
 
       const handshake = await rpc(base, { jsonrpc: '2.0', id: 1, method: 'oumv/handshake', params: {} });
       expect(handshake.status).toBe(200);
-      expect(handshake.payload.result.protocolVersion).toBe('1.7.0');
+      expect(handshake.payload.result.protocolVersion).toBe('1.8.0');
       expect(handshake.payload.result.capabilities.transports).toEqual(['http', 'sse', 'ws']);
 
       const observe = await rpc(base, {

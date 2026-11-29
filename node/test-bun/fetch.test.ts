@@ -39,7 +39,7 @@ describe('fetch binding (spec §2.2)', () => {
     const res = await rpc(handlers, handshake);
     expect(res.status).toBe(200);
     const payload = (await res.json()) as any;
-    expect(payload.result.protocolVersion).toBe('1.7.0');
+    expect(payload.result.protocolVersion).toBe('1.8.0');
     expect(typeof payload.result.sessionId).toBe('string');
   });
 
