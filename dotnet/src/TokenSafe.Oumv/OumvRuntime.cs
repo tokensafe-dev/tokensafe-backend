@@ -11,7 +11,7 @@ namespace TokenSafe.Oumv;
 /// </summary>
 public sealed class OumvRuntime
 {
-    public const string ProtocolVersion = "1.7.0";
+    public const string ProtocolVersion = "1.8.0";
 
     private readonly OumvOptions _options;
     private readonly SourceEditor _editor;
@@ -154,6 +154,15 @@ public sealed class OumvRuntime
                     throw OumvException.Validation(
                             "VALIDATION_FAILED: unknown or expired sessionId — re-run oumv/handshake",
                             new Dictionary<string, object?> { ["reason"] = "session_expired", ["sessionId"] = sessionId });
+                // §3.2 (wire 1.8.0): the budget is charged after session validation (an
+                // expired session is -32011, never -32012) and before dispatch, so a
+                // refused call never takes effect.
+                var retryAfterMs = Sessions.Consume(sessionId);
+                if (retryAfterMs is not null)
+                    throw new OumvException(
+                        OumvErrorCode.RateLimited,
+                        "RATE_LIMITED: per-session request limit exhausted — retry after the hint",
+                        new Dictionary<string, object?> { ["reason"] = "rate_limited", ["retryAfterMs"] = retryAfterMs.Value });
             }
 
             var requestId = OumvJson.Str(paramsNode["requestId"])?.Trim();
@@ -248,7 +257,7 @@ public sealed class OumvRuntime
         {
             var parts = requestedVersion.Split('.');
             if (parts.Length < 2 || !int.TryParse(parts[0], out var major) || !int.TryParse(parts[1], out var minor) ||
-                major != 1 || minor > 7)
+                major != 1 || minor > 8)
                 throw OumvException.Unsupported(
                     $"UNSUPPORTED_CAPABILITY: protocol version {requestedVersion} (this runtime serves {ProtocolVersion})",
                     new Dictionary<string, object?> { ["reason"] = "unsupported_version" });
@@ -256,13 +265,19 @@ public sealed class OumvRuntime
 
         var requestedTtl = OumvJson.Int(parameters["sessionTtlSeconds"]);
         var ttl = OumvSessions.Clamp(requestedTtl ?? _options.SessionTtlSeconds);
-        var sessionId = Sessions.Create(ttl);
+        // Wire 1.8.0: the client may ask for a stricter per-session budget; the
+        // granted value is what it may rely on.
+        var requestedLimit = OumvJson.Int(parameters["rateLimitRequests"]);
+        var session = Sessions.Create(ttl, requestedLimit);
 
         return OumvJson.Obj(
             ("protocolVersion", ProtocolVersion),
             ("profile", "backend"),
-            ("sessionId", sessionId),
-            ("ttlSeconds", ttl),
+            ("sessionId", session.Id),
+            ("ttlSeconds", session.TtlSeconds),
+            ("rateLimit", OumvJson.Obj(
+                ("requests", session.RateLimit),
+                ("windowSeconds", OumvSessions.DefaultRateWindowSeconds))),
             ("runtimeInfo", OumvJson.Obj(("name", _options.Name), ("version", _options.Version), ("framework", "ASP.NET Core"))),
             ("capabilities", Capabilities()));
     }
@@ -278,14 +293,14 @@ public sealed class OumvRuntime
         // §3 idempotency replays applyEdit/previewEdit results; a read-only runtime
         // has neither method, so the flag is cleared below instead of advertising a
         // replay the capability case would call with -32601.
-        ("sessions", OumvJson.Obj(("ttlSeconds", true), ("cancel", true), ("idempotency", true))),
+        ("sessions", OumvJson.Obj(("ttlSeconds", true), ("cancel", true), ("idempotency", true), ("rateLimit", true))),
         ("transports", new[] { "http", "sse", "ws" }));
 
         // §8.5: a read-only deployment advertises neither pillar and says so explicitly,
         // so a client never mistakes absence for an older adapter that lacks the method.
         if (IsReadOnly)
         {
-            capabilities["sessions"] = OumvJson.Obj(("ttlSeconds", true), ("cancel", true), ("idempotency", false));
+            capabilities["sessions"] = OumvJson.Obj(("ttlSeconds", true), ("cancel", true), ("idempotency", false), ("rateLimit", true));
             capabilities["readOnly"] = true;
             return capabilities;
         }

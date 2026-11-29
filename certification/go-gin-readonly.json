@@ -1,10 +1,10 @@
 {
   "adapterName": "go-gin",
   "framework": "gin",
-  "specVersion": "1.7.0",
-  "fixtureVersion": 18,
-  "total": 26,
-  "passed": 26,
+  "specVersion": "1.8.0",
+  "fixtureVersion": 19,
+  "total": 27,
+  "passed": 27,
   "failed": 0,
   "attainedLevel": 3,
   "levels": {
@@ -142,7 +142,12 @@
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
+    },
+    {
+      "id": "rate-limited-answers-retry-after",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T22:02:39Z"
+  "generatedAt": "2026-11-29T13:22:21Z"
 }

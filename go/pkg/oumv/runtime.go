@@ -451,7 +451,7 @@ func (r *Runtime) Handshake(ctx context.Context, params *protocol.OumvHandshakeP
 	// echo of a version the runtime cannot honour.
 	if params != nil && strings.TrimSpace(params.ProtocolVersion) != "" {
 		major, minor, ok := parseProtocolVersion(params.ProtocolVersion)
-		if !ok || major != 1 || minor > 7 {
+		if !ok || major != 1 || minor > 8 {
 			return nil, protocol.NewUnsupportedCapabilityError(
 				"protocol version " + params.ProtocolVersion + " (this runtime serves " + protocol.CurrentProtocolVersion + ")",
 			)
@@ -495,20 +495,32 @@ func (r *Runtime) Handshake(ctx context.Context, params *protocol.OumvHandshakeP
 
 	sessionID := ""
 	ttl := 0
+	var rateLimit *protocol.RateLimitGrant
 	if r.sessions != nil {
-		// Wire 1.5.0: honour a requested lifetime, clamp it, echo what was granted.
+		// Wire 1.5.0 (TTL) and wire 1.8.0 (budget): honour the request, clamp it, echo
+		// what was granted — a client may only tighten its own budget.
+		grantedTTL := r.sessions.TTLSeconds()
 		if params != nil && params.SessionTTLSeconds != nil {
-			sessionID, ttl = r.sessions.CreateWithTTL(*params.SessionTTLSeconds)
-		} else {
-			sessionID = r.sessions.Create()
-			ttl = r.sessions.TTLSeconds()
+			grantedTTL = ClampSessionTTL(*params.SessionTTLSeconds)
 		}
+		requested := 0
+		if params != nil && params.RateLimitRequests != nil {
+			requested = *params.RateLimitRequests
+		}
+		id, limit, window := r.sessions.CreateGranted(time.Duration(grantedTTL)*time.Second, requested)
+		sessionID = id
+		ttl = grantedTTL
+		rateLimit = &protocol.RateLimitGrant{Requests: limit, WindowSeconds: window}
+	} else if caps.Sessions != nil {
+		// No registry means no budget to enforce: never advertise what cannot be served.
+		caps.Sessions.RateLimit = false
 	}
 	return &protocol.OumvHandshakeResult{
 		ProtocolVersion: protocol.CurrentProtocolVersion,
 		Profile:         "backend",
 		SessionID:       sessionID,
 		TTLSeconds:      ttl,
+		RateLimit:       rateLimit,
 		RuntimeInfo: protocol.RuntimeInfo{
 			Name:    r.name,
 			Version: r.version,
@@ -1808,6 +1820,15 @@ func (r *Runtime) Disconnect(id string) bool {
 		return false
 	}
 	return r.sessions.Delete(id)
+}
+
+// ConsumeRequest charges one request to the session's §3.2 budget (wire 1.8.0) and
+// reports (retryAfterMs, allowed). A runtime without a registry enforces no limit.
+func (r *Runtime) ConsumeRequest(id string) (int, bool) {
+	if r == nil || r.sessions == nil {
+		return 0, true
+	}
+	return r.sessions.Consume(id)
 }
 
 // SetHandler wires the application router so oumv/verify can dispatch actions

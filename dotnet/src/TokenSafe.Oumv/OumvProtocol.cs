@@ -20,6 +20,7 @@ public static class OumvErrorCode
     public const int ResourceNotFound = -32009;
     public const int StaleResourceVersion = -32010;
     public const int ValidationFailed = -32011;
+    public const int RateLimited = -32012;
     public const int ParseError = -32700;
     public const int MethodNotFound = -32601;
     public const int InvalidParams = -32602;
@@ -129,7 +130,15 @@ public sealed class OumvOptions
 /// <summary>Handshake sessions; expiry is enforced on read, absent ids are stateless.</summary>
 public sealed class OumvSessions
 {
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _sessions = new();
+    private sealed class State
+    {
+        public DateTimeOffset ExpiresAt { get; init; }
+        public int Limit { get; init; }
+        public DateTimeOffset WindowStart { get; set; }
+        public int Used { get; set; }
+    }
+
+    private readonly ConcurrentDictionary<string, State> _sessions = new();
     private readonly TimeProvider _time;
 
     public OumvSessions(TimeProvider time) => _time = time;
@@ -137,20 +146,66 @@ public sealed class OumvSessions
     public const int MinTtlSeconds = 1;
     public const int MaxTtlSeconds = 86400;
 
+    /// <summary>§3.2 (wire 1.8.0): per-session request budget.</summary>
+    public const int DefaultRateLimit = 600;
+    public const int DefaultRateWindowSeconds = 60;
+    public const int MaxRateLimitRequests = 10000;
+
     public static int Clamp(int seconds) => Math.Clamp(seconds, MinTtlSeconds, MaxTtlSeconds);
 
-    public string Create(int ttlSeconds)
+    /// <summary>A requested budget only ever tightens the default (§3.2).</summary>
+    public static int ClampRateLimit(int? requested) =>
+        requested is null or <= 0
+            ? DefaultRateLimit
+            : Math.Min(Math.Clamp(requested.Value, 1, MaxRateLimitRequests), DefaultRateLimit);
+
+    public string Create(int ttlSeconds) => Create(ttlSeconds, null).Id;
+
+    public (string Id, int TtlSeconds, int RateLimit) Create(int ttlSeconds, int? requestedRateLimit)
     {
+        var granted = Clamp(ttlSeconds);
+        var limit = ClampRateLimit(requestedRateLimit);
         var id = "sess-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
-        _sessions[id] = _time.GetUtcNow().AddSeconds(Clamp(ttlSeconds));
-        return id;
+        var now = _time.GetUtcNow();
+        _sessions[id] = new State
+        {
+            ExpiresAt = now.AddSeconds(granted),
+            Limit = limit,
+            WindowStart = now,
+            Used = 0,
+        };
+        return (id, granted, limit);
+    }
+
+    /// <summary>
+    /// Charges one request to the session budget. Returns the retry hint in
+    /// milliseconds when the window is exhausted, null when the call may proceed.
+    /// </summary>
+    public int? Consume(string? id)
+    {
+        if (string.IsNullOrEmpty(id)) return null;
+        if (!_sessions.TryGetValue(id, out var state)) return null;
+        var now = _time.GetUtcNow();
+        if (now > state.ExpiresAt || state.Limit <= 0) return null;
+        if ((now - state.WindowStart).TotalSeconds >= DefaultRateWindowSeconds)
+        {
+            state.WindowStart = now;
+            state.Used = 0;
+        }
+        if (state.Used >= state.Limit)
+        {
+            var retry = (int)(state.WindowStart.AddSeconds(DefaultRateWindowSeconds) - now).TotalMilliseconds;
+            return Math.Max(retry, 1);
+        }
+        state.Used += 1;
+        return null;
     }
 
     public bool Validate(string? id)
     {
         if (string.IsNullOrEmpty(id)) return true; // stateless callers are allowed
-        if (!_sessions.TryGetValue(id, out var expiresAt)) return false;
-        if (_time.GetUtcNow() > expiresAt)
+        if (!_sessions.TryGetValue(id, out var state)) return false;
+        if (_time.GetUtcNow() > state.ExpiresAt)
         {
             _sessions.TryRemove(id, out _);
             return false;

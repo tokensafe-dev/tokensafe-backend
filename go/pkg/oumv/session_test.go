@@ -94,6 +94,57 @@ func TestDisconnectEndsSession(t *testing.T) {
 	}
 }
 
+// TestRateLimitRefusesTheFourthRequest proves §3.2 (wire 1.8.0) end to end: a
+// session that negotiated a budget of three answers three calls and refuses the
+// fourth with -32012 before dispatch, carrying data.retryAfterMs.
+func TestRateLimitRefusesTheFourthRequest(t *testing.T) {
+	rt := oumv.NewRuntime(oumv.Config{Name: "ratelimit", Runtime: oumv.DefaultDevelopmentRuntimeConfig()})
+	dispatcher := transport.NewDispatcher(rt)
+	handshakeParams, _ := json.Marshal(map[string]interface{}{
+		"protocolVersion":   protocol.CurrentProtocolVersion,
+		"rateLimitRequests": 3,
+	})
+	handshake := dispatcher.Dispatch(context.Background(), &protocol.OumvRequest{
+		JSONRPC: "2.0", ID: "h", Method: protocol.MethodHandshake, Params: handshakeParams,
+	})
+	if handshake.Error != nil {
+		t.Fatalf("handshake failed: %v", handshake.Error)
+	}
+	raw, _ := json.Marshal(handshake.Result)
+	var granted protocol.OumvHandshakeResult
+	if err := json.Unmarshal(raw, &granted); err != nil {
+		t.Fatalf("decode handshake: %v", err)
+	}
+	if granted.RateLimit == nil || granted.RateLimit.Requests != 3 || granted.RateLimit.WindowSeconds != 60 {
+		t.Fatalf("expected rateLimit {3 60}, got %+v", granted.RateLimit)
+	}
+	if granted.Capabilities.Sessions == nil || !granted.Capabilities.Sessions.RateLimit {
+		t.Fatal("handshake must advertise capabilities.sessions.rateLimit")
+	}
+	observeParams, _ := json.Marshal(map[string]interface{}{"level": "L0", "sessionId": granted.SessionID})
+	for i := 1; i <= 3; i++ {
+		resp := dispatcher.Dispatch(context.Background(), &protocol.OumvRequest{
+			JSONRPC: "2.0", ID: "ok", Method: protocol.MethodObserve, Params: observeParams,
+		})
+		if resp.Error != nil {
+			t.Fatalf("request %d within the budget failed: %v", i, resp.Error)
+		}
+	}
+	refused := dispatcher.Dispatch(context.Background(), &protocol.OumvRequest{
+		JSONRPC: "2.0", ID: "over", Method: protocol.MethodObserve, Params: observeParams,
+	})
+	if refused.Error == nil || refused.Error.Code != protocol.ErrRateLimited {
+		t.Fatalf("expected -32012 on the fourth request, got %+v", refused.Error)
+	}
+	data, _ := refused.Error.Data.(map[string]interface{})
+	if data["reason"] != "rate_limited" {
+		t.Fatalf("expected data.reason=rate_limited, got %v", data)
+	}
+	if retry, ok := data["retryAfterMs"].(int); !ok || retry <= 0 {
+		t.Fatalf("expected a positive data.retryAfterMs, got %v", data["retryAfterMs"])
+	}
+}
+
 func TestSessionExpiry(t *testing.T) {
 	registry := oumv.NewSessionRegistry(10 * time.Millisecond)
 	id := registry.Create()

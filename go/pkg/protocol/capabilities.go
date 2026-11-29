@@ -52,6 +52,15 @@ type SessionCapability struct {
 	Cancel bool `json:"cancel,omitempty"`
 	// Idempotency is true when applyEdit/previewEdit honour `idempotencyKey` (§3).
 	Idempotency bool `json:"idempotency,omitempty"`
+	// RateLimit is true when the runtime enforces a per-session request budget and
+	// answers -32012 with data.retryAfterMs once it is exhausted (§3.2, wire 1.8.0).
+	RateLimit bool `json:"rateLimit,omitempty"`
+}
+
+// RateLimitGrant is the per-session request budget the handshake grants (§3.2).
+type RateLimitGrant struct {
+	Requests      int `json:"requests"`
+	WindowSeconds int `json:"windowSeconds"`
 }
 
 // VerifyCapability defines supported verification features.
@@ -109,6 +118,9 @@ type OumvHandshakeParams struct {
 	RequestedCapabilities *OumvCapabilities `json:"requestedCapabilities,omitempty"`
 	// SessionTTLSeconds asks for a session lifetime (1..86400, clamped). Wire 1.5.0.
 	SessionTTLSeconds *int `json:"sessionTtlSeconds,omitempty"`
+	// RateLimitRequests asks for a stricter per-session request budget
+	// (1..10000, clamped). Wire 1.8.0.
+	RateLimitRequests *int `json:"rateLimitRequests,omitempty"`
 }
 
 // OumvHandshakeResult is returned by the runtime adapter acknowledging the session.
@@ -117,8 +129,11 @@ type OumvHandshakeResult struct {
 	Profile         string           `json:"profile"`
 	SessionID       string           `json:"sessionId"`
 	TTLSeconds      int              `json:"ttlSeconds,omitempty"`
-	RuntimeInfo     RuntimeInfo      `json:"runtimeInfo"`
-	Capabilities    OumvCapabilities `json:"capabilities"`
+	// RateLimit is the granted per-session budget (wire 1.8.0); absent when the
+	// runtime enforces no limit.
+	RateLimit    *RateLimitGrant `json:"rateLimit,omitempty"`
+	RuntimeInfo  RuntimeInfo     `json:"runtimeInfo"`
+	Capabilities OumvCapabilities `json:"capabilities"`
 }
 
 // DefaultBackendCapabilities provides the default capabilities for Go backend runtimes.
@@ -153,7 +168,7 @@ func DefaultBackendCapabilities() OumvCapabilities {
 			PayloadDiff: false,
 			Build:       true,
 		},
-		Sessions:     &SessionCapability{TTLSeconds: true, Cancel: true, Idempotency: true},
+		Sessions:     &SessionCapability{TTLSeconds: true, Cancel: true, Idempotency: true, RateLimit: true},
 		Index:        &IndexCapability{Symbols: true},
 		ObserveQuery: &ObserveQueryCapability{ReadOnly: true},
 	}

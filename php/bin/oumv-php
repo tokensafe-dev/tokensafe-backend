@@ -29,7 +29,7 @@ declare(strict_types=1);
 ini_set('display_errors', 'stderr');
 error_reporting(E_ALL);
 
-const OUMV_PROTOCOL_VERSION = '1.7.0';
+const OUMV_PROTOCOL_VERSION = '1.8.0';
 const OUMV_ADAPTER_NAME = 'oumv-php';
 const OUMV_ADAPTER_VERSION = '0.4.0';
 const OUMV_SOURCE_ADAPTER = 'php-laravel';
@@ -3627,6 +3627,14 @@ function oumv_stage_batch_item(Workspace $workspace, array $item, array &$seen):
 
 final class SessionRegistry
 {
+    /** §3.2 (wire 1.8.0): per-session request budget, kept per process. */
+    public const RATE_LIMIT = 600;
+    public const RATE_WINDOW_SECONDS = 60;
+    public const MAX_RATE_LIMIT_REQUESTS = 10000;
+
+    /** @var array<string,array{0:int,1:int,2:int}> limit, windowStartMs, used */
+    private static array $budgets = [];
+
     private string $secret;
     public int $ttl;
 
@@ -3645,14 +3653,52 @@ final class SessionRegistry
         return max(1, min(86400, $requested));
     }
 
-    public function create(int $requestedTtl = 0): string
+    /** A requested budget only ever tightens the default (§3.2). */
+    public static function clampRateLimit(int $requested): int
+    {
+        if ($requested <= 0) {
+            return self::RATE_LIMIT;
+        }
+        return (int) min(min($requested, self::MAX_RATE_LIMIT_REQUESTS), self::RATE_LIMIT);
+    }
+
+    public function create(int $requestedTtl = 0, int $requestedLimit = 0): string
     {
         // Milliseconds, not seconds: a 1-second TTL must really expire after ~1s.
         $issued = (int) floor(microtime(true) * 1000);
         $ttl = self::clampTtl($requestedTtl);
         $nonce = bin2hex(random_bytes(4));
         $signature = $this->signature($issued, $ttl, $nonce);
-        return 'sess-' . dechex($issued) . '-' . dechex($ttl) . '-' . $nonce . '-' . $signature;
+        $id = 'sess-' . dechex($issued) . '-' . dechex($ttl) . '-' . $nonce . '-' . $signature;
+        self::$budgets[$id] = [self::clampRateLimit($requestedLimit), $issued, 0];
+        return $id;
+    }
+
+    /**
+     * Reports the retry hint in milliseconds when the budget is exhausted, -1 when
+     * the call may proceed. Unknown ids have no budget to track.
+     */
+    public function consume(string $id): int
+    {
+        if ($id === '' || !isset(self::$budgets[$id])) {
+            return -1;
+        }
+        $budget = self::$budgets[$id];
+        [$limit, $windowStart, $used] = $budget;
+        if ($limit <= 0) {
+            return -1;
+        }
+        $nowMs = (int) floor(microtime(true) * 1000);
+        if ($nowMs - $windowStart >= self::RATE_WINDOW_SECONDS * 1000) {
+            $windowStart = $nowMs;
+            $used = 0;
+        }
+        if ($used >= $limit) {
+            self::$budgets[$id] = [$limit, $windowStart, $used];
+            return max($windowStart + self::RATE_WINDOW_SECONDS * 1000 - $nowMs, 1);
+        }
+        self::$budgets[$id] = [$limit, $windowStart, $used + 1];
+        return -1;
     }
 
     public function validate(string $id): bool
@@ -3690,7 +3736,8 @@ function oumv_capabilities(bool $readOnly = false, string $transport = 'http', b
         // Causality is advertised only where a real dispatch can be observed.
         'understand' => ['causality' => $traces, 'impactAnalysis' => true],
         'index' => ['symbols' => true],
-        'sessions' => ['ttlSeconds' => true, 'cancel' => true],
+        // Wire 1.8.0: the per-session request budget is negotiated at handshake.
+        'sessions' => ['ttlSeconds' => true, 'cancel' => true, 'rateLimit' => true],
         'transports' => [$transport],
     ];
     if ($readOnly) {
@@ -3891,6 +3938,19 @@ final class Adapter
                         ['reason' => 'session_expired', 'sessionId' => $sessionId]
                     );
                 }
+                // §3.2 (wire 1.8.0): the budget is charged after session validation (an
+                // expired session is -32011, never -32012) and before dispatch, so a
+                // refused call never takes effect.
+                if ($method !== 'oumv/disconnect') {
+                    $retryAfterMs = $this->sessions->consume($sessionId);
+                    if ($retryAfterMs >= 0) {
+                        throw new OumvError(
+                            -32012,
+                            'RATE_LIMITED: per-session request limit exhausted — retry after the hint',
+                            ['reason' => 'rate_limited', 'retryAfterMs' => $retryAfterMs]
+                        );
+                    }
+                }
             }
 
             $requestId = trim(oumv_str($params, 'requestId'));
@@ -3979,7 +4039,7 @@ final class Adapter
         $requestedVersion = trim(oumv_str($params, 'protocolVersion'));
         if ($requestedVersion !== '') {
             [$major, $minor, $ok] = oumv_parse_protocol_version($requestedVersion);
-            if (!$ok || $major !== 1 || $minor > 7) {
+            if (!$ok || $major !== 1 || $minor > 8) {
                 throw new OumvError(
                     -32006,
                     'UNSUPPORTED_CAPABILITY: protocol version ' . $requestedVersion . ' (this runtime serves ' . OUMV_PROTOCOL_VERSION . ')',
@@ -3995,7 +4055,8 @@ final class Adapter
         }
 
         $grantedTtl = SessionRegistry::clampTtl(oumv_int($params, 'sessionTtlSeconds', 0));
-        $sessionId = $this->sessions->create($grantedTtl);
+        $grantedRateLimit = SessionRegistry::clampRateLimit(oumv_int($params, 'rateLimitRequests', 0));
+        $sessionId = $this->sessions->create($grantedTtl, $grantedRateLimit);
         if (($this->options['register'] ?? false) && $this->transport === 'http') {
             try {
                 oumv_write_registry($this->workspace, [
@@ -4016,6 +4077,7 @@ final class Adapter
             'capabilities' => $capabilities,
             'sessionId' => $sessionId,
             'ttlSeconds' => $grantedTtl,
+            'rateLimit' => ['requests' => $grantedRateLimit, 'windowSeconds' => SessionRegistry::RATE_WINDOW_SECONDS],
             'workspace' => $this->workspace->root,
             'framework' => $this->workspace->catalog()->framework,
         ];

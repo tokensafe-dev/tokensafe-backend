@@ -1,10 +1,10 @@
 {
   "adapterName": "php-laravel",
   "framework": "laravel",
-  "specVersion": "1.7.0",
-  "fixtureVersion": 18,
-  "total": 26,
-  "passed": 26,
+  "specVersion": "1.8.0",
+  "fixtureVersion": 19,
+  "total": 27,
+  "passed": 27,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -143,9 +143,14 @@
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
+    },
+    {
+      "id": "rate-limited-answers-retry-after",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T22:04:35.652Z",
+  "generatedAt": "2026-11-29T13:23:54.670Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

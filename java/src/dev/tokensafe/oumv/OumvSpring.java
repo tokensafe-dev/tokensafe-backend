@@ -81,9 +81,9 @@ public final class OumvSpring {
 
     static final String NAME = "oumv-java-spring";
     static final String VERSION = "0.4.0";
-    static final String PROTOCOL_VERSION = "1.7.0";
+    static final String PROTOCOL_VERSION = "1.8.0";
     static final int SUPPORTED_MAJOR = 1;
-    static final int SUPPORTED_MINOR_MAX = 7;
+    static final int SUPPORTED_MINOR_MAX = 8;
     static final String PROFILE = "backend";
     static final String FRAMEWORK = "spring";
     static final String[] OBSERVE_LEVELS = { "L0", "L1", "L2", "L3" };
@@ -695,6 +695,13 @@ public final class OumvSpring {
 
         static RpcException resourceNotFound(String reason, String message) {
             return new RpcException(-32009, "RESOURCE_NOT_FOUND: " + message, map("reason", reason));
+        }
+
+        /** §3.2 (wire 1.8.0): the per-session request budget is exhausted. */
+        static RpcException rateLimited(String message, Map<String, Object> extra) {
+            Map<String, Object> data = map("reason", "rate_limited");
+            data.putAll(extra);
+            return new RpcException(-32012, "RATE_LIMITED: " + message, data);
         }
 
         static RpcException validation(String reason, String message, Map<String, Object> extra) {
@@ -1952,23 +1959,67 @@ public final class OumvSpring {
 
     static final class Sessions {
         final Map<String, Long> expiries = new ConcurrentHashMap<>();
+        /** §3.2 (wire 1.8.0): sessionId -> {limit, windowStartMs, used}. */
+        final Map<String, long[]> budgets = new ConcurrentHashMap<>();
         final long ttlSeconds;
+
+        static final int DEFAULT_RATE_LIMIT = 600;
+        static final int DEFAULT_RATE_WINDOW_SECONDS = 60;
+        static final int MAX_RATE_LIMIT_REQUESTS = 10000;
 
         Sessions(long ttlSeconds) {
             this.ttlSeconds = ttlSeconds;
         }
 
         String create() {
-            return create(ttlSeconds);
+            return create(ttlSeconds, 0);
         }
 
         /** §3: the client may ask for a shorter lifetime; it is clamped to 1..86400. */
         String create(long requestedTtl) {
+            return create(requestedTtl, 0);
+        }
+
+        /** A requested budget only ever tightens the default (§3.2). */
+        static int clampRateLimit(long requested) {
+            if (requested <= 0) {
+                return DEFAULT_RATE_LIMIT;
+            }
+            return (int) Math.min(Math.min(requested, MAX_RATE_LIMIT_REQUESTS), DEFAULT_RATE_LIMIT);
+        }
+
+        String create(long requestedTtl, long requestedLimit) {
             String id = "sess-" + randomHex(8);
             long granted = Math.max(1, Math.min(86400, requestedTtl <= 0 ? ttlSeconds : requestedTtl));
             // Millisecond precision: a 1-second TTL must actually expire after ~1s.
             expiries.put(id, System.currentTimeMillis() + granted * 1000L);
+            budgets.put(id, new long[] { clampRateLimit(requestedLimit), System.currentTimeMillis(), 0 });
             return id;
+        }
+
+        /** Reports the retry hint in ms when the budget is exhausted, -1 when allowed. */
+        long consume(String id) {
+            if (blank(id)) {
+                return -1;
+            }
+            long[] budget = budgets.get(id);
+            if (budget == null || budget[0] <= 0) {
+                return -1;
+            }
+            Long expiry = expiries.get(id);
+            if (expiry != null && System.currentTimeMillis() > expiry) {
+                return -1;
+            }
+            long now = System.currentTimeMillis();
+            if (now - budget[1] >= DEFAULT_RATE_WINDOW_SECONDS * 1000L) {
+                budget[1] = now;
+                budget[2] = 0;
+            }
+            if (budget[2] >= budget[0]) {
+                return Math.max(budget[1] + DEFAULT_RATE_WINDOW_SECONDS * 1000L - now, 1);
+            }
+            budget[2] += 1;
+            return -1;
         }
 
         static long clampTtl(long requested) {
@@ -1988,6 +2039,7 @@ public final class OumvSpring {
             }
             if (System.currentTimeMillis() > expiry) {
                 expiries.remove(id);
+                budgets.remove(id);
                 return false;
             }
             return true;
@@ -1997,6 +2049,7 @@ public final class OumvSpring {
             if (blank(id)) {
                 return false;
             }
+            budgets.remove(id);
             return expiries.remove(id) != null;
         }
     }
@@ -2269,6 +2322,17 @@ public final class OumvSpring {
                         "unknown or expired sessionId " + sessionId + "; re-run oumv/handshake",
                         map("sessionId", sessionId));
             }
+            // §3.2 (wire 1.8.0): the budget is charged after session validation (an
+            // expired session is -32011, never -32012) and before dispatch, so a
+            // refused call never takes effect.
+            if (!blank(sessionId)) {
+                long retryAfterMs = sessions.consume(sessionId);
+                if (retryAfterMs >= 0) {
+                    throw RpcException.rateLimited(
+                            "per-session request limit exhausted; retry after " + retryAfterMs + "ms",
+                            map("reason", "rate_limited", "retryAfterMs", retryAfterMs));
+                }
+            }
         }
 
         // ---- handshake
@@ -2299,14 +2363,18 @@ public final class OumvSpring {
                     }
                 }
             }
-            String sessionId = sessions.create(Sessions.clampTtl(intParam(params, "sessionTtlSeconds", 0)));
+            long requestedTtl = Sessions.clampTtl(intParam(params, "sessionTtlSeconds", 0));
+            long requestedRateLimit = intParam(params, "rateLimitRequests", 0);
+            String sessionId = sessions.create(requestedTtl, requestedRateLimit);
             Map<String, Object> capabilities = map(
                     "observe", map("levels", levels, "formats", list("json")),
                     // Causality is advertised only when a real dispatch can be observed:
                     // with --app-url the verify probe feeds the trace ring.
                     "understand", map("causality", opts.appUrl != null, "impactAnalysis", true),
                     "index", map("symbols", true),
-                    "sessions", map("ttlSeconds", true, "cancel", true, "idempotency", !opts.readOnly ? true : null),
+                    // Wire 1.8.0: the per-session request budget is negotiated at handshake.
+                    "sessions", map("ttlSeconds", true, "cancel", true,
+                            "idempotency", !opts.readOnly ? true : null, "rateLimit", true),
                     "transports", list(opts.stdio ? "stdio" : "http"));
             if (opts.readOnly) {
                 // §8.5: no writing pillar is advertised because none is registered, and
@@ -2322,7 +2390,9 @@ public final class OumvSpring {
                     "protocolVersion", PROTOCOL_VERSION,
                     "profile", PROFILE,
                     "sessionId", sessionId,
-                    "ttlSeconds", Sessions.clampTtl(intParam(params, "sessionTtlSeconds", 0)),
+                    "ttlSeconds", requestedTtl,
+                    "rateLimit", map("requests", Sessions.clampRateLimit(requestedRateLimit),
+                            "windowSeconds", Sessions.DEFAULT_RATE_WINDOW_SECONDS),
                     "runtimeInfo", map("name", NAME, "version", VERSION, "framework", FRAMEWORK),
                     "capabilities", capabilities);
         }

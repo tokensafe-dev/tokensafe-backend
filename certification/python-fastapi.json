@@ -1,10 +1,10 @@
 {
   "adapterName": "python-fastapi",
   "framework": "fastapi",
-  "specVersion": "1.7.0",
-  "fixtureVersion": 18,
-  "total": 49,
-  "passed": 49,
+  "specVersion": "1.8.0",
+  "fixtureVersion": 19,
+  "total": 50,
+  "passed": 50,
   "failed": 0,
   "attainedLevel": 3,
   "levels": {
@@ -306,7 +306,13 @@
       "level": 3,
       "status": "passed",
       "error": ""
+    },
+    {
+      "id": "rate-limited-answers-retry-after",
+      "level": 1,
+      "status": "passed",
+      "error": ""
     }
   ],
-  "generatedAt": "2026-11-28T22:02:04Z"
+  "generatedAt": "2026-11-29T13:22:54Z"
 }

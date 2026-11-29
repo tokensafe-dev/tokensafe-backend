@@ -1,10 +1,10 @@
 {
   "adapterName": "java-spring",
   "framework": "spring",
-  "specVersion": "1.7.0",
-  "fixtureVersion": 18,
-  "total": 46,
-  "passed": 46,
+  "specVersion": "1.8.0",
+  "fixtureVersion": 19,
+  "total": 47,
+  "passed": 47,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -243,9 +243,14 @@
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
+    },
+    {
+      "id": "rate-limited-answers-retry-after",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T22:04:26.465Z",
+  "generatedAt": "2026-11-29T13:23:42.409Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

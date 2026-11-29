@@ -702,15 +702,41 @@ public sealed class RuntimeTests : IDisposable
     }
 
     [Fact]
-    public async Task Handshake_advertises_inline_verify_and_accepts_wire_1_7()
+    public async Task Handshake_advertises_inline_verify_and_accepts_wire_1_8()
     {
-        var response = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.7.0" });
+        var response = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.8.0" });
         Assert.Null(response!["error"]);
-        Assert.Equal("1.7.0", response["result"]!["protocolVersion"]!.GetValue<string>());
+        Assert.Equal("1.8.0", response["result"]!["protocolVersion"]!.GetValue<string>());
         Assert.True(response["result"]!["capabilities"]!["mutate"]!["inlineVerify"]!.GetValue<bool>());
+        Assert.True(response["result"]!["capabilities"]!["sessions"]!["rateLimit"]!.GetValue<bool>());
+        Assert.Equal(600, response["result"]!["rateLimit"]!["requests"]!.GetValue<int>());
+        Assert.Equal(60, response["result"]!["rateLimit"]!["windowSeconds"]!.GetValue<int>());
 
-        var future = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.8.0" });
+        var future = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.9.0" });
         Assert.Equal(OumvErrorCode.UnsupportedCapability, ErrorCode(future));
+    }
+
+    [Fact]
+    public async Task Rate_limit_refuses_the_fourth_request_in_a_three_request_session()
+    {
+        var handshake = await Call("oumv/handshake", new JsonObject
+        {
+            ["protocolVersion"] = "1.8.0",
+            ["rateLimitRequests"] = 3,
+        });
+        Assert.Null(handshake!["error"]);
+        Assert.Equal(3, handshake["result"]!["rateLimit"]!["requests"]!.GetValue<int>());
+        var sessionId = handshake["result"]!["sessionId"]!.GetValue<string>();
+
+        for (var index = 0; index < 3; index += 1)
+        {
+            var allowed = await Call("oumv/observe", new JsonObject { ["level"] = "L0", ["sessionId"] = sessionId });
+            Assert.Null(allowed!["error"]);
+        }
+        var refused = await Call("oumv/observe", new JsonObject { ["level"] = "L0", ["sessionId"] = sessionId });
+        Assert.Equal(OumvErrorCode.RateLimited, ErrorCode(refused));
+        Assert.Equal("rate_limited", refused!["error"]!["data"]!["reason"]!.GetValue<string>());
+        Assert.True(refused["error"]!["data"]!["retryAfterMs"]!.GetValue<int>() > 0);
     }
 
     /* ---------------------------------- wire 1.7.0 actionable patch misses */

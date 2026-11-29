@@ -72,6 +72,18 @@ export class Dispatcher {
           { reason: 'session_expired', sessionId: params.sessionId }
         );
       }
+      // §3.2 (wire 1.8.0): the budget is charged after session validation (an expired
+      // session is -32011, never -32012) and before dispatch, so a refused call never
+      // takes effect.
+      const retryAfterMs = this.runtime.sessions.consume(String(params.sessionId));
+      if (retryAfterMs !== null) {
+        return failure(
+          id,
+          ERROR_CODES.RATE_LIMITED,
+          'RATE_LIMITED: per-session request limit exhausted — retry after the hint',
+          { reason: 'rate_limited', retryAfterMs }
+        );
+      }
     }
 
     try {

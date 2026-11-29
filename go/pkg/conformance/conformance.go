@@ -54,6 +54,10 @@ type Case struct {
 	FollowUp *Case `json:"followUp,omitempty"`
 	// TTLSeconds is the lifetime a sessionCase requests from the handshake.
 	TTLSeconds int `json:"ttlSeconds,omitempty"`
+	// RateLimitRequests is the per-session budget a sessionCase requests (wire 1.8.0).
+	RateLimitRequests int `json:"rateLimitRequests,omitempty"`
+	// Requests is how many calls the limited session issues (default: limit + 1).
+	Requests int `json:"requests,omitempty"`
 }
 
 // Spec is the fixture file: cases plus the version metadata they were written against.
@@ -287,6 +291,65 @@ func Run(dispatcher Dispatcher, spec Spec, markers Markers, opts ...Option) Repo
 			continue
 		}
 		result := CaseResult{ID: tc.ID, Level: tc.Level, Status: "passed"}
+		if tc.RateLimitRequests > 0 {
+			// §3.2 (wire 1.8.0): the session answers the granted budget and refuses
+			// the next call with -32012 + data.reason=rate_limited.
+			handshake := dispatch(dispatcher, tc.ID+"-handshake", "oumv/handshake", map[string]interface{}{
+				"protocolVersion":   spec.ProtocolVersion,
+				"rateLimitRequests": tc.RateLimitRequests,
+			})
+			if handshake == nil || handshake.Error != nil || handshake.Result == nil {
+				result.Status = "failed"
+				result.Error = "handshake with rateLimitRequests failed"
+			} else {
+				raw, _ := json.Marshal(handshake.Result)
+				var granted struct {
+					SessionID string `json:"sessionId"`
+					RateLimit struct {
+						Requests      int `json:"requests"`
+						WindowSeconds int `json:"windowSeconds"`
+					} `json:"rateLimit"`
+				}
+				_ = json.Unmarshal(raw, &granted)
+				switch {
+				case granted.RateLimit.Requests <= 0 || granted.RateLimit.Requests > tc.RateLimitRequests:
+					result.Status = "failed"
+					result.Error = fmt.Sprintf("runtime granted rateLimit.requests=%d, expected <= %d", granted.RateLimit.Requests, tc.RateLimitRequests)
+				case granted.RateLimit.WindowSeconds <= 0:
+					result.Status = "failed"
+					result.Error = "handshake rateLimit.windowSeconds is not a number"
+				case granted.SessionID == "":
+					result.Status = "failed"
+					result.Error = "handshake returned no sessionId"
+				default:
+					total := tc.Requests
+					if total <= 0 {
+						total = granted.RateLimit.Requests + 1
+					}
+					for index := 0; index < total; index++ {
+						params := markers.substitute(tc.Params)
+						params["sessionId"] = granted.SessionID
+						resp := dispatch(dispatcher, fmt.Sprintf("%s-%d", tc.ID, index+1), tc.Method, params)
+						if index < granted.RateLimit.Requests {
+							allowed := tc
+							allowed.ExpectError = nil
+							if errMsg := check(allowed, resp, markers); errMsg != "" {
+								result.Status = "failed"
+								result.Error = fmt.Sprintf("request %d/%d within the granted limit failed: %s", index+1, total, errMsg)
+								break
+							}
+							continue
+						}
+						if errMsg := check(tc, resp, markers); errMsg != "" {
+							result.Status, result.Error = "failed", errMsg
+						}
+						break
+					}
+				}
+			}
+			report.Cases = append(report.Cases, result)
+			continue
+		}
 		handshake := dispatch(dispatcher, tc.ID+"-handshake", "oumv/handshake", map[string]interface{}{
 			"protocolVersion":   spec.ProtocolVersion,
 			"sessionTtlSeconds": tc.TTLSeconds,

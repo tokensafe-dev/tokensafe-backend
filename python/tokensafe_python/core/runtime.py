@@ -21,7 +21,11 @@ from tokensafe_python.core.causality import CausalityGraph
 from tokensafe_python.core.state import StateManager
 from tokensafe_python.core.db_sandbox import DBSandbox
 from tokensafe_python.core.discovery import DiscoveryManager
-from tokensafe_python.core.session import SessionRegistry
+from tokensafe_python.core.session import (
+    DEFAULT_RATE_WINDOW_SECONDS,
+    SessionRegistry,
+    clamp_rate_limit,
+)
 from tokensafe_python.protocol.errors import (
     OumvError,
     INVALID_PARAMS,
@@ -32,6 +36,7 @@ from tokensafe_python.protocol.errors import (
     RESOURCE_NOT_FOUND,
     UNSUPPORTED_CAPABILITY,
     VALIDATION_FAILED,
+    RATE_LIMITED,
     STALE_RESOURCE_VERSION,
     INTERNAL_ERROR,
 )
@@ -183,6 +188,17 @@ class OUMVRuntime:
                     "VALIDATION_FAILED: unknown or expired sessionId — re-run oumv/handshake",
                     data={"reason": "session_expired", "sessionId": session_id},
                 )
+            # §3.2 (wire 1.8.0): the budget is charged after session validation (an
+            # expired session is -32011, never -32012) and before the handler runs, so a
+            # refused call never takes effect.
+            if method != "oumv/handshake" and method != "oumv/disconnect":
+                retry_after_ms = self.sessions.consume(session_id)
+                if retry_after_ms is not None:
+                    raise OumvError(
+                        RATE_LIMITED,
+                        "RATE_LIMITED: per-session request limit exhausted — retry after the hint",
+                        data={"reason": "rate_limited", "retryAfterMs": retry_after_ms},
+                    )
             start = time.perf_counter()
             error = ""
             try:
@@ -351,18 +367,20 @@ class OUMVRuntime:
                 major, minor = int(parts[0]), int(parts[1])
             except (IndexError, ValueError):
                 raise OumvError(UNSUPPORTED_CAPABILITY, f"UNSUPPORTED_CAPABILITY: protocol version {requested_version!r}")
-            if major != 1 or minor > 7:
+            if major != 1 or minor > 8:
                 raise OumvError(
                     UNSUPPORTED_CAPABILITY,
-                    f"UNSUPPORTED_CAPABILITY: protocol version {requested_version} (this runtime serves 1.7.0)",
+                    f"UNSUPPORTED_CAPABILITY: protocol version {requested_version} (this runtime serves 1.8.0)",
                 )
         requested_ttl = kwargs.get("sessionTtlSeconds")
         try:
             requested_ttl = None if requested_ttl is None else int(requested_ttl)
         except (TypeError, ValueError):
             requested_ttl = None
-        session_id = self.sessions.create(requested_ttl)
+        requested_rate_limit = kwargs.get("rateLimitRequests")
+        session_id = self.sessions.create(requested_ttl, requested_rate_limit)
         granted_ttl = self.sessions.granted_ttl(requested_ttl)
+        granted_rate_limit = clamp_rate_limit(requested_rate_limit)
         caps = {
             # JSON only (no YAML emitter), no frontend signals graph: the backend
             # answers causality from its own causality graph, not reactive signals.
@@ -396,7 +414,8 @@ class OUMVRuntime:
             # Bindings this runtime mounts (spec §2.3/§2.4).
             "transports": ["http", "sse", "ws"],
             # Wire 1.5.0/1.6.0: lifetime negotiation, best-effort cancel, idempotent retries.
-            "sessions": {"ttlSeconds": True, "cancel": True, "idempotency": True},
+            # Wire 1.8.0: the per-session request budget is negotiated at handshake.
+            "sessions": {"ttlSeconds": True, "cancel": True, "idempotency": True, "rateLimit": True},
         }
         # §8.5: a read-only runtime must not advertise what it does not register, and
         # says so explicitly so a client never mistakes absence for an old adapter.
@@ -421,10 +440,14 @@ class OUMVRuntime:
         if req_formats:
             caps["observe"]["formats"] = [fmt for fmt in caps["observe"]["formats"] if fmt in req_formats]
         return {
-            "protocolVersion": "1.7.0",
+            "protocolVersion": "1.8.0",
             "profile": "backend",
             "sessionId": session_id,
             "ttlSeconds": granted_ttl,
+            "rateLimit": {
+                "requests": granted_rate_limit,
+                "windowSeconds": DEFAULT_RATE_WINDOW_SECONDS,
+            },
             "runtimeInfo": {
                 "name": "tokensafe-python",
                 "version": __version__,

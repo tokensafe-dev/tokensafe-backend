@@ -1,10 +1,10 @@
 {
   "adapterName": "python-fastapi-sse",
   "framework": "fastapi",
-  "specVersion": "1.7.0",
-  "fixtureVersion": 18,
-  "total": 53,
-  "passed": 53,
+  "specVersion": "1.8.0",
+  "fixtureVersion": 19,
+  "total": 54,
+  "passed": 54,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -265,6 +265,11 @@
       "status": "passed"
     },
     {
+      "id": "rate-limited-answers-retry-after",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "auth-missing-token-is-refused",
       "level": 1,
       "status": "passed"
@@ -280,7 +285,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T22:05:12.348Z",
+  "generatedAt": "2026-11-29T13:23:31.472Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

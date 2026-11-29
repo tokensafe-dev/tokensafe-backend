@@ -1,10 +1,10 @@
 {
   "adapterName": "bun-elysia",
   "framework": "elysia",
-  "specVersion": "1.7.0",
-  "fixtureVersion": 18,
-  "total": 52,
-  "passed": 52,
+  "specVersion": "1.8.0",
+  "fixtureVersion": 19,
+  "total": 53,
+  "passed": 53,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -260,6 +260,11 @@
       "status": "passed"
     },
     {
+      "id": "rate-limited-answers-retry-after",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "auth-missing-token-is-refused",
       "level": 1,
       "status": "passed"
@@ -275,7 +280,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T22:04:06.295Z",
+  "generatedAt": "2026-11-29T13:24:18.929Z",
   "environment": {
     "transport": "http",
     "auth": "required",

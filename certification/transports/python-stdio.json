@@ -1,10 +1,10 @@
 {
   "adapterName": "python-stdio",
   "framework": "python",
-  "specVersion": "1.7.0",
-  "fixtureVersion": 18,
-  "total": 46,
-  "passed": 46,
+  "specVersion": "1.8.0",
+  "fixtureVersion": 19,
+  "total": 47,
+  "passed": 47,
   "failed": 0,
   "attainedLevel": 3,
   "levels": {
@@ -288,9 +288,15 @@
       "level": 3,
       "status": "passed",
       "error": ""
+    },
+    {
+      "id": "rate-limited-answers-retry-after",
+      "level": 1,
+      "status": "passed",
+      "error": ""
     }
   ],
-  "generatedAt": "2026-11-28T22:02:07Z",
+  "generatedAt": "2026-11-29T13:22:57Z",
   "environment": {
     "transport": "stdio",
     "python": "3.13.5"

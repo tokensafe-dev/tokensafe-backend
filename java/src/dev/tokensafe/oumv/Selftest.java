@@ -67,7 +67,7 @@ public final class Selftest {
         // ---- handshake -------------------------------------------------
         Map<String, Object> handshake = client.call("oumv/handshake", OumvSpring.map("protocolVersion", "1.0.0"));
         Map<String, Object> handshakeResult = result(handshake, "handshake");
-        check("1.7.0".equals(handshakeResult.get("protocolVersion")), "handshake serves protocol 1.7.0");
+        check("1.8.0".equals(handshakeResult.get("protocolVersion")), "handshake serves protocol 1.8.0");
         check("backend".equals(handshakeResult.get("profile")), "handshake profile is backend");
         check(handshakeResult.get("sessionId") instanceof String, "handshake issues a sessionId");
         String sessionId = String.valueOf(handshakeResult.get("sessionId"));
@@ -425,6 +425,26 @@ public final class Selftest {
         expectError(badSession, -32011, "unknown session is -32011");
         checkEquals(deep(badSession, "error", "data", "reason"), "session_expired",
                 "unknown session reason is session_expired");
+
+        // ---- §3.2 per-session budget (wire 1.8.0) ----------------------
+        Map<String, Object> limited = result(client.call("oumv/handshake",
+                OumvSpring.map("protocolVersion", "1.8.0", "rateLimitRequests", 3)), "handshake limited");
+        checkEquals(deep(limited, "capabilities", "sessions", "rateLimit"), Boolean.TRUE,
+                "the handshake advertises sessions.rateLimit");
+        check(((Number) deep(limited, "rateLimit", "requests")).intValue() == 3,
+                "the handshake grants the requested budget of 3");
+        String limitedSession = String.valueOf(limited.get("sessionId"));
+        for (int request = 0; request < 3; request++) {
+            result(client.call("oumv/observe", OumvSpring.map("level", "L0", "sessionId", limitedSession)),
+                    "observe within the budget");
+        }
+        Map<String, Object> refused = client.call("oumv/observe",
+                OumvSpring.map("level", "L0", "sessionId", limitedSession));
+        expectError(refused, -32012, "the fourth request in a budget of three is -32012");
+        checkEquals(deep(refused, "error", "data", "reason"), "rate_limited",
+                "the refusal reason is rate_limited");
+        check(((Number) deep(refused, "error", "data", "retryAfterMs")).intValue() > 0,
+                "the refusal carries a positive retryAfterMs");
         expectError(client.call("oumv/nonexistentMethod", OumvSpring.map()), -32601,
                 "unknown method is -32601");
 

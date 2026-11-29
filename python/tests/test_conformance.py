@@ -114,7 +114,7 @@ async def test_conformance_certification(tmp_path):
     failures = [c for c in report["cases"] if c["status"] != "passed"]
     assert not failures, failures
     assert report["attainedLevel"] == 3, (report["attainedLevel"], report["levels"])
-    assert report["specVersion"] == "1.7.0"
+    assert report["specVersion"] == "1.8.0"
 
 
 @pytest.mark.asyncio
@@ -150,8 +150,8 @@ async def test_read_only_conformance_certification(tmp_path):
 
 def test_fixture_file_has_level_tagged_v6_shape():
     data = json.loads(FIXTURES.read_text(encoding="utf-8"))
-    assert data["fixtureVersion"] == 18
-    assert data["protocolVersion"] == "1.7.0"
+    assert data["fixtureVersion"] == 19
+    assert data["protocolVersion"] == "1.8.0"
     assert sorted(data["levelDefinitions"]) == ["1", "2", "3"]
     # Push cases belong to transport certificates; the native runners assert the
     # request/response suite and leave them to `oumv-certify --sse/--ws`.

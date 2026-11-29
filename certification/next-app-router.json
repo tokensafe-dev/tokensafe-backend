@@ -1,10 +1,10 @@
 {
   "adapterName": "next-app-router",
   "framework": "nextjs",
-  "specVersion": "1.7.0",
-  "fixtureVersion": 18,
-  "total": 49,
-  "passed": 49,
+  "specVersion": "1.8.0",
+  "fixtureVersion": 19,
+  "total": 50,
+  "passed": 50,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -245,6 +245,11 @@
       "status": "passed"
     },
     {
+      "id": "rate-limited-answers-retry-after",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "auth-missing-token-is-refused",
       "level": 1,
       "status": "passed"
@@ -260,7 +265,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T22:02:10.464Z",
+  "generatedAt": "2026-11-29T13:22:02.398Z",
   "environment": {
     "transport": "http",
     "auth": "required",

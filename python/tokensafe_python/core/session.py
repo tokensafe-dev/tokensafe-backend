@@ -15,27 +15,68 @@ from typing import Dict, Optional
 DEFAULT_TTL_SECONDS = 3600
 MAX_TTL_SECONDS = 86400
 
+# §3.2 (wire 1.8.0): per-session request budget.
+DEFAULT_RATE_LIMIT = 600
+DEFAULT_RATE_WINDOW_SECONDS = 60
+MAX_RATE_LIMIT_REQUESTS = 10000
+
 
 def clamp_ttl(seconds: int) -> int:
     """Clamps a client-requested lifetime to [1, 86400] (spec §3, wire 1.5.0)."""
     return max(1, min(int(seconds), MAX_TTL_SECONDS))
 
 
+def clamp_rate_limit(requested: Optional[int]) -> int:
+    """A requested budget only ever tightens the default (spec §3.2, wire 1.8.0)."""
+    try:
+        value = int(requested) if requested is not None else DEFAULT_RATE_LIMIT
+    except (TypeError, ValueError):
+        value = DEFAULT_RATE_LIMIT
+    return max(1, min(value, DEFAULT_RATE_LIMIT, MAX_RATE_LIMIT_REQUESTS))
+
+
 class SessionRegistry:
     def __init__(self, ttl_seconds: int = DEFAULT_TTL_SECONDS):
         self.ttl = max(int(ttl_seconds), 1)
         self._sessions: Dict[str, float] = {}
+        # sessionId -> [limit, window_start, used]
+        self._budgets: Dict[str, list] = {}
 
-    def create(self, ttl_seconds: Optional[int] = None) -> str:
-        """Issues a session; a requested lifetime is clamped, not trusted."""
+    def create(self, ttl_seconds: Optional[int] = None, rate_limit_requests: Optional[int] = None) -> str:
+        """Issues a session; a requested lifetime and budget are clamped, not trusted."""
         ttl = self.ttl if ttl_seconds is None else clamp_ttl(ttl_seconds)
         session_id = "sess-" + secrets.token_hex(8)
         self._sessions[session_id] = time.time() + ttl
+        self._budgets[session_id] = [clamp_rate_limit(rate_limit_requests), time.time(), 0]
         return session_id
 
     def granted_ttl(self, requested: Optional[int]) -> int:
         """The lifetime the runtime answers for a request (spec §3, wire 1.5.0)."""
         return self.ttl if requested is None else clamp_ttl(requested)
+
+    def consume(self, session_id: Optional[str]) -> Optional[int]:
+        """Charges one request to the session budget (§3.2).
+
+        Returns the retry hint in milliseconds when the window is exhausted, ``None``
+        when the call may proceed. Unknown or absent ids have no budget to track.
+        """
+        if not session_id:
+            return None
+        budget = self._budgets.get(session_id)
+        if budget is None:
+            return None
+        expires_at = self._sessions.get(session_id)
+        if expires_at is not None and time.time() > expires_at:
+            return None
+        limit, window_start, used = budget
+        now = time.time()
+        if now - window_start >= DEFAULT_RATE_WINDOW_SECONDS:
+            window_start, used = now, 0
+        if used >= limit:
+            self._budgets[session_id] = [limit, window_start, used]
+            return max(int((window_start + DEFAULT_RATE_WINDOW_SECONDS - now) * 1000), 1)
+        self._budgets[session_id] = [limit, window_start, used + 1]
+        return None
 
     def validate(self, session_id: Optional[str]) -> bool:
         if not session_id:
@@ -45,12 +86,14 @@ class SessionRegistry:
             return False
         if time.time() > expires_at:
             self._sessions.pop(session_id, None)
+            self._budgets.pop(session_id, None)
             return False
         return True
 
     def delete(self, session_id: Optional[str]) -> bool:
         if not session_id:
             return False
+        self._budgets.pop(session_id, None)
         return self._sessions.pop(session_id, None) is not None
 
     def count(self) -> int:

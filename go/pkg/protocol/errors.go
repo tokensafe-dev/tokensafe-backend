@@ -45,6 +45,9 @@ const (
 
 	// ErrValidationFailed indicates payload failed schema or business constraint validation.
 	ErrValidationFailed = -32011
+
+	// ErrRateLimited indicates the per-session request budget is exhausted (wire 1.8.0).
+	ErrRateLimited = -32012
 )
 
 // OumvError represents a structured JSON-RPC 2.0 error object.
@@ -65,6 +68,15 @@ func NewConflictError(msg string, data interface{}) *OumvError {
 		msg = "CONFLICT_DETECTED: file version mismatch during OCC mutation"
 	}
 	return &OumvError{Code: ErrConflictDetected, Message: msg, Data: data}
+}
+
+// NewRateLimitedError builds the §3.2 refusal: -32012 with data.reason=rate_limited
+// and data.retryAfterMs (spec table §5.1, wire 1.8.0).
+func NewRateLimitedError(msg string, data interface{}) *OumvError {
+	if msg == "" {
+		msg = "RATE_LIMITED: per-session request limit exhausted"
+	}
+	return &OumvError{Code: ErrRateLimited, Message: msg, Data: data}
 }
 
 func NewSyntaxError(msg string, data interface{}) *OumvError {

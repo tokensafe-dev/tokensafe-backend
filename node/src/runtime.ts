@@ -19,7 +19,7 @@ import { resolveWorkspacePath, splitSourceTarget } from './paths.js';
 import { SessionRegistry } from './sessions.js';
 import type { BrowserBridge, BrowserSnapshot } from './browser/types.js';
 
-export const PROTOCOL_VERSION = '1.7.0';
+export const PROTOCOL_VERSION = '1.8.0';
 export const OBSERVE_LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4'] as const;
 export type ObserveLevel = (typeof OBSERVE_LEVELS)[number];
 
@@ -57,7 +57,7 @@ export interface RuntimeCapabilities {
   };
   verify: { multiMetric: boolean; surfaceDiff: boolean; sandboxRollback?: boolean; build?: boolean };
   /** §3 session lifecycle (wire 1.5.0/1.6.0). */
-  sessions?: { ttlSeconds?: boolean; cancel?: boolean; idempotency?: boolean };
+  sessions?: { ttlSeconds?: boolean; cancel?: boolean; idempotency?: boolean; rateLimit?: boolean };
   /** Bindings this runtime actually mounted (spec §2.3/§2.4). */
   transports?: string[];
   /** Wire 1.6.0 optional extensions (§14) + push diagnostics (§2.6). */
@@ -363,7 +363,7 @@ export class OumvRuntime {
       const [majorRaw, minorRaw] = requestedVersion.split('.');
       const major = Number(majorRaw);
       const minor = Number(minorRaw);
-      if (!Number.isInteger(major) || !Number.isInteger(minor) || major !== 1 || minor > 7) {
+      if (!Number.isInteger(major) || !Number.isInteger(minor) || major !== 1 || minor > 8) {
         throw unsupported(
           `UNSUPPORTED_CAPABILITY: protocol version ${requestedVersion} (this runtime serves ${PROTOCOL_VERSION})`,
         );
@@ -384,7 +384,7 @@ export class OumvRuntime {
       },
       index: { symbols: true },
       observeQuery: { readOnly: Boolean(this.sandbox?.db?.query) },
-      sessions: { ttlSeconds: true, cancel: true, idempotency: true },
+      sessions: { ttlSeconds: true, cancel: true, idempotency: true, rateLimit: true },
       transports: [...this.transports],
     };
     if (!this.enabled.understand) {
@@ -416,18 +416,19 @@ export class OumvRuntime {
     }
     if (!this.enabled.observe) capabilities.observe = { levels: [], formats: [] };
 
-    // Wire 1.5.0: honour a client-requested lifetime and echo what was granted.
+    // Wire 1.5.0 lifetime and wire 1.8.0 budget: honour the request, clamp it and
+    // echo what was granted — a client may only tighten its own budget.
     const requestedTtl = Number(params.sessionTtlSeconds);
-    const session =
-      Number.isFinite(requestedTtl) && requestedTtl > 0
-        ? this.sessions.createWithTtl(requestedTtl)
-        : { id: this.sessions.create(), ttlSeconds: this.sessions.ttlSeconds };
+    const requestedLimit = Number(params.rateLimitRequests);
+    const ttl = Number.isFinite(requestedTtl) && requestedTtl > 0 ? requestedTtl : this.sessions.ttlSeconds;
+    const granted = this.sessions.createGranted(ttl, requestedLimit);
 
     return {
       protocolVersion: PROTOCOL_VERSION,
       profile: 'backend',
-      sessionId: session.id,
-      ttlSeconds: session.ttlSeconds,
+      sessionId: granted.id,
+      ttlSeconds: granted.ttlSeconds,
+      rateLimit: { requests: granted.limit, windowSeconds: granted.windowSeconds },
       runtimeInfo: { name: this.name, version: this.version },
       capabilities,
     };

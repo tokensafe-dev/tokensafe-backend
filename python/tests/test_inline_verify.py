@@ -8,7 +8,7 @@ Covers the canonical contract implemented by the Go runtime:
   `reason="verify_not_batchable"` before any byte is written;
 * `-32009` patch-hunk misses carry `occurrences` (target found outside the
   window) or `nearest` (resembling lines) plus `suggestedWindow`;
-* the handshake serves 1.7.0 and advertises `mutate.inlineVerify` only when
+* the handshake serves 1.8.0 and advertises `mutate.inlineVerify` only when
   applyEdit is registered.
 """
 
@@ -54,21 +54,21 @@ async def _rpc(app, method: str, params: dict) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_handshake_serves_1_7_0_and_advertises_inline_verify(tmp_path):
+async def test_handshake_serves_1_8_0_and_advertises_inline_verify(tmp_path):
     app = _app(tmp_path)
 
-    body = await _rpc(app, "oumv/handshake", {"protocolVersion": "1.7.0"})
+    body = await _rpc(app, "oumv/handshake", {"protocolVersion": "1.8.0"})
     result = body["result"]
-    assert result["protocolVersion"] == "1.7.0"
+    assert result["protocolVersion"] == "1.8.0"
     assert result["capabilities"]["mutate"]["inlineVerify"] is True
 
     # Every earlier MINOR of MAJOR 1 stays accepted.
     older = await _rpc(app, "oumv/handshake", {"protocolVersion": "1.6.0"})
     assert not older.get("error"), older
-    assert older["result"]["protocolVersion"] == "1.7.0"
+    assert older["result"]["protocolVersion"] == "1.8.0"
 
     # A MINOR this runtime does not implement is still -32006.
-    newer = await _rpc(app, "oumv/handshake", {"protocolVersion": "1.8.0"})
+    newer = await _rpc(app, "oumv/handshake", {"protocolVersion": "1.9.0"})
     assert newer["error"]["code"] == -32006
 
 
@@ -77,7 +77,7 @@ async def test_read_only_does_not_advertise_inline_verify(tmp_path):
     app = FastAPI()
     mount_tokensafe(app, auto_discover=False, project_root=str(tmp_path), read_only=True)
 
-    body = await _rpc(app, "oumv/handshake", {"protocolVersion": "1.7.0"})
+    body = await _rpc(app, "oumv/handshake", {"protocolVersion": "1.8.0"})
     capabilities = body["result"]["capabilities"]
     assert capabilities["readOnly"] is True
     assert "mutate" not in capabilities

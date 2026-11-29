@@ -54,6 +54,12 @@ type sessionAware interface {
 	Disconnect(id string) bool
 }
 
+// rateLimited is implemented by runtimes that enforce the §3.2 per-session request
+// budget (wire 1.8.0). ConsumeRequest reports (retryAfterMs, allowed).
+type rateLimited interface {
+	ConsumeRequest(id string) (int, bool)
+}
+
 func sessionIDFromParams(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -100,6 +106,20 @@ func (d *Dispatcher) Dispatch(ctx context.Context, req *protocol.OumvRequest) *p
 				"VALIDATION_FAILED: unknown or expired sessionId — re-run oumv/handshake",
 				map[string]string{"reason": "session_expired", "sessionId": sessionID},
 			))
+		}
+
+		// §3.2 (wire 1.8.0): the budget is charged after session validation (an expired
+		// session is -32011, never -32012) and before dispatch, so a refused call never
+		// takes effect. Handshake itself is never charged.
+		if req.Method != protocol.MethodHandshake && req.Method != protocol.MethodDisconnect {
+			if limiter, ok := d.adapter.(rateLimited); ok {
+				if retryAfterMs, allowed := limiter.ConsumeRequest(sessionID); !allowed {
+					return protocol.NewErrorResponse(req.ID, protocol.NewRateLimitedError(
+						"RATE_LIMITED: per-session request limit exhausted — retry after the hint",
+						map[string]interface{}{"reason": "rate_limited", "retryAfterMs": retryAfterMs},
+					))
+				}
+			}
 		}
 	}
 

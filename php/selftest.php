@@ -168,7 +168,7 @@ if (($argv[3] ?? '') === '--symfony') {
 $handshake = rpc('oumv/handshake', ['protocolVersion' => '1.0.0']);
 $hs = result($handshake);
 check('handshake returns result', isset($handshake['result']));
-check('handshake protocolVersion is 1.7.0', ($hs['protocolVersion'] ?? '') === '1.7.0', (string) ($hs['protocolVersion'] ?? ''));
+check('handshake protocolVersion is 1.8.0', ($hs['protocolVersion'] ?? '') === '1.8.0', (string) ($hs['protocolVersion'] ?? ''));
 check('handshake profile is backend', ($hs['profile'] ?? '') === 'backend');
 check('handshake names runtimeInfo', ($hs['runtimeInfo']['name'] ?? '') === 'oumv-php' && ($hs['runtimeInfo']['version'] ?? '') !== '');
 check('handshake issues sessionId', is_string($hs['sessionId'] ?? null) && str_starts_with((string) $hs['sessionId'], 'sess-'));
@@ -176,15 +176,28 @@ check('handshake advertises L0-L3 only', ($hs['capabilities']['observe']['levels
 check('handshake does not advertise causality', ($hs['capabilities']['understand']['causality'] ?? true) === false);
 check('handshake advertises OCC + syntaxGuard', ($hs['capabilities']['mutate']['occ'] ?? false) === true && ($hs['capabilities']['mutate']['syntaxGuard'] ?? false) === true);
 check('handshake advertises mutate.inlineVerify', ($hs['capabilities']['mutate']['inlineVerify'] ?? false) === true);
-check('handshake accepts a 1.7.0 client', (result(rpc('oumv/handshake', ['protocolVersion' => '1.7.0']))['protocolVersion'] ?? '') === '1.7.0');
+check('handshake accepts a 1.6.0 client', (result(rpc('oumv/handshake', ['protocolVersion' => '1.6.0']))['protocolVersion'] ?? '') === '1.8.0');
 
 $badVersion = rpc('oumv/handshake', ['protocolVersion' => '9.9.9']);
 check('handshake rejects MAJOR 9 with -32006', errorCode($badVersion) === -32006, (string) errorCode($badVersion));
-check('handshake rejects MINOR 8 with -32006', errorCode(rpc('oumv/handshake', ['protocolVersion' => '1.8.0'])) === -32006);
+check('handshake rejects MINOR 9 with -32006', errorCode(rpc('oumv/handshake', ['protocolVersion' => '1.9.0'])) === -32006);
 $narrowed = result(rpc('oumv/handshake', ['protocolVersion' => '1.1.0', 'requestedCapabilities' => ['observe' => ['levels' => ['L1', 'L2'], 'formats' => ['json']]]]));
 check('handshake narrows requested observe levels', ($narrowed['capabilities']['observe']['levels'] ?? []) === ['L1', 'L2']);
 
 // --- guards and error codes ------------------------------------------------
+
+// §3.2 (wire 1.8.0): a session that asked for a budget of three refuses the fourth.
+$limited = result(rpc('oumv/handshake', ['protocolVersion' => '1.8.0', 'rateLimitRequests' => 3]));
+check('handshake advertises sessions.rateLimit', ($limited['capabilities']['sessions']['rateLimit'] ?? false) === true);
+check('handshake grants the requested budget', (int) ($limited['rateLimit']['requests'] ?? 0) === 3, (string) ($limited['rateLimit']['requests'] ?? ''));
+$limitedSession = (string) ($limited['sessionId'] ?? '');
+for ($i = 0; $i < 3; $i++) {
+    check('observe within the granted budget', errorCode(rpc('oumv/observe', ['level' => 'L0', 'sessionId' => $limitedSession])) === 0);
+}
+$refused = rpc('oumv/observe', ['level' => 'L0', 'sessionId' => $limitedSession]);
+check('the fourth request is -32012', errorCode($refused) === -32012, (string) errorCode($refused));
+check('the refusal reason is rate_limited', ($refused['error']['data']['reason'] ?? '') === 'rate_limited');
+check('the refusal carries a positive retryAfterMs', (int) ($refused['error']['data']['retryAfterMs'] ?? 0) > 0);
 
 check('unknown session is -32011', errorCode(rpc('oumv/observe', ['level' => 'L1', 'sessionId' => 'sess-unknown'])) === -32011);
 check('unknown method is -32601', errorCode(rpc('oumv/nonexistentMethod')) === -32601);

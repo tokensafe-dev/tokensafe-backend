@@ -247,6 +247,57 @@ def _capability_enabled(capabilities: Dict[str, Any], path: str) -> bool:
     return current is True
 
 
+async def _run_rate_limit_case(
+    case: Dict[str, Any],
+    post: Callable[[str, Dict[str, Any]], Awaitable[Dict[str, Any]]],
+    spec: Dict[str, Any],
+    markers: Markers,
+) -> Dict[str, Any]:
+    """§3.2 (wire 1.8.0): a session that asked for a budget of N answers N calls and
+    refuses the next with -32012 + data.reason=rate_limited."""
+    outcome = {"id": case["id"], "level": case["level"], "status": "passed", "error": ""}
+    requested = int(case["rateLimitRequests"])
+    handshake = await post(
+        "oumv/handshake",
+        {"protocolVersion": spec.get("protocolVersion", SPEC_VERSION), "rateLimitRequests": requested},
+    )
+    result = handshake.get("result") or {}
+    granted = result.get("rateLimit") or {}
+    session_id = result.get("sessionId")
+    if handshake.get("error"):
+        outcome["status"], outcome["error"] = "failed", f"handshake with rateLimitRequests failed: {handshake['error']}"
+        return outcome
+    if not isinstance(granted.get("requests"), int) or granted["requests"] > requested:
+        outcome["status"], outcome["error"] = (
+            "failed",
+            f"runtime granted rateLimit.requests={granted.get('requests')!r}, expected <= {requested}",
+        )
+        return outcome
+    if not isinstance(granted.get("windowSeconds"), int):
+        outcome["status"], outcome["error"] = "failed", "handshake rateLimit.windowSeconds is not an integer"
+        return outcome
+    total = int(case.get("requests") or (requested + 1))
+    for index in range(total):
+        params = markers.substitute(case.get("params", {}))
+        params["sessionId"] = session_id
+        body = await post(case["method"], params)
+        if index < requested:
+            allowed_case = {key: value for key, value in case.items() if key != "expectError"}
+            message = _check(allowed_case, body, markers)
+            if message:
+                outcome["status"], outcome["error"] = (
+                    "failed",
+                    f"request {index + 1}/{total} within the granted limit failed: {message}",
+                )
+                return outcome
+        else:
+            message = _check(case, body, markers)
+            if message:
+                outcome["status"], outcome["error"] = "failed", message
+            return outcome
+    return outcome
+
+
 async def _cleanup_paths(
     post: Callable[[str, Dict[str, Any]], Awaitable[Dict[str, Any]]],
     paths: Optional[List[Any]],
@@ -410,6 +461,10 @@ async def run_conformance(
         if not _capability_enabled(capabilities, str(case.get("requiresCapability") or "")):
             continue
         outcome = {"id": case["id"], "level": case["level"], "status": "passed", "error": ""}
+        if case.get("rateLimitRequests"):
+            outcome = await _run_rate_limit_case(case, post, spec, markers)
+            results.append(outcome)
+            continue
         handshake = await post(
             "oumv/handshake",
             {"protocolVersion": spec.get("protocolVersion", SPEC_VERSION), "sessionTtlSeconds": case["ttlSeconds"]},

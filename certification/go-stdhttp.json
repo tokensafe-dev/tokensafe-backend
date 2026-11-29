@@ -1,10 +1,10 @@
 {
   "adapterName": "go-stdhttp",
   "framework": "net/http",
-  "specVersion": "1.7.0",
-  "fixtureVersion": 18,
-  "total": 47,
-  "passed": 47,
+  "specVersion": "1.8.0",
+  "fixtureVersion": 19,
+  "total": 48,
+  "passed": 48,
   "failed": 0,
   "attainedLevel": 3,
   "levels": {
@@ -247,7 +247,12 @@
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
+    },
+    {
+      "id": "rate-limited-answers-retry-after",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T22:01:34Z"
+  "generatedAt": "2026-11-29T13:22:20Z"
 }

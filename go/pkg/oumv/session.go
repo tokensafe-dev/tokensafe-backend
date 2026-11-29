@@ -26,7 +26,19 @@ func ClampSessionTTL(seconds int) int {
 
 type session struct {
 	expiresAt time.Time
+	// §3.2 (wire 1.8.0): per-session request budget. limit == 0 means unlimited.
+	limit       int
+	windowStart time.Time
+	used        int
 }
+
+// DefaultRateLimit / DefaultRateWindowSeconds are the per-session budget a registry
+// enforces unless the client asks for a stricter one (spec §3.2, wire 1.8.0).
+const (
+	DefaultRateLimit         = 600
+	DefaultRateWindowSeconds = 60
+	MaxRateLimitRequests     = 10000
+)
 
 // SessionRegistry tracks handshake sessions. Sessions are advisory for stateless
 // callers: an absent sessionId is allowed, but a supplied one must be live.
@@ -59,17 +71,75 @@ func (r *SessionRegistry) TTLSeconds() int {
 
 // Create issues a new session id with the registry's configured lifetime.
 func (r *SessionRegistry) Create() string {
-	return r.create(r.ttl)
+	id, _ := r.create(r.ttl)
+	return id
 }
 
 // CreateWithTTL issues a session with the requested lifetime (clamped to
 // [1, 86400] seconds) and reports the granted seconds. Wire 1.5.0.
 func (r *SessionRegistry) CreateWithTTL(seconds int) (string, int) {
 	granted := ClampSessionTTL(seconds)
-	return r.create(time.Duration(granted) * time.Second), granted
+	id, ttl := r.create(time.Duration(granted) * time.Second)
+	return id, ttl
 }
 
-func (r *SessionRegistry) create(ttl time.Duration) string {
+// CreateGranted issues a session with the requested lifetime and request budget
+// (wire 1.8.0). A requested budget only ever tightens the default; requesting
+// nothing (<= 0) grants the registry default. It reports the granted limit and
+// window in seconds.
+func (r *SessionRegistry) CreateGranted(ttl time.Duration, requestedLimit int) (string, int, int) {
+	limit := DefaultRateLimit
+	if requestedLimit > 0 && requestedLimit < limit {
+		limit = requestedLimit
+	}
+	if limit > MaxRateLimitRequests {
+		limit = MaxRateLimitRequests
+	}
+	id := r.createWith(ttl, limit)
+	return id, limit, DefaultRateWindowSeconds
+}
+
+// Consume charges one request to the session's budget (§3.2, wire 1.8.0). It
+// reports (retryAfterMs, allowed): allowed=false means the window is exhausted and
+// the caller must answer -32012 without dispatching the method. An empty or unknown
+// id is allowed — stateless callers have no budget to track.
+func (r *SessionRegistry) Consume(id string) (int, bool) {
+	if r == nil || id == "" {
+		return 0, true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.sessions[id]
+	if !ok || r.now().After(s.expiresAt) {
+		return 0, true
+	}
+	if s.limit <= 0 {
+		return 0, true
+	}
+	now := r.now()
+	if now.Sub(s.windowStart) >= DefaultRateWindowSeconds*time.Second {
+		s.windowStart = now
+		s.used = 0
+	}
+	if s.used >= s.limit {
+		retry := int(s.windowStart.Add(DefaultRateWindowSeconds * time.Second).Sub(now).Milliseconds())
+		if retry < 1 {
+			retry = 1
+		}
+		r.sessions[id] = s
+		return retry, false
+	}
+	s.used++
+	r.sessions[id] = s
+	return 0, true
+}
+
+func (r *SessionRegistry) create(ttl time.Duration) (string, int) {
+	id := r.createWith(ttl, DefaultRateLimit)
+	return id, int(ttl.Seconds())
+}
+
+func (r *SessionRegistry) createWith(ttl time.Duration, limit int) string {
 	buf := make([]byte, 8)
 	if _, err := rand.Read(buf); err != nil {
 		// crypto/rand failure is not a reason to break the handshake; fall back to
@@ -79,7 +149,7 @@ func (r *SessionRegistry) create(ttl time.Duration) string {
 	id := "sess-" + hex.EncodeToString(buf)
 
 	r.mu.Lock()
-	r.sessions[id] = session{expiresAt: r.now().Add(ttl)}
+	r.sessions[id] = session{expiresAt: r.now().Add(ttl), limit: limit, windowStart: r.now()}
 	r.mu.Unlock()
 	return id
 }

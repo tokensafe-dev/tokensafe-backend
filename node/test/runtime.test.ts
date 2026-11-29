@@ -523,12 +523,37 @@ describe('OumvRuntime core', () => {
       expect(error.data.suggestedWindow).toEqual({ startLine: 1, endLine: 4 });
     });
 
-    it('advertises mutate.inlineVerify on 1.7.0 and still refuses 1.8.0', () => {
+    it('advertises mutate.inlineVerify on 1.8.0 and still refuses 1.9.0', () => {
       const runtime = new OumvRuntime({ workspaceDir: process.cwd() });
-      const handshake: any = runtime.handshake({ protocolVersion: '1.7.0' });
-      expect(handshake.protocolVersion).toBe('1.7.0');
+      const handshake: any = runtime.handshake({ protocolVersion: '1.8.0' });
+      expect(handshake.protocolVersion).toBe('1.8.0');
       expect(handshake.capabilities.mutate.inlineVerify).toBe(true);
-      expect(() => runtime.handshake({ protocolVersion: '1.8.0' })).toThrowError(/UNSUPPORTED_CAPABILITY/);
+      expect(handshake.capabilities.sessions.rateLimit).toBe(true);
+      expect(handshake.rateLimit).toEqual({ requests: 600, windowSeconds: 60 });
+      expect(() => runtime.handshake({ protocolVersion: '1.9.0' })).toThrowError(/UNSUPPORTED_CAPABILITY/);
+    });
+
+    it('refuses the fourth request in a session that asked for a budget of three', async () => {
+      const runtime = new OumvRuntime({ workspaceDir: process.cwd() });
+      const handshake: any = runtime.handshake({ protocolVersion: '1.8.0', rateLimitRequests: 3 });
+      expect(handshake.rateLimit).toEqual({ requests: 3, windowSeconds: 60 });
+      const { Dispatcher } = await import('../src/transport/dispatcher.js');
+      const dispatcher = new Dispatcher(runtime);
+      const call = () =>
+        dispatcher.dispatch({
+          jsonrpc: '2.0',
+          id: 'observe',
+          method: 'oumv/observe',
+          params: { level: 'L0', sessionId: handshake.sessionId },
+        } as any);
+      for (let index = 0; index < 3; index += 1) {
+        const allowed: any = await call();
+        expect(allowed.error).toBeUndefined();
+      }
+      const refused: any = await call();
+      expect(refused.error.code).toBe(-32012);
+      expect(refused.error.data.reason).toBe('rate_limited');
+      expect(refused.error.data.retryAfterMs).toBeGreaterThan(0);
     });
   });
 

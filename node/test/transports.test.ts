@@ -121,7 +121,7 @@ describe('Express transport certificates', () => {
         );
         if (report.failed > 0) console.log(report.cases.filter((entry: any) => entry.status !== 'passed'));
         expect(report.failed).toBe(0);
-        expect(report.total).toBe(51);
+        expect(report.total).toBe(52);
         writeReport('transports/node-express-sse.json', report);
       } finally {
         await source.close();
@@ -154,7 +154,7 @@ describe('Express transport certificates', () => {
         });
         if (report.failed > 0) console.log(report.cases.filter((entry: any) => entry.status !== 'passed'));
         expect(report.failed).toBe(0);
-        expect(report.total).toBe(48);
+        expect(report.total).toBe(49);
         writeReport('transports/node-express-ws.json', report);
       } finally {
         await transport.close?.();
@@ -247,7 +247,7 @@ describe('Fastify transport certificates', () => {
         );
         if (report.failed > 0) console.log(report.cases.filter((entry: any) => entry.status !== 'passed'));
         expect(report.failed).toBe(0);
-        expect(report.total).toBe(51);
+        expect(report.total).toBe(52);
         writeReport('transports/node-fastify-sse.json', report);
       } finally {
         await source.close();
@@ -280,7 +280,7 @@ describe('Fastify transport certificates', () => {
         });
         if (report.failed > 0) console.log(report.cases.filter((entry: any) => entry.status !== 'passed'));
         expect(report.failed).toBe(0);
-        expect(report.total).toBe(48);
+        expect(report.total).toBe(49);
         writeReport('transports/node-fastify-ws.json', report);
       } finally {
         await transport.close?.();
