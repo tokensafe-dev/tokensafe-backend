@@ -39,7 +39,7 @@
 | `go-gin` | Gin | HTTP `POST /__oumv/rpc` | **3** | 50/50 | [certification/go-gin.json](certification/go-gin.json) |
 | `go-stdhttp` | net/http | HTTP `POST /__oumv/rpc` | **3** | 50/50 | [certification/go-stdhttp.json](certification/go-stdhttp.json) |
 | `java-spring` | Spring Boot | JDK `POST /__oumv/rpc` + stdio | **3** | 49/49 | [certification/java-spring.json](certification/java-spring.json) |
-| `next-app-router` | Next.js App Router | Web `Request`/`Response` `POST /__oumv/rpc` | **3** | 52/52 | [certification/next-app-router.json](certification/next-app-router.json) |
+| `next-app-router` | Next.js App Router | Web `Request`/`Response` `POST /__oumv/rpc` | **3** | 53/53 | [certification/next-app-router.json](certification/next-app-router.json) |
 | `node-express` | Express | Node `POST /__oumv/rpc` | **3** | 50/50 | [certification/node-express.json](certification/node-express.json) |
 | `node-fastify` | Fastify | Node `POST /__oumv/rpc` | **3** | 50/50 | [certification/node-fastify.json](certification/node-fastify.json) |
 | `php-laravel` | Laravel / Symfony | PHP `POST /__oumv/rpc` + stdio | **3** | 49/49 | [certification/php-laravel.json](certification/php-laravel.json) |
