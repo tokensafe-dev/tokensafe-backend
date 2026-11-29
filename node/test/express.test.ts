@@ -32,6 +32,13 @@ describe('Express adapter', () => {
             probeRows = before; // the sandbox rolls back whatever the probe wrote
             return { result, rolledBack: true, queries: 1 };
           },
+          // §14.2: the harness database understands exactly one read.
+          query: async (sql: string, _params: unknown[], _limit: number) => {
+            if (/^\s*select\s+1\s*;?\s*$/i.test(sql)) {
+              return { columns: ['value'], rows: [[1]] };
+            }
+            throw new Error('no such table: the certification database only answers SELECT 1');
+          },
         },
       },
     });

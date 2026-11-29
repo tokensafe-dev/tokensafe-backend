@@ -3,8 +3,8 @@
   "framework": "net/http",
   "specVersion": "1.8.0",
   "fixtureVersion": 19,
-  "total": 27,
-  "passed": 27,
+  "total": 29,
+  "passed": 29,
   "failed": 0,
   "attainedLevel": 3,
   "levels": {
@@ -109,6 +109,16 @@
       "status": "passed"
     },
     {
+      "id": "query-read-only-select-answers-columns-rows",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "query-rejects-write-statement",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "read-only-handshake-declares",
       "level": 1,
       "status": "passed"
@@ -149,5 +159,5 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-29T13:22:24Z"
+  "generatedAt": "2026-11-29T16:30:11Z"
 }

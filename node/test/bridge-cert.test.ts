@@ -189,6 +189,16 @@ describe('Next.js App Router browser bridge', () => {
         authToken: CERT_TOKEN,
         descriptor: false,
         bridge: true,
+        // §14.2: Next passes the DB hook explicitly; the bridge certificate proves the
+        // same read surface the plain Next certificate does.
+        sandbox: {
+          db: {
+            query: async (sql: string) => {
+              if (/^\s*select\s+1\s*;?\s*$/i.test(sql)) return { columns: ['value'], rows: [[1]] };
+              throw new Error('no such table: the certification database only answers SELECT 1');
+            },
+          },
+        },
         verifyFetch: async (request) => {
           const url = new URL(request.url);
           if (request.method === 'GET' && url.pathname === '/api/orders') return Response.json({ orders: [] });

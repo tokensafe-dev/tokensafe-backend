@@ -285,7 +285,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-29T13:23:31.472Z",
+  "generatedAt": "2026-11-29T16:34:10.965Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

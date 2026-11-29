@@ -29,19 +29,19 @@
 ## Certification (spec §10)
 
 <!-- certification:start -->
-**12 adapters certified at Level 3** — 48 language-neutral cases (`fixtureVersion` 19) over the transport an agent actually uses. Generated from `certification/*.json` by `scripts/render_certification.py`; CI fails when this block no longer matches the reports.
+**12 adapters certified at Level 3** — 49 language-neutral cases (`fixtureVersion` 19) over the transport an agent actually uses. Generated from `certification/*.json` by `scripts/render_certification.py`; CI fails when this block no longer matches the reports.
 
 | Adapter | Framework | Transport exercised | Level | Cases | Report |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `bun-elysia` | Elysia (Bun) | Bun `POST /__oumv/rpc` + SSE/WS | **3** | 53/53 | [certification/bun-elysia.json](certification/bun-elysia.json) |
 | `dotnet-aspnetcore` | aspnetcore | ASP.NET Core `POST /__oumv/rpc` | **3** | 53/53 | [certification/dotnet-aspnetcore.json](certification/dotnet-aspnetcore.json) |
-| `go-chi` | chi | HTTP `POST /__oumv/rpc` | **3** | 48/48 | [certification/go-chi.json](certification/go-chi.json) |
-| `go-gin` | Gin | HTTP `POST /__oumv/rpc` | **3** | 48/48 | [certification/go-gin.json](certification/go-gin.json) |
-| `go-stdhttp` | net/http | HTTP `POST /__oumv/rpc` | **3** | 48/48 | [certification/go-stdhttp.json](certification/go-stdhttp.json) |
+| `go-chi` | chi | HTTP `POST /__oumv/rpc` | **3** | 50/50 | [certification/go-chi.json](certification/go-chi.json) |
+| `go-gin` | Gin | HTTP `POST /__oumv/rpc` | **3** | 50/50 | [certification/go-gin.json](certification/go-gin.json) |
+| `go-stdhttp` | net/http | HTTP `POST /__oumv/rpc` | **3** | 50/50 | [certification/go-stdhttp.json](certification/go-stdhttp.json) |
 | `java-spring` | Spring Boot | JDK `POST /__oumv/rpc` + stdio | **3** | 49/49 | [certification/java-spring.json](certification/java-spring.json) |
-| `next-app-router` | Next.js App Router | Web `Request`/`Response` `POST /__oumv/rpc` | **3** | 50/50 | [certification/next-app-router.json](certification/next-app-router.json) |
-| `node-express` | Express | Node `POST /__oumv/rpc` | **3** | 48/48 | [certification/node-express.json](certification/node-express.json) |
-| `node-fastify` | Fastify | Node `POST /__oumv/rpc` | **3** | 48/48 | [certification/node-fastify.json](certification/node-fastify.json) |
+| `next-app-router` | Next.js App Router | Web `Request`/`Response` `POST /__oumv/rpc` | **3** | 52/52 | [certification/next-app-router.json](certification/next-app-router.json) |
+| `node-express` | Express | Node `POST /__oumv/rpc` | **3** | 50/50 | [certification/node-express.json](certification/node-express.json) |
+| `node-fastify` | Fastify | Node `POST /__oumv/rpc` | **3** | 50/50 | [certification/node-fastify.json](certification/node-fastify.json) |
 | `php-laravel` | Laravel / Symfony | PHP `POST /__oumv/rpc` + stdio | **3** | 49/49 | [certification/php-laravel.json](certification/php-laravel.json) |
 | `python-fastapi` | FastAPI | ASGI `POST /__oumv/rpc` | **3** | 50/50 | [certification/python-fastapi.json](certification/python-fastapi.json) |
 | `python-starlette` | starlette | — | **3** | 50/50 | [certification/python-starlette.json](certification/python-starlette.json) |
@@ -52,9 +52,9 @@ Read-only deployments (§8.5) are a second run of the same runtime with the writ
 | :--- | :--- | :--- | :--- |
 | [certification/bun-elysia-readonly.json](certification/bun-elysia-readonly.json) | `bun-elysia` | **3** | 32/32 |
 | [certification/dotnet-aspnetcore-readonly.json](certification/dotnet-aspnetcore-readonly.json) | `dotnet-aspnetcore` | **3** | 32/32 |
-| [certification/go-chi-readonly.json](certification/go-chi-readonly.json) | `go-chi` | **3** | 27/27 |
-| [certification/go-gin-readonly.json](certification/go-gin-readonly.json) | `go-gin` | **3** | 27/27 |
-| [certification/go-stdhttp-readonly.json](certification/go-stdhttp-readonly.json) | `go-stdhttp` | **3** | 27/27 |
+| [certification/go-chi-readonly.json](certification/go-chi-readonly.json) | `go-chi` | **3** | 29/29 |
+| [certification/go-gin-readonly.json](certification/go-gin-readonly.json) | `go-gin` | **3** | 29/29 |
+| [certification/go-stdhttp-readonly.json](certification/go-stdhttp-readonly.json) | `go-stdhttp` | **3** | 29/29 |
 | [certification/java-spring-readonly.json](certification/java-spring-readonly.json) | `java-spring` | **3** | 27/27 |
 | [certification/next-app-router-readonly.json](certification/next-app-router-readonly.json) | `next-app-router` | **3** | 27/27 |
 | [certification/node-express-readonly.json](certification/node-express-readonly.json) | `node-express` | **3** | 27/27 |

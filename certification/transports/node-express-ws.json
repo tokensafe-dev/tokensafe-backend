@@ -260,7 +260,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-29T13:22:03.934Z",
+  "generatedAt": "2026-11-29T16:32:57.408Z",
   "environment": {
     "transport": "ws",
     "node": "v24.14.0"

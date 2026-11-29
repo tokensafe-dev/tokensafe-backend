@@ -71,12 +71,24 @@ func (s *Sandbox) ReadQuery(ctx context.Context, statement string, args []interf
 	}
 	first := strings.FieldsFunc(trimmed, func(r rune) bool { return r == ' ' || r == '(' || r == '\n' || r == '\t' })[0]
 	if !allowedQueryPrefixes[strings.ToUpper(first)] {
-		return nil, fmt.Errorf("only SELECT/EXPLAIN/PRAGMA statements are accepted")
+		return nil, fmt.Errorf("only SELECT/EXPLAIN/PRAGMA/WITH statements are accepted")
 	}
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := s.db.QueryContext(ctx, trimmed, args...)
+	// §14.2: the read runs inside a transaction that is always rolled back, so a
+	// statement with side effects (a data-modifying CTE, a function that writes)
+	// cannot persist even when it slips past the prefix allow-list.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		// A driver that refuses the read-only hint still gets the rollback guarantee.
+		tx, err = s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, trimmed, args...)
 	if err != nil {
 		return nil, err
 	}

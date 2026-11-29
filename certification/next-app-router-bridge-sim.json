@@ -3,8 +3,8 @@
   "framework": "nextjs",
   "specVersion": "1.8.0",
   "fixtureVersion": 19,
-  "total": 53,
-  "passed": 53,
+  "total": 55,
+  "passed": 55,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -230,6 +230,16 @@
       "status": "passed"
     },
     {
+      "id": "query-read-only-select-answers-columns-rows",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "query-rejects-write-statement",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "build-returns-status-and-diagnostics",
       "level": 3,
       "status": "passed"
@@ -280,7 +290,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-29T13:22:02.378Z",
+  "generatedAt": "2026-11-29T16:32:55.929Z",
   "environment": {
     "transport": "http",
     "auth": "required",

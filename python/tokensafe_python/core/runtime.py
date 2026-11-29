@@ -1029,9 +1029,16 @@ class OUMVRuntime:
         target = getattr(engine, "sync_engine", engine)
         cap = max(1, min(int(limit or 100), 1000))
         with target.connect() as conn:
-            result = conn.execute(sa_text(statement), tuple(params or []))
-            columns = [str(c) for c in (result.keys() or [])]
-            rows = [list(r) for r in result.fetchmany(cap)]
+            # §14.2: the read runs inside a transaction that is always rolled back, so a
+            # statement with side effects (a data-modifying CTE, a writing function)
+            # cannot persist even when it slips past the prefix allow-list.
+            transaction = conn.begin()
+            try:
+                result = conn.execute(sa_text(statement), tuple(params or []))
+                columns = [str(c) for c in (result.keys() or [])]
+                rows = [list(r) for r in result.fetchmany(cap)]
+            finally:
+                transaction.rollback()
         return {
             "columns": columns,
             "rows": rows,

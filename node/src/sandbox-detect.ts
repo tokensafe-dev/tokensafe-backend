@@ -50,8 +50,26 @@ function toHook(candidate: any): VerifySandboxHook | undefined {
       },
     };
   }
+  // A read-only pool (pg, mysql2, Bun SQL) exposes query but no run. That is
+  // enough for §14.2 observeQuery, and it must not be reported as a rollback sandbox.
+  if (typeof candidate.query === 'function') {
+    return { db: { query: candidate.query.bind(candidate) } };
+  }
   if (typeof candidate.$transaction === 'function') {
-    return prismaSandbox(candidate as { $transaction: (...args: any[]) => Promise<unknown> });
+    // Prisma can read through $queryRawUnsafe; the write path stays rollback-only.
+    const hook = prismaSandbox(candidate as { $transaction: (...args: any[]) => Promise<unknown> });
+    if (typeof candidate.$queryRawUnsafe === 'function' && hook.db) {
+      hook.db.query = async (sql: string, params: unknown[], limit: number) => {
+        const result = await candidate.$queryRawUnsafe(sql, ...params, limit);
+        if (!Array.isArray(result)) return { columns: [], rows: [] };
+        const columns = result.length > 0 && result[0] && typeof result[0] === 'object'
+          ? Object.keys(result[0] as Record<string, unknown>)
+          : [];
+        const rows = result.map((row: Record<string, unknown>) => columns.map((column) => row[column]));
+        return { columns, rows };
+      };
+    }
+    return hook;
   }
   return undefined;
 }

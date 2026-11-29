@@ -18,6 +18,21 @@ const require = createRequire(import.meta.url);
 const CERT_TOKEN = 'oumv-cert-token';
 
 /**
+ * §14.2: Next has no app object to introspect, so the adopter passes the hook. The
+ * harness database answers exactly one read — enough to prove the capability.
+ */
+const QUERY_SANDBOX = {
+  db: {
+    query: async (sql: string, _params: unknown[], _limit: number) => {
+      if (/^\s*select\s+1\s*;?\s*$/i.test(sql)) {
+        return { columns: ['value'], rows: [[1]] };
+      }
+      throw new Error('no such table: the certification database only answers SELECT 1');
+    },
+  },
+};
+
+/**
  * Next.js App Router certificate (server profile, spec §10).
  *
  * The adapter is a pair of Route Handlers speaking Web Request/Response. Next
@@ -86,6 +101,7 @@ describe('Next.js App Router adapter', () => {
         workspaceDir: workspace.dir,
         authToken: CERT_TOKEN,
         descriptor: false,
+        sandbox: QUERY_SANDBOX,
       });
       return handlers
         .POST(
@@ -137,6 +153,8 @@ describe('Next.js App Router adapter', () => {
         workspaceDir: workspace.dir,
         authToken: CERT_TOKEN,
         descriptor: false,
+        // §14.2: the adopter supplies the read hook; the capability is proven here.
+        sandbox: QUERY_SANDBOX,
         // The cert app's route table, dispatched in-process exactly as an adopter
         // would wire its own Route Handler modules for oumv/verify.
         verifyFetch: async (request) => {

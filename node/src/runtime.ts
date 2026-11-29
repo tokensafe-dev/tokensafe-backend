@@ -73,7 +73,11 @@ export interface RuntimeCapabilities {
  */
 export interface VerifySandboxHook {
   db?: {
-    run<T>(fn: () => Promise<T> | T): Promise<{ result: T; rolledBack: boolean; queries?: number }>;
+    /**
+     * The rollback path (verify.sandboxRollback). Optional: a read-only pool may
+     * expose only `query`, and such a hook must never advertise rollback.
+     */
+    run?<T>(fn: () => Promise<T> | T): Promise<{ result: T; rolledBack: boolean; queries?: number }>;
     /**
      * §14.2 read-only data access (wire 1.6.0). The adopter supplies the query;
      * the runtime additionally enforces the SELECT/EXPLAIN/PRAGMA/WITH prefix,
@@ -379,7 +383,7 @@ export class OumvRuntime {
       verify: {
         multiMetric: true,
         surfaceDiff: false,
-        sandboxRollback: Boolean(this.sandbox?.db),
+        sandboxRollback: Boolean(this.sandbox?.db?.run),
         build: true,
       },
       index: { symbols: true },
@@ -1594,9 +1598,9 @@ export class OumvRuntime {
         throw unsupported(`UNSUPPORTED_CAPABILITY: sandbox mode ${JSON.stringify(sandbox.mode)}`);
       }
       const hook = this.sandbox?.db;
-      if (!hook) {
+      if (!hook || !hook.run) {
         throw resourceUnavailable(
-          'RUNTIME_UNAVAILABLE: sandbox=rollback requested but no database sandbox is configured'
+          'RUNTIME_UNAVAILABLE: sandbox=rollback requested but no database sandbox with a rollback hook is configured'
         );
       }
       // The adopter's hook owns the transaction; we only report what it observes.

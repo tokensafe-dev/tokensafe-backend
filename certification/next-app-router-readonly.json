@@ -150,7 +150,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-29T13:22:05.013Z",
+  "generatedAt": "2026-11-29T16:32:58.581Z",
   "environment": {
     "transport": "http",
     "runtime": "next-app-router-route-handler",

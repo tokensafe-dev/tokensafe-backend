@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"io"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -32,6 +33,26 @@ func (c *certSandboxConn) ExecContext(context.Context, string, []driver.NamedVal
 	return driver.RowsAffected(1), nil
 }
 
+// QueryContext answers a SELECT with one synthetic row, which is what the
+// observeQuery.readOnly capability case needs: the driver proves rollback *and*
+// reads, so the handshake may advertise both capabilities honestly.
+func (c *certSandboxConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+	return &certSandboxRows{}, nil
+}
+
+type certSandboxRows struct{ done bool }
+
+func (r *certSandboxRows) Columns() []string { return []string{"value"} }
+func (r *certSandboxRows) Close() error      { return nil }
+func (r *certSandboxRows) Next(dest []driver.Value) error {
+	if r.done {
+		return io.EOF
+	}
+	r.done = true
+	dest[0] = int64(1)
+	return nil
+}
+
 type certSandboxTx struct{}
 
 var certSandboxRollbacks int32
@@ -41,9 +62,9 @@ func (*certSandboxTx) Rollback() error { atomic.AddInt32(&certSandboxRollbacks, 
 
 func init() { sql.Register("oumv-cert-sandbox", certSandboxDriver{}) }
 
-// newCertSandbox returns a sandbox wired to the fake driver. The driver proves
-// rollback only, so the sandbox is constructed without reads: the handshake
-// must not advertise observeQuery for an engine that cannot execute queries.
+// newCertSandbox returns a sandbox wired to the fake driver, which proves both
+// rollback and reads: the handshake then advertises verify.sandboxRollback and
+// observeQuery.readOnly, and the certification exercises both capability cases.
 func newCertSandbox(t *testing.T) *db.Sandbox {
 	t.Helper()
 	connection, err := sql.Open("oumv-cert-sandbox", "")
@@ -51,7 +72,7 @@ func newCertSandbox(t *testing.T) *db.Sandbox {
 		t.Fatalf("open cert sandbox driver: %v", err)
 	}
 	t.Cleanup(func() { _ = connection.Close() })
-	return db.NewSandboxWithoutReads(connection)
+	return db.NewSandbox(connection)
 }
 
 // sandboxProbe is the route the capability case dispatches: it only writes when
