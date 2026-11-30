@@ -334,3 +334,11 @@ jobs:
       - name: README certification block is current
         run: python3 scripts/render_certification.py --check
 
+      # SIGKILL every backend runtime in the middle of applyEdit: the target must be
+      # the old bytes or the new bytes, never a truncation and never a mix.
+      - name: Chaos — kill -9 during applyEdit
+        env:
+          CHAOS_ATTEMPTS: "2"
+          CHAOS_WORK: ${{ runner.temp }}/oumv-chaos
+        run: ./chaos/run.sh
+

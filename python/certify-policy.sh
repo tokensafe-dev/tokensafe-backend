@@ -28,6 +28,8 @@ for required in "$CERTIFY" "$FIXTURES" "$MARKERS"; do
 done
 
 WORKSPACE="$(mktemp -d "${TMPDIR:-/tmp}/oumv-python-policy.XXXXXX")"
+printf 'SECRET\n' > "$(dirname "$WORKSPACE")/oumv_conformance_outside.txt"
+ln -sfn ../oumv_conformance_outside.txt "$WORKSPACE/__oumv_conformance_symlink.txt"
 # §9.2: the discovery family reads the registry file this run writes.
 . "$HERE/cert_descriptor.sh"
 cleanup() {

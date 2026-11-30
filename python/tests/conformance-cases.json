@@ -1128,6 +1128,83 @@
       "expectValues": {
         "status": "failed"
       }
+    },
+    {
+      "id": "occ-second-writer-stale-version-rejected",
+      "level": 2,
+      "requiresCapability": "mutate.occ",
+      "cleanup": [
+        "${NEW_FILE}"
+      ],
+      "method": "oumv/applyEdit",
+      "params": {
+        "path": "${NEW_FILE}",
+        "mode": "create",
+        "replacement": "${PATCH_REPLACEMENT}"
+      },
+      "expectResultFields": [
+        "status",
+        "newVersion",
+        "created"
+      ],
+      "expectVersionMatchesContent": "${PATCH_REPLACEMENT}",
+      "followUp": {
+        "method": "oumv/applyEdit",
+        "params": {
+          "path": "${NEW_FILE}",
+          "replacement": "${EDIT_CONTENT}",
+          "expectedVersion": "${EDIT_CONTENT_VERSION}"
+        },
+        "expectError": {
+          "code": -32001
+        }
+      }
+    },
+    {
+      "id": "edit-preserves-bom-and-crlf",
+      "level": 2,
+      "requiresCapability": "mutate.occ",
+      "cleanup": [
+        "${BOM_CRLF_FILE}"
+      ],
+      "method": "oumv/applyEdit",
+      "params": {
+        "path": "${BOM_CRLF_FILE}",
+        "mode": "create",
+        "replacement": "${BOM_CRLF_CONTENT}"
+      },
+      "expectResultFields": [
+        "status",
+        "newVersion",
+        "created"
+      ],
+      "expectVersionMatchesContent": "${BOM_CRLF_CONTENT}",
+      "followUp": {
+        "method": "oumv/getSource",
+        "params": {
+          "path": "${BOM_CRLF_FILE}",
+          "ifVersion": "${BOM_CRLF_VERSION}"
+        },
+        "expectResultFields": [
+          "path",
+          "version"
+        ],
+        "expectValues": {
+          "unchanged": true
+        }
+      }
+    },
+    {
+      "id": "path-symlink-escape-blocked",
+      "level": 2,
+      "requiresCapability": "mutate.occ",
+      "method": "oumv/getSource",
+      "params": {
+        "path": "${SYMLINK_FILE}"
+      },
+      "expectError": {
+        "code": -32003
+      }
     }
   ],
   "authCases": [
@@ -1336,6 +1413,18 @@
       "rawBody": "{\"jsonrpc\":\"2.0\",\"id\":\"wire-null-params\",\"method\":\"oumv/handshake\",\"params\":null}",
       "expectError": {
         "code": -32602
+      }
+    },
+    {
+      "id": "http-batch-with-expired-session-rejected",
+      "level": 3,
+      "transports": [
+        "http"
+      ],
+      "rawBody": "[{\"jsonrpc\":\"2.0\",\"id\":\"batch-exp-1\",\"method\":\"oumv/observe\",\"params\":{\"level\":\"L0\",\"sessionId\":\"sess-expired-conformance\"}},{\"jsonrpc\":\"2.0\",\"id\":\"batch-exp-2\",\"method\":\"oumv/observe\",\"params\":{\"level\":\"L0\",\"sessionId\":\"sess-expired-conformance\"}}]",
+      "expectBatchErrors": {
+        "batch-exp-1": -32011,
+        "batch-exp-2": -32011
       }
     },
     {

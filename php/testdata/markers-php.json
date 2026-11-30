@@ -20,5 +20,10 @@
   "deleteVersion": "sha256:808c08feaf774871684b504b44cd233cb22dce1b5837685bcea2bb97bc535d62",
   "renameSource": "conformance/rename-source.php",
   "renameTarget": "conformance/renamed-target.php",
-  "renameVersion": "sha256:767c2ee27ce0bc533004c04656f281791c89f8e8c313d65512d14cc04ccabdc9"
+  "renameVersion": "sha256:767c2ee27ce0bc533004c04656f281791c89f8e8c313d65512d14cc04ccabdc9",
+  "bomCrlfFile": "conformance_bom_crlf.txt",
+  "bomCrlfContent": "\ufeff<?php\r\n$value = 1;\r\n",
+  "bomCrlfVersion": "sha256:f1e91865e9208c471f424fd90b6162f82072a6902d31bdc7a88c749cbcb72cdd",
+  "symlinkFile": "__oumv_conformance_symlink.txt",
+  "symlinkOutside": "../oumv_conformance_outside.txt"
 }

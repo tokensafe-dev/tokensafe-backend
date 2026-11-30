@@ -106,6 +106,9 @@ prepare_workspace() {
 # the adapter's §4.1 digest would then differ between two consecutive calls.
 SERVER_LOG="$(dirname "$WORKSPACE")/$(basename "$WORKSPACE").server.log"
   cp "$SEEDS"/*.cs "$WORKSPACE"/
+  # §12: a symlink inside the workspace that resolves outside it must be refused.
+  printf 'SECRET\n' > "$(dirname "$WORKSPACE")/oumv_conformance_outside.txt"
+  ln -sfn ../oumv_conformance_outside.txt "$WORKSPACE/__oumv_conformance_symlink.txt"
 }
 
 start_server() {

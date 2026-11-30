@@ -3,8 +3,8 @@
   "framework": "gin",
   "specVersion": "1.8.0",
   "fixtureVersion": 22,
-  "total": 43,
-  "passed": 43,
+  "total": 44,
+  "passed": 44,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -233,6 +233,11 @@
       "status": "passed"
     },
     {
+      "id": "http-batch-with-expired-session-rejected",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -243,5 +248,5 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T13:13:52Z"
+  "generatedAt": "2026-11-30T14:10:01Z"
 }

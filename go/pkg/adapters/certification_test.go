@@ -96,6 +96,14 @@ func workspace(t *testing.T, tmpDir, l2Target string) conformance.Markers {
 	if err := os.WriteFile(filepath.Join(tmpDir, renameSource), renameOriginal, 0644); err != nil {
 		t.Fatal(err)
 	}
+	// §12 path jail: a symlink inside the workspace that resolves outside it.
+	outside := filepath.Join(filepath.Dir(tmpDir), "oumv_conformance_outside.txt")
+	if err := os.WriteFile(outside, []byte("SECRET\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../oumv_conformance_outside.txt", filepath.Join(tmpDir, "__oumv_conformance_symlink.txt")); err != nil && !os.IsExist(err) {
+		t.Fatal(err)
+	}
 
 	return conformance.Markers{
 		FixtureFile:        fixtureFile,
@@ -105,6 +113,11 @@ func workspace(t *testing.T, tmpDir, l2Target string) conformance.Markers {
 		EditVersion:        conformance.Version(original),
 		EditContent:        "package cert\n\nfunc Value() int {\n\treturn 42\n}\n",
 		EditContentVersion: conformance.Version([]byte("package cert\n\nfunc Value() int {\n\treturn 42\n}\n")),
+		BomCrlfFile:        "conformance_bom_crlf.txt",
+		BomCrlfContent:     "\ufeffpackage cert\r\n\r\nvar Value = 1\r\n",
+		BomCrlfVersion:     conformance.Version([]byte("\ufeffpackage cert\r\n\r\nvar Value = 1\r\n")),
+		SymlinkFile:        "__oumv_conformance_symlink.txt",
+		SymlinkOutside:     "../oumv_conformance_outside.txt",
 		PatchReplacement:   "package cert\n\nfunc Value() int {\n\treturn 43\n}\n",
 		BrokenContent:      "package cert\n\nfunc Broken( {\n",
 		SymbolFile:         symbolFile,

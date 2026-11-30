@@ -26,5 +26,10 @@
   "sandboxTarget": "POST /__oumv_sandbox_probe",
   "batchFileA": "cert_batch_a.cs",
   "batchFileB": "cert_batch_b.cs",
+  "bomCrlfFile": "conformance_bom_crlf.txt",
+  "bomCrlfContent": "\ufeff// conformance\r\n",
+  "bomCrlfVersion": "sha256:98c79eebb9a31cf01e6ad1a0e21dbd598a06b9717001a6d113a05a0d2062214e",
+  "symlinkFile": "__oumv_conformance_symlink.txt",
+  "symlinkOutside": "../oumv_conformance_outside.txt",
   "batchContent": "namespace Cert;\n\npublic static class Batch\n{\n    public static int Value => 7;\n}\n"
 }

@@ -156,6 +156,13 @@ type Markers struct {
 	BatchContent string
 	// Wire 1.6.0: the §4.1 freshness token captured from the runtime's observe.
 	WorkspaceVersion string
+	// Fixtures v22: a BOM+CRLF text target, its exact content and raw-byte version.
+	BomCrlfFile    string
+	BomCrlfContent string
+	BomCrlfVersion string
+	// Fixtures v22: a workspace symlink that resolves outside the root.
+	SymlinkFile    string
+	SymlinkOutside string
 }
 
 // CaseResult is the outcome of one case.
@@ -896,6 +903,11 @@ func (m Markers) substitute(params map[string]interface{}) map[string]interface{
 		"${BATCH_FILE_B}":         m.BatchFileB,
 		"${BATCH_CONTENT}":        m.BatchContent,
 		"${WORKSPACE_VERSION}":    m.WorkspaceVersion,
+		"${BOM_CRLF_FILE}":        m.BomCrlfFile,
+		"${BOM_CRLF_CONTENT}":     m.BomCrlfContent,
+		"${BOM_CRLF_VERSION}":     m.BomCrlfVersion,
+		"${SYMLINK_FILE}":         m.SymlinkFile,
+		"${SYMLINK_OUTSIDE}":      m.SymlinkOutside,
 	}
 	var walk func(value interface{}) interface{}
 	walk = func(value interface{}) interface{} {

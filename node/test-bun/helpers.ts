@@ -40,6 +40,9 @@ export function createWorkspace(): Workspace {
   fs.writeFileSync(path.join(dir, 'symbol_target.js'), SYMBOL_SOURCE);
   fs.writeFileSync(path.join(dir, 'delete_target.js'), DELETE_SOURCE);
   fs.writeFileSync(path.join(dir, 'rename_source.js'), RENAME_SOURCE);
+  const outside = path.join(dir, '..', `${path.basename(dir)}_outside.txt`);
+  fs.writeFileSync(outside, 'SECRET\n');
+  fs.symlinkSync(`../${path.basename(dir)}_outside.txt`, path.join(dir, '__oumv_conformance_symlink.txt'));
   const overrides = {
     fixtureFile: 'fixture.js',
     missingFile: 'missing.js',
@@ -68,12 +71,17 @@ export function createWorkspace(): Workspace {
     batchFileA: 'batch_a.js',
     batchFileB: 'batch_b.js',
     batchContent: 'export const batch = true;\n',
+    symlinkFile: '__oumv_conformance_symlink.txt',
+    symlinkOutside: `../${path.basename(dir)}_outside.txt`,
   };
   const defaults = hasConformanceRunner ? require(CONFORMANCE_ENTRY).defaultMarkers() : {};
   return {
     dir,
     markers: { ...defaults, ...overrides } as Record<string, string>,
-    cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
+    cleanup: () => {
+      fs.rmSync(outside, { force: true });
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
   };
 }
 

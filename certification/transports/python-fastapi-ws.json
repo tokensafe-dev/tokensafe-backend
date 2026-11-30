@@ -3,8 +3,8 @@
   "framework": "fastapi",
   "specVersion": "1.8.0",
   "fixtureVersion": 22,
-  "total": 61,
-  "passed": 61,
+  "total": 64,
+  "passed": 64,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -313,6 +313,21 @@
       "status": "passed"
     },
     {
+      "id": "occ-second-writer-stale-version-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "edit-preserves-bom-and-crlf",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "path-symlink-escape-blocked",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "discovery-descriptor-registers-backend",
       "level": 1,
       "status": "passed"
@@ -333,7 +348,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T13:13:35.337Z",
+  "generatedAt": "2026-11-30T14:10:54.112Z",
   "environment": {
     "transport": "ws",
     "profile": "backend",

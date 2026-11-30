@@ -79,6 +79,9 @@ def _cert_app(tmp_path, port: int, *, read_only: bool = False):
     (tmp_path / "conformance_symbol_target.py").write_text("def value():\n    return 41\n", encoding="utf-8")
     (tmp_path / "conformance_delete_target.py").write_text("value = 1\n", encoding="utf-8")
     (tmp_path / "conformance_rename_source.py").write_text("value = 2\n", encoding="utf-8")
+    # §12 path jail: a symlink inside the workspace that resolves outside it.
+    (tmp_path.parent / "oumv_conformance_outside.txt").write_text("SECRET\n", encoding="utf-8")
+    os.symlink("../oumv_conformance_outside.txt", tmp_path / "__oumv_conformance_symlink.txt")
 
     app = FastAPI()
 

@@ -58,6 +58,15 @@ class Markers:
     batch_content: str = "value = 7\n"
     # Fixtures v12: the §4.1 freshness token captured from the runtime's observe.
     workspace_version: str = ""
+    # Fixtures v22: a BOM+CRLF text target, its exact content and raw-byte version.
+    bom_crlf_file: str = "__oumv_conformance_bom_crlf.txt"
+    bom_crlf_content: str = "\ufeffvalue = 1\r\n"
+    bom_crlf_version: str = "sha256:" + __import__("hashlib").sha256(
+        "\ufeffvalue = 1\r\n".encode("utf-8")
+    ).hexdigest()
+    # Fixtures v22: a workspace symlink that resolves outside the root.
+    symlink_file: str = "__oumv_conformance_symlink.txt"
+    symlink_outside: str = "../oumv_conformance_outside.txt"
 
     def substitute(self, params: Dict[str, Any]) -> Dict[str, Any]:
         replacements = {
@@ -88,6 +97,11 @@ class Markers:
             "${BATCH_FILE_B}": self.batch_file_b,
             "${BATCH_CONTENT}": self.batch_content,
             "${WORKSPACE_VERSION}": self.workspace_version,
+            "${BOM_CRLF_FILE}": self.bom_crlf_file,
+            "${BOM_CRLF_CONTENT}": self.bom_crlf_content,
+            "${BOM_CRLF_VERSION}": self.bom_crlf_version,
+            "${SYMLINK_FILE}": self.symlink_file,
+            "${SYMLINK_OUTSIDE}": self.symlink_outside,
         }
         def walk(value: Any) -> Any:
             if isinstance(value, str):

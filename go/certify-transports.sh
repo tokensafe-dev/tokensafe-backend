@@ -58,6 +58,8 @@ echo "▸ building certserver"
 # versions and fail for the wrong reason.
 prepare_workspace() {
   WORKSPACE="$(mktemp -d "${TMPDIR:-/tmp}/oumv-go-cert.XXXXXX")"
+  printf 'SECRET\n' > "$(dirname "$WORKSPACE")/oumv_conformance_outside.txt"
+  ln -sfn ../oumv_conformance_outside.txt "$WORKSPACE/__oumv_conformance_symlink.txt"
   printf 'package cert\n' > "$WORKSPACE/cert_fixture.go"
   printf 'package cert\n\nfunc Value() int {\n\treturn 41\n}\n' > "$WORKSPACE/cert_edit_target.go"
   printf 'package cert\n\nfunc Symbol() int {\n\treturn 41\n}\n' > "$WORKSPACE/cert_symbol_target.go"

@@ -2,8 +2,8 @@
   "adapterName": "bun-elysia",
   "specVersion": "1.8.0",
   "fixtureVersion": 22,
-  "total": 71,
-  "passed": 71,
+  "total": 75,
+  "passed": 75,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -297,6 +297,21 @@
       "status": "passed"
     },
     {
+      "id": "occ-second-writer-stale-version-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "edit-preserves-bom-and-crlf",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "path-symlink-escape-blocked",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "discovery-descriptor-registers-backend",
       "level": 1,
       "status": "passed"
@@ -347,6 +362,11 @@
       "status": "passed"
     },
     {
+      "id": "http-batch-with-expired-session-rejected",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -382,7 +402,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T13:10:52.391Z",
+  "generatedAt": "2026-11-30T14:11:11.122Z",
   "environment": {
     "transport": "http",
     "policy": "query_disabled",

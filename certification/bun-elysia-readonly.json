@@ -3,8 +3,8 @@
   "framework": "elysia",
   "specVersion": "1.8.0",
   "fixtureVersion": 22,
-  "total": 46,
-  "passed": 46,
+  "total": 47,
+  "passed": 47,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -233,6 +233,11 @@
       "status": "passed"
     },
     {
+      "id": "http-batch-with-expired-session-rejected",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -258,7 +263,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T13:10:51.026Z",
+  "generatedAt": "2026-11-30T14:11:09.756Z",
   "environment": {
     "transport": "http",
     "auth": "required",

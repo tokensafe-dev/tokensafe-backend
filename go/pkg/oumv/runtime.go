@@ -116,8 +116,22 @@ func validateWorkspacePath(workspaceDir, targetPath string) (string, *protocol.O
 	if err != nil {
 		return "", &protocol.OumvError{Code: protocol.ErrInternalError, Message: "failed to resolve target path"}
 	}
-	rel, err := filepath.Rel(absWorkspace, absTarget)
-	if err != nil || strings.HasPrefix(rel, "..") || rel == ".." {
+	// §12: the jail is on real paths. A symlink inside the workspace that points
+	// outside it must be refused, not followed.
+	realWorkspace := absWorkspace
+	if resolved, resolveErr := filepath.EvalSymlinks(absWorkspace); resolveErr == nil {
+		realWorkspace = resolved
+	}
+	checkTarget := absTarget
+	if resolved, resolveErr := filepath.EvalSymlinks(absTarget); resolveErr == nil {
+		checkTarget = resolved
+	} else if os.IsNotExist(resolveErr) {
+		if parent, parentErr := filepath.EvalSymlinks(filepath.Dir(absTarget)); parentErr == nil {
+			checkTarget = filepath.Join(parent, filepath.Base(absTarget))
+		}
+	}
+	rel, err := filepath.Rel(realWorkspace, checkTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return "", protocol.NewSecurityViolationError(fmt.Sprintf("path traversal blocked: %q escapes workspace boundary", targetPath), nil)
 	}
 	if isSensitivePath(cleanPath) {

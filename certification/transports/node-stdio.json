@@ -3,8 +3,8 @@
   "framework": "node",
   "specVersion": "1.8.0",
   "fixtureVersion": 22,
-  "total": 56,
-  "passed": 56,
+  "total": 59,
+  "passed": 59,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -293,6 +293,21 @@
       "status": "passed"
     },
     {
+      "id": "occ-second-writer-stale-version-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "edit-preserves-bom-and-crlf",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "path-symlink-escape-blocked",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "stdio-notification-gets-no-response",
       "level": 1,
       "status": "passed"
@@ -308,7 +323,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T13:10:41.780Z",
+  "generatedAt": "2026-11-30T14:11:00.296Z",
   "environment": {
     "transport": "stdio",
     "node": "v24.14.0"

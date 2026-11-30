@@ -34,6 +34,8 @@ command -v go >/dev/null 2>&1 || { echo "go is required for the certserver" >&2;
 
 BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oumv-go-policy-build.XXXXXX")"
 WORKSPACE="$(mktemp -d "${TMPDIR:-/tmp}/oumv-go-policy.XXXXXX")"
+printf 'SECRET\n' > "$(dirname "$WORKSPACE")/oumv_conformance_outside.txt"
+ln -sfn ../oumv_conformance_outside.txt "$WORKSPACE/__oumv_conformance_symlink.txt"
 TOKENSAFE_HOME="$(mktemp -d "${TMPDIR:-/tmp}/oumv-go-policy-home.XXXXXX")"
 export TOKENSAFE_HOME
 SERVER_PID=""

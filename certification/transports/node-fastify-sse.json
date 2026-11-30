@@ -3,8 +3,8 @@
   "framework": "fastify",
   "specVersion": "1.8.0",
   "fixtureVersion": 22,
-  "total": 69,
-  "passed": 69,
+  "total": 73,
+  "passed": 73,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -308,6 +308,21 @@
       "status": "passed"
     },
     {
+      "id": "occ-second-writer-stale-version-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "edit-preserves-bom-and-crlf",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "path-symlink-escape-blocked",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "http-invalid-json-is-parse-error",
       "level": 1,
       "status": "passed"
@@ -353,6 +368,11 @@
       "status": "passed"
     },
     {
+      "id": "http-batch-with-expired-session-rejected",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -378,7 +398,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T13:10:44.061Z",
+  "generatedAt": "2026-11-30T14:11:02.800Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

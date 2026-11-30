@@ -26,5 +26,10 @@
   "batchFileB": "cert_batch_b.go",
   "batchContent": "package cert\n\nvar Batch = true\n",
   "pushFile": "__oumv_conformance_push.go",
+  "bomCrlfFile": "__oumv_conformance_bom_crlf.txt",
+  "bomCrlfContent": "\ufeffpackage cert\r\n\r\nvar Value = 1\r\n",
+  "bomCrlfVersion": "sha256:79adf4251b78ba173c637f4b0b197895af7c03ce2373c754d15f5a280746896d",
+  "symlinkFile": "__oumv_conformance_symlink.txt",
+  "symlinkOutside": "../oumv_conformance_outside.txt",
   "pushContent": "package cert\n\nfunc Pushed() int {\n\treturn 3\n}\n"
 }

@@ -81,6 +81,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# §12: a symlink inside the workspace that resolves outside it must be refused.
+seed_symlink() {
+  local ws="$1"
+  printf 'SECRET\n' > "$(dirname "$ws")/oumv_conformance_outside.txt"
+  ln -sfn ../oumv_conformance_outside.txt "$ws/__oumv_conformance_symlink.txt"
+}
+
 # --- Composer: from PATH, else a pinned phar (the same managed-download pattern
 # the engine uses for its Python runtime). The sidecar never needs it; only this
 # harness does, to install the real Laravel application.
@@ -107,6 +114,7 @@ fi
 export COMPOSER_HOME="${COMPOSER_HOME:-$CACHE/composer}"
 
 cp -R "$HERE/testdata/laravel-app" "$TMP/app"
+seed_symlink "$TMP/app"
 echo "▸ php: $("$PHP" -r 'echo PHP_VERSION;') ($PHP)"
 echo "▸ workspace: $TMP/app (throw-away copy of testdata/laravel-app)"
 echo "▸ installing the fixture's Composer dependencies (Composer: $COMPOSER)"
@@ -206,6 +214,7 @@ echo "== HTTP wire probe (raw frames + §9.2 registry on the real HTTP surface)"
 # report above is the L3 certificate; this probe proves the HTTP framing family and
 # the discovery registry on the same sidecar.
 cp -R "$HERE/testdata/laravel-app" "$TMP/app-http"
+seed_symlink "$TMP/app-http"
 HTTP_PORT="$("$NODE" -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
 "$NODE" "$OUMV_REPO/scripts/seed-descriptor.mjs" --workspace "$TMP/app-http" --profile frontend --home "$TOKENSAFE_HOME" >/dev/null
 "$NODE" -e '
@@ -268,6 +277,7 @@ echo "  exit code from the run: $http_exit (0 expected)"
 echo
 echo "== read-only profile (§8.5): method absence, proven by the read-only-* cases"
 cp -R "$HERE/testdata/laravel-app" "$TMP/ro-app"
+seed_symlink "$TMP/ro-app"
 RO_REPORT="${REPORT%.json}-readonly.json"
 set +e
 "$NODE" "$CERTIFY" \

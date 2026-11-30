@@ -1775,14 +1775,26 @@ class OUMVRuntime:
         return os.path.realpath(os.path.abspath(self.discovery.project_root or os.getcwd()))
 
     def _resolve_project_file(self, path: str) -> Optional[str]:
-        """Resolves a project-relative path inside the project root boundary."""
+        """Resolves a project-relative path inside the project root boundary.
+
+        The jail is on real paths: a symlink inside the workspace that points
+        outside it is a security violation, never a read.
+        """
         if not path:
             return None
         root_abs = self._project_root_abs()
         abs_path = os.path.normpath(os.path.join(root_abs, path))
-        if abs_path == root_abs or abs_path.startswith(root_abs + os.sep):
-            return abs_path
-        return None
+        if os.path.exists(abs_path):
+            real_path = os.path.realpath(abs_path)
+        else:
+            parent = os.path.dirname(abs_path)
+            if os.path.isdir(parent):
+                real_path = os.path.join(os.path.realpath(parent), os.path.basename(abs_path))
+            else:
+                real_path = abs_path
+        if real_path == root_abs or real_path.startswith(root_abs + os.sep):
+            return real_path
+        raise OumvError(SECURITY_VIOLATION, f"SECURITY_VIOLATION: path traversal blocked: {path}")
 
     def _file_version(self, path: Optional[str]) -> Optional[str]:
         abs_path = self._resolve_project_file(path or "")

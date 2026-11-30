@@ -3,8 +3,8 @@
   "framework": "fastapi",
   "specVersion": "1.8.0",
   "fixtureVersion": 22,
-  "total": 68,
-  "passed": 68,
+  "total": 72,
+  "passed": 72,
   "failed": 0,
   "skipped": 0,
   "familyCoverage": {
@@ -358,6 +358,24 @@
       "error": ""
     },
     {
+      "id": "occ-second-writer-stale-version-rejected",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "edit-preserves-bom-and-crlf",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "path-symlink-escape-blocked",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
       "id": "sandbox-unadvertised-is-rejected",
       "level": 2,
       "status": "passed",
@@ -424,6 +442,12 @@
       "error": ""
     },
     {
+      "id": "http-batch-with-expired-session-rejected",
+      "level": 3,
+      "status": "passed",
+      "error": ""
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed",
@@ -436,5 +460,5 @@
       "error": ""
     }
   ],
-  "generatedAt": "2026-11-30T13:09:20Z"
+  "generatedAt": "2026-11-30T14:10:07Z"
 }

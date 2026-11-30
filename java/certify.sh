@@ -71,6 +71,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# §12: a symlink inside the workspace that resolves outside it must be refused.
+seed_symlink() {
+  local ws="$1"
+  printf 'SECRET\n' > "$(dirname "$ws")/oumv_conformance_outside.txt"
+  ln -sfn ../oumv_conformance_outside.txt "$ws/__oumv_conformance_symlink.txt"
+}
+
 # --- Maven: from PATH, else a pinned distribution (the same managed-download
 # pattern the engine uses for its Python runtime). The adapter never needs it;
 # only this harness does, to build the real Spring application.
@@ -104,6 +111,7 @@ else
 fi
 
 cp -R "$HERE/testdata/spring-app" "$WORK/app"
+seed_symlink "$WORK/app"
 mkdir -p "$WORK/classes"
 mkdir -p "$(dirname "$REPORT")" "$TRANSPORT_DIR"
 
@@ -226,6 +234,7 @@ echo "== HTTP run (the certified profile: raw frames + §9.2 registry)"
 # The stdio run above mutated $WORK/app (create/patch/delete/rename cases), so the
 # HTTP run needs its own pristine copy of the fixture project.
 cp -R "$HERE/testdata/spring-app" "$WORK/app-http"
+seed_symlink "$WORK/app-http"
 mkdir -p "$WORK/classes-http"
 node "$OUMV/scripts/seed-descriptor.mjs" --workspace "$WORK/app-http" --profile frontend --home "$TOKENSAFE_HOME" >/dev/null
 java --class-path "$JDBC_CLASSPATH" "$ADAPTER" --root "$WORK/app-http" --port 0 \
@@ -266,6 +275,7 @@ echo "  exit code from the run: $HTTP_EXIT (0 expected)"
 echo
 echo "== read-only profile (§8.5): method absence, proven by the read-only-* cases"
 cp -R "$HERE/testdata/spring-app" "$WORK/app-ro"
+seed_symlink "$WORK/app-ro"
 RO_REPORT="${REPORT%.json}-readonly.json"
 RO_STDIO_CMD="java \"$ADAPTER\" --root \"$WORK/app-ro\" --stdio --read-only --verify-file \"$VERIFY_FILE\""
 set +e

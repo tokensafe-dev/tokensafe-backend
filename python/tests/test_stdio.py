@@ -50,6 +50,8 @@ async def test_stdio_conformance_certification(tmp_path):
     (tmp_path / "conformance_symbol_target.py").write_text("def value():\n    return 41\n", encoding="utf-8")
     (tmp_path / "conformance_delete_target.py").write_text("value = 1\n", encoding="utf-8")
     (tmp_path / "conformance_rename_source.py").write_text("value = 2\n", encoding="utf-8")
+    (tmp_path.parent / "oumv_conformance_outside.txt").write_text("SECRET\n", encoding="utf-8")
+    os.symlink("../oumv_conformance_outside.txt", tmp_path / "__oumv_conformance_symlink.txt")
     (tmp_path / "conformance_app.py").write_text(
         "\n".join(
             [

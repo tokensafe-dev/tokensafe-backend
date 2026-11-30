@@ -3,8 +3,8 @@
   "framework": "net/http",
   "specVersion": "1.8.0",
   "fixtureVersion": 22,
-  "total": 60,
-  "passed": 60,
+  "total": 63,
+  "passed": 63,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -318,6 +318,21 @@
       "status": "passed"
     },
     {
+      "id": "occ-second-writer-stale-version-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "edit-preserves-bom-and-crlf",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "path-symlink-escape-blocked",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "ws-batch-answers-in-order",
       "level": 1,
       "status": "passed"
@@ -333,7 +348,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T13:12:58.325Z",
+  "generatedAt": "2026-11-30T14:10:15.450Z",
   "environment": {
     "transport": "ws",
     "profile": "backend",

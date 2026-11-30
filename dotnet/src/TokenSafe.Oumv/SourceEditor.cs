@@ -37,10 +37,37 @@ public sealed class SourceEditor
             : Path.GetFullPath(Path.Combine(Root, path));
 
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (!candidate.Equals(Root, comparison) && !candidate.StartsWith(Root + Path.DirectorySeparatorChar, comparison))
+        var realRoot = RealPath(Root);
+        var realCandidate = RealPath(candidate);
+        if (!realCandidate.Equals(realRoot, comparison) && !realCandidate.StartsWith(realRoot + Path.DirectorySeparatorChar, comparison))
             throw OumvException.Security($"SECURITY_VIOLATION: path escapes the workspace root: {path}");
 
         return candidate;
+    }
+
+    /// <summary>Resolves symlinks (final target) for the jail comparison.</summary>
+    private static string RealPath(string path)
+    {
+        try
+        {
+            var target = File.ResolveLinkTarget(path, returnFinalTarget: true);
+            if (target is not null) return Path.GetFullPath(target.FullName);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        var parent = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+        {
+            try
+            {
+                var parentTarget = Directory.ResolveLinkTarget(parent, returnFinalTarget: true);
+                var realParent = parentTarget is not null ? parentTarget.FullName : parent;
+                return Path.Combine(Path.GetFullPath(realParent), Path.GetFileName(path));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return path;
     }
 
     /// <summary>Wire-relative path with forward slashes (what the result reports).</summary>

@@ -65,6 +65,8 @@ trap cleanup EXIT
 
 prepare_workspace() {
   WORKSPACE="$(mktemp -d "${TMPDIR:-/tmp}/oumv-python-cert.XXXXXX")"
+  printf 'SECRET\n' > "$(dirname "$WORKSPACE")/oumv_conformance_outside.txt"
+  ln -sfn ../oumv_conformance_outside.txt "$WORKSPACE/__oumv_conformance_symlink.txt"
   printf 'value = 0\n' > "$WORKSPACE/conformance_fixture.py"
   printf 'value = 41\n' > "$WORKSPACE/conformance_edit_target.py"
   printf 'def value():\n    return 41\n' > "$WORKSPACE/conformance_symbol_target.py"
