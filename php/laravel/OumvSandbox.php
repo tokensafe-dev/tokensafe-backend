@@ -1,0 +1,100 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * In-process dry-run sandbox for the OUMV `verify.sandboxRollback` capability.
+ *
+ * The PHP sidecar dispatches verify over HTTP, so rolling back the sidecar's own
+ * connection would prove nothing about the verified request: the write happens in
+ * the application's session. This middleware runs on the request, opens a
+ * transaction on the application's own connection, lets the handler write, rolls
+ * back and reports what it observed.
+ *
+ * Evidence contract (spec §4.5):
+ *   X-TokenSafe-Rollback: verified | unverified | not_applicable
+ *
+ *   verified        DB::rollBack() succeeded and, when `oumv.sandbox_probe_table`
+ *                   is configured, a fresh read sees no row for X-TokenSafe-Probe-Id
+ *   unverified      the rollback threw, or the probe row survived it
+ *   not_applicable  the connection cannot start a transaction (no default DB)
+ *
+ * Activation is header-gated (X-TokenSafe-Dry-Run: 1|true), so mounting it is safe
+ * in every environment; without the header the request is untouched.
+ *
+ * Registration (Laravel 11 `bootstrap/app.php`):
+ *   ->withMiddleware(fn ($middleware) => $middleware->append(\App\Http\Middleware\OumvSandbox::class))
+ * Laravel 10: add the class to `app/Http/Kernel.php` `$middleware`.
+ */
+class OumvSandbox
+{
+    private const DRY_RUN_HEADER = 'X-TokenSafe-Dry-Run';
+    private const ROLLBACK_HEADER = 'X-TokenSafe-Rollback';
+    private const PROBE_ID_HEADER = 'X-TokenSafe-Probe-Id';
+
+    public function handle(Request $request, Closure $next)
+    {
+        if (!$this->isDryRun($request)) {
+            return $next($request);
+        }
+
+        try {
+            DB::beginTransaction();
+        } catch (\Throwable $cannotStart) {
+            return $next($request)->header(self::ROLLBACK_HEADER, 'not_applicable');
+        }
+
+        $response = null;
+        $failure = null;
+        try {
+            $response = $next($request);
+        } catch (\Throwable $error) {
+            $failure = $error;
+        }
+
+        $verdict = $this->rollback();
+        if ($failure !== null) {
+            throw $failure;
+        }
+
+        return $response->header(self::ROLLBACK_HEADER, $verdict);
+    }
+
+    /**
+     * Rolls back and reports what was observed: a transaction rollback nobody can
+     * see is not evidence, so a configured probe table is read on a fresh query.
+     */
+    private function rollback(): string
+    {
+        try {
+            DB::rollBack();
+        } catch (\Throwable $rollbackFailed) {
+            return 'unverified';
+        }
+
+        $probeTable = (string) config('oumv.sandbox_probe_table', '');
+        $probeId = (string) request()->header(self::PROBE_ID_HEADER, '');
+        if ($probeTable === '' || $probeId === '') {
+            // The rollback was accepted and there is nothing else to observe.
+            return 'verified';
+        }
+
+        try {
+            $survived = DB::table($probeTable)->where('probe_id', $probeId)->exists();
+        } catch (\Throwable $unreadable) {
+            // A probe we cannot read is not evidence.
+            return 'unverified';
+        }
+        return $survived ? 'unverified' : 'verified';
+    }
+
+    private function isDryRun(Request $request): bool
+    {
+        $raw = (string) $request->header(self::DRY_RUN_HEADER, '');
+        return in_array(strtolower(trim($raw)), ['1', 'true', 'yes'], true);
+    }
+}
