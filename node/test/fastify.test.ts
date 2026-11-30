@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import WebSocket from 'ws';
 import { OumvRuntime, registerTokensafe } from '../src/index.js';
 import { createWorkspace, hasConformanceRunner, prepareDiscovery, reservedPort, runFixtures, type Workspace } from './helpers/workspace.js';
+import { createCertSandbox } from './cert-sandbox.js';
 
 async function waitFor<T>(read: () => T | undefined, timeoutMs = 2000): Promise<T> {
   const start = Date.now();
@@ -25,7 +26,7 @@ describe('Fastify adapter', () => {
   let dispose: () => Promise<void>;
   let closeWs: () => Promise<void>;
   let discovery: { home: string; cleanup: () => void };
-  let probeRows = 0;
+  const certSandbox = createCertSandbox();
 
   beforeAll(async () => {
     workspace = createWorkspace();
@@ -34,21 +35,7 @@ describe('Fastify adapter', () => {
     const runtime = new OumvRuntime({
       workspaceDir: workspace.dir,
       sandbox: {
-        db: {
-          run: async <T>(fn: () => Promise<T> | T) => {
-            const before = probeRows;
-            const result = await fn();
-            probeRows = before; // the sandbox rolls back whatever the probe wrote
-            return { result, rolledBack: true, queries: 2 };
-          },
-          // §14.2: the harness database understands exactly one read.
-          query: async (sql: string, _params: unknown[], _limit: number) => {
-            if (/^\s*select\s+1\s*;?\s*$/i.test(sql)) {
-              return { columns: ['value'], rows: [[1]] };
-            }
-            throw new Error('no such table: the certification database only answers SELECT 1');
-          },
-        },
+        db: certSandbox.hook,
       },
     });
     const port = await reservedPort();
@@ -60,7 +47,7 @@ describe('Fastify adapter', () => {
       if (request.headers['x-tokensafe-dry-run'] !== 'true') {
         return reply.code(400).send({ error: 'dry-run header required' });
       }
-      probeRows += 1;
+      certSandbox.writeProbe();
       return { ok: true };
     });
 

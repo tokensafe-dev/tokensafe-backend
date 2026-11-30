@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { OumvRuntime, mountTokensafe, tracingMiddleware } from '../src/index.js';
 import { createWorkspace, hasConformanceRunner, prepareDiscovery, runFixtures, sha, type Workspace } from './helpers/workspace.js';
+import { createCertSandbox } from './cert-sandbox.js';
 
 describe('Express adapter', () => {
   let workspace: Workspace;
@@ -15,7 +16,7 @@ describe('Express adapter', () => {
   let dispose: () => Promise<void>;
   let runtime: OumvRuntime;
   let discovery: { home: string; cleanup: () => void };
-  let probeRows = 0;
+  const certSandbox = createCertSandbox();
 
   beforeAll(async () => {
     workspace = createWorkspace();
@@ -27,21 +28,7 @@ describe('Express adapter', () => {
     runtime = new OumvRuntime({
       workspaceDir: workspace.dir,
       sandbox: {
-        db: {
-          run: async <T>(fn: () => Promise<T> | T) => {
-            const before = probeRows;
-            const result = await fn();
-            probeRows = before; // the sandbox rolls back whatever the probe wrote
-            return { result, rolledBack: true, queries: 1 };
-          },
-          // §14.2: the harness database understands exactly one read.
-          query: async (sql: string, _params: unknown[], _limit: number) => {
-            if (/^\s*select\s+1\s*;?\s*$/i.test(sql)) {
-              return { columns: ['value'], rows: [[1]] };
-            }
-            throw new Error('no such table: the certification database only answers SELECT 1');
-          },
-        },
+        db: certSandbox.hook,
       },
     });
     app.use(tracingMiddleware(runtime));
@@ -56,7 +43,7 @@ describe('Express adapter', () => {
         res.status(400).json({ error: 'dry-run header required' });
         return;
       }
-      probeRows += 1;
+      certSandbox.writeProbe();
       res.json({ ok: true });
     });
     server = app.listen(0, '127.0.0.1');
@@ -205,7 +192,7 @@ describe('Express adapter', () => {
     expect(body.result.rollbackStatus).toBe('verified');
     expect(body.result.dbDiff).toEqual({ rollback: true, queries: 1, driver: 'app-hook' });
     expect(body.result.scope.notExecuted).not.toContain('persistent database state');
-    expect(probeRows).toBe(0);
+    expect(certSandbox.countProbe()).toBe(0);
   });
 
   it('runs an inline verify from an HTTP-transported RPC against a clean inner request', async () => {

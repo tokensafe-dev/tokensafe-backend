@@ -1900,7 +1900,9 @@ func (r *Runtime) Verify(ctx context.Context, params *protocol.VerifyParams) (*p
 			return nil, verifyErr
 		}
 
-		rolledBack := report != nil && !report.Committed
+		// Verified only when the ROLLBACK itself succeeded; "we never committed"
+		// is a structural assumption a non-transactional driver silently breaks.
+		rolledBack := report != nil && report.RollbackVerified
 		result.RolledBack = &rolledBack
 		if rolledBack {
 			result.RollbackStatus = "verified"

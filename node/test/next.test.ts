@@ -13,15 +13,15 @@ import {
   prepareDiscovery,
   reservedPort,
 } from './helpers/workspace.js';
+import { createCertSandbox } from './cert-sandbox.js';
 
 const require = createRequire(import.meta.url);
 
 // §12: the certificate runs against a token-guarded binding.
 const CERT_TOKEN = 'oumv-cert-token';
 
-// Rows the sandbox probe wrote; the hook must restore them to prove rollback.
-let probeRows = 0;
-let probeWrites = 0;
+// The cert app's database: a real SQLite transaction that the hook rolls back.
+const certSandbox = createCertSandbox();
 
 /**
  * §14.2: Next has no app object to introspect, so the adopter passes the hook.
@@ -29,25 +29,7 @@ let probeWrites = 0;
  * request inside a transaction it always rolls back — the probe below writes a
  * row so the rollback is observed rather than asserted.
  */
-const CERT_SANDBOX = {
-  db: {
-    run: async <T>(fn: () => Promise<T> | T) => {
-      const before = probeRows;
-      try {
-        const result = await fn();
-        return { result, rolledBack: true, queries: 1 };
-      } finally {
-        probeRows = before; // the sandbox rolls back whatever the probe wrote
-      }
-    },
-    query: async (sql: string, _params: unknown[], _limit: number) => {
-      if (/^\s*select\s+1\s*;?\s*$/i.test(sql)) {
-        return { columns: ['value'], rows: [[1]] };
-      }
-      throw new Error('no such table: the certification database only answers SELECT 1');
-    },
-  },
-};
+const CERT_SANDBOX = { db: certSandbox.hook };
 
 /**
  * Next.js App Router certificate (server profile, spec §10).
@@ -181,8 +163,7 @@ describe('Next.js App Router adapter', () => {
       const workspace = createWorkspace();
       const discovery = prepareDiscovery(workspace.dir);
       seedNextApp(workspace);
-      probeRows = 0;
-      probeWrites = 0;
+      certSandbox.reset();
       const port = await reservedPort();
       const rpcUrl = `http://127.0.0.1:${port}/__oumv/rpc`;
       const handlers = createNextRouteHandlers({
@@ -206,8 +187,7 @@ describe('Next.js App Router adapter', () => {
             if (request.headers.get('x-tokensafe-dry-run') !== 'true') {
               return Response.json({ error: 'dry-run header required' }, { status: 400 });
             }
-            probeRows += 1;
-            probeWrites += 1;
+            certSandbox.writeProbe();
             return Response.json({ ok: true });
           }
           return new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
@@ -241,8 +221,8 @@ describe('Next.js App Router adapter', () => {
         // capability; the probe row proves the write happened and was rolled back.
         const sandboxCase = report.cases.find((entry: any) => entry.id === 'verify-sandbox-rolls-back');
         expect(sandboxCase?.status).toBe('passed');
-        expect(probeWrites).toBe(1);
-        expect(probeRows).toBe(0);
+        expect(certSandbox.writes()).toBe(1);
+        expect(certSandbox.countProbe()).toBe(0);
         const outDir = process.env.CERT_OUT_DIR;
         if (outDir) {
           fs.mkdirSync(outDir, { recursive: true });

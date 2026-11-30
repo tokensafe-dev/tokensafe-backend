@@ -303,7 +303,8 @@ func TestAdapterCertification(t *testing.T) {
 		t.Run(tc.id, func(t *testing.T) {
 			workspaceDir := t.TempDir()
 			rt := newTestRuntime(t, "tokensafe-"+tc.framework, workspaceDir)
-			rt.SetDBSandbox(newCertSandbox(t))
+			sandbox, store := newCertSandbox(t)
+			rt.SetDBSandbox(sandbox)
 			base, certOptions := startCertServer(t, workspaceDir, func() http.Handler { return tc.build(t, rt) })
 
 			markers := workspace(t, workspaceDir, "GET /api/v1/orders")
@@ -315,6 +316,11 @@ func TestAdapterCertification(t *testing.T) {
 			)
 			report.AdapterName = tc.id
 			report.Framework = tc.framework
+			// The capability case wrote the probe row inside a transaction; if the
+			// rollback did not really happen, a fresh connection still sees it.
+			if got := store.probeValue(); got != 0 {
+				t.Fatalf("sandbox rollback left the probe row behind (v=%d)", got)
+			}
 
 			t.Logf("%s: conformance level %d — %d/%d cases over HTTP", tc.id, report.AttainedLevel, report.Passed, report.Total)
 			if report.Failed > 0 {
@@ -362,7 +368,8 @@ func TestAdapterReadOnlyCertification(t *testing.T) {
 		t.Run(tc.id, func(t *testing.T) {
 			workspaceDir := t.TempDir()
 			rt := newRuntimeWithCapabilities(t, "tokensafe-"+tc.framework+"-readonly", workspaceDir, false, false)
-			rt.SetDBSandbox(newCertSandbox(t))
+			sandbox, store := newCertSandbox(t)
+			rt.SetDBSandbox(sandbox)
 			base, certOptions := startCertServer(t, workspaceDir, func() http.Handler { return tc.build(t, rt) })
 
 			markers := workspace(t, workspaceDir, "GET /api/v1/orders")
@@ -374,6 +381,9 @@ func TestAdapterReadOnlyCertification(t *testing.T) {
 			)
 			report.AdapterName = tc.id
 			report.Framework = tc.framework
+			if got := store.probeValue(); got != 0 {
+				t.Fatalf("read-only sandbox rollback left the probe row behind (v=%d)", got)
+			}
 
 			var readOnlyCases int
 			for _, c := range report.Cases {

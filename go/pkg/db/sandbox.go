@@ -116,10 +116,16 @@ func (s *Sandbox) ReadQuery(ctx context.Context, statement string, args []interf
 
 // DryRunReport contains metrics and state diffs from a dry-run execution.
 type DryRunReport struct {
-	DurationMs   float64                `json:"durationMs"`
-	Committed    bool                   `json:"committed"` // Always false in sandbox
-	StateDiff    map[string]interface{} `json:"stateDiff"`
-	ErrorMessage string                 `json:"errorMessage,omitempty"`
+	DurationMs float64 `json:"durationMs"`
+	Committed  bool    `json:"committed"` // Always false in sandbox
+	// RollbackVerified is true only when the ROLLBACK itself returned no error.
+	// The runtime derives rollbackStatus from this field rather than from
+	// "we never committed": a driver that ignores Rollback (or a handler that
+	// ended the transaction itself) must read as unverified.
+	RollbackVerified bool                   `json:"rollbackVerified"`
+	RollbackErr      string                 `json:"rollbackError,omitempty"`
+	StateDiff        map[string]interface{} `json:"stateDiff"`
+	ErrorMessage     string                 `json:"errorMessage,omitempty"`
 }
 
 // ExecuteDryRun runs fn inside an isolated SQL transaction that is ALWAYS rolled back.
@@ -134,9 +140,13 @@ func (s *Sandbox) ExecuteDryRun(ctx context.Context, fn func(ctx context.Context
 		return nil, fmt.Errorf("failed to begin dry-run transaction: %w", err)
 	}
 
-	// Guarantee rollback regardless of panics or errors
+	// Guarantee rollback regardless of panics or errors; the explicit rollback
+	// below records whether it actually succeeded.
+	finished := false
 	defer func() {
-		_ = tx.Rollback()
+		if !finished {
+			_ = tx.Rollback()
+		}
 	}()
 
 	// Inject transaction into context so handlers can extract it
@@ -144,15 +154,21 @@ func (s *Sandbox) ExecuteDryRun(ctx context.Context, fn func(ctx context.Context
 
 	execErr := fn(ctxWithTx, tx)
 	duration := float64(time.Since(start).Microseconds()) / 1000.0
+	rollbackErr := tx.Rollback()
+	finished = true
 
 	report := &DryRunReport{
-		DurationMs: duration,
-		Committed:  false,
+		DurationMs:       duration,
+		Committed:        false,
+		RollbackVerified: rollbackErr == nil,
 		StateDiff: map[string]interface{}{
 			"mode":        "DRY_RUN_SANDBOX",
-			"rollback":    true,
+			"rollback":    rollbackErr == nil,
 			"persistence": "NONE",
 		},
+	}
+	if rollbackErr != nil {
+		report.RollbackErr = rollbackErr.Error()
 	}
 
 	if execErr != nil {
