@@ -477,6 +477,10 @@ check('verify states what it did not execute', in_array('runtime dispatch of the
 check('verify resolves a route target to its handler file', ($verify['diff']['checkedFile'] ?? '') === 'app/Http/Controllers/HealthController.php', json_encode($verify['diff'] ?? []));
 check('verify passes on a valid handler', ($verify['status'] ?? '') === 'passed', json_encode($verify['diff'] ?? []));
 
+$sandboxRefused = rpc('oumv/verify', ['target' => 'GET /health', 'sandbox' => ['mode' => 'rollback']]);
+check('an unadvertised sandbox is refused with -32006', errorCode($sandboxRefused) === -32006, (string) errorCode($sandboxRefused));
+check('the sandbox refusal carries capability_not_advertised', (errorData($sandboxRefused)['reason'] ?? '') === 'capability_not_advertised', json_encode(errorData($sandboxRefused)));
+
 $verifyFile = result(rpc('oumv/verify', ['target' => 'app/Http/Controllers/UserController.php']));
 check('verify accepts a plain workspace file', ($verifyFile['status'] ?? '') === 'passed' && ($verifyFile['diff']['checkedFile'] ?? '') === 'app/Http/Controllers/UserController.php');
 

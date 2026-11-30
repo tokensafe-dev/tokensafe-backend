@@ -2012,6 +2012,15 @@ class OUMVRuntime:
                     UNSUPPORTED_CAPABILITY,
                     f"UNSUPPORTED_CAPABILITY: sandbox mode {sandbox.get('mode')!r}",
                 )
+            # §4.5: the capability is advertised only when an engine and a dispatcher
+            # exist (see capabilities()); otherwise the refusal is -32006.
+            if not (self.db_sandbox.has_engine() and self._action_executor):
+                raise OumvError(
+                    UNSUPPORTED_CAPABILITY,
+                    "UNSUPPORTED_CAPABILITY: sandbox=rollback requires verify.sandboxRollback, "
+                    "which this runtime does not advertise",
+                    {"reason": "capability_not_advertised"},
+                )
             return await self._verify_in_sandbox(kwargs)
         steps = kwargs.get("steps") or []
         if isinstance(steps, list) and steps:

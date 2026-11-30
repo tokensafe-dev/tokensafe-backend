@@ -1599,8 +1599,10 @@ export class OumvRuntime {
       }
       const hook = this.sandbox?.db;
       if (!hook || !hook.run) {
-        throw resourceUnavailable(
-          'RUNTIME_UNAVAILABLE: sandbox=rollback requested but no database sandbox with a rollback hook is configured'
+        // §4.5: not advertised means -32006, not a dispatch that proves nothing.
+        throw unsupported(
+          'UNSUPPORTED_CAPABILITY: sandbox=rollback requires verify.sandboxRollback, which this runtime does not advertise',
+          { reason: 'capability_not_advertised' }
         );
       }
       // The adopter's hook owns the transaction; we only report what it observes.

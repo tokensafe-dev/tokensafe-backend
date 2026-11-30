@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -84,8 +85,36 @@ public sealed class OumvOptions
     /// <summary>Runtime name reported in the handshake.</summary>
     public string Name { get; set; } = "tokensafe-aspnetcore";
 
-    /// <summary>Runtime version reported in the handshake.</summary>
-    public string Version { get; set; } = "0.3.0";
+    /// <summary>Runtime version reported in the handshake and the discovery descriptor.</summary>
+    public string Version { get; set; } = DefaultVersion();
+
+    /// <summary>
+    /// Spec §9.2: write the per-workspace discovery registry on startup and remove
+    /// this profile's entry on shutdown. Set false to keep the runtime undiscoverable.
+    /// </summary>
+    public bool EnableDescriptor { get; set; } = true;
+
+    /// <summary>
+    /// Explicit public JSON-RPC origin for the descriptor (e.g. behind a proxy).
+    /// When empty the URL is derived from the bound server address; a non-loopback
+    /// bind without <see cref="AuthToken"/> writes nothing.
+    /// </summary>
+    public string? PublicUrl { get; set; }
+
+    /// <summary>Test/embedding override for the TokenSafe home (default: TOKENSAFE_HOME or ~).</summary>
+    public string? DescriptorHome { get; set; }
+
+    private static string DefaultVersion()
+    {
+        var informational = typeof(OumvOptions).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational))
+        {
+            var plus = informational.IndexOf('+');
+            return plus > 0 ? informational[..plus] : informational;
+        }
+        return "0.7.0";
+    }
 
     /// <summary>Default session lifetime in seconds (spec §3).</summary>
     public int SessionTtlSeconds { get; set; } = 3600;

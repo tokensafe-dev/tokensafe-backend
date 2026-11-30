@@ -1035,7 +1035,30 @@
       }
     }
   ],
-  "fixtureVersion": 19,
+  "absenceCases": [
+    {
+      "id": "sandbox-unadvertised-is-rejected",
+      "level": 2,
+      "absentCapability": "verify.sandboxRollback",
+      "profiles": [
+        "backend"
+      ],
+      "method": "oumv/verify",
+      "params": {
+        "target": "GET /__oumv_absence_probe",
+        "sandbox": {
+          "mode": "rollback"
+        }
+      },
+      "expectError": {
+        "code": -32006,
+        "data": {
+          "reason": "capability_not_advertised"
+        }
+      }
+    }
+  ],
+  "fixtureVersion": 20,
   "policyCases": [
     {
       "id": "policy-query-disabled-is-refused",

@@ -287,8 +287,12 @@ describe('OumvRuntime core', () => {
       res.end('{}');
     });
     await expect(runtime.verify({ target: 'GET /', sandbox: { mode: 'rollback' } })).rejects.toThrow(
-      /RUNTIME_UNAVAILABLE/
+      /UNSUPPORTED_CAPABILITY/
     );
+    await expect(runtime.verify({ target: 'GET /', sandbox: { mode: 'rollback' } })).rejects.toMatchObject({
+      code: -32006,
+      data: { reason: 'capability_not_advertised' },
+    });
     const handshake: any = runtime.handshake({});
     expect(handshake.capabilities.verify.sandboxRollback).toBe(false);
   });

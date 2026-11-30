@@ -2,7 +2,7 @@
   "adapterName": "bun-elysia",
   "framework": "elysia",
   "specVersion": "1.8.0",
-  "fixtureVersion": 19,
+  "fixtureVersion": 20,
   "total": 32,
   "passed": 32,
   "failed": 0,
@@ -175,7 +175,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-29T13:24:22.956Z",
+  "generatedAt": "2026-11-30T00:36:09.245Z",
   "environment": {
     "transport": "http",
     "auth": "required",

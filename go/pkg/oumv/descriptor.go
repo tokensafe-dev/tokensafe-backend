@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -26,6 +27,31 @@ type Descriptor struct {
 type DescriptorCapacitiy struct {
 	ObserveLevels []string `json:"observeLevels"`
 	Transports    []string `json:"transports,omitempty"`
+}
+
+// DescriptorBaseURL resolves the origin a mounted runtime advertises: the
+// explicit adapter option first, then TOKENSAFE_OUMV_APP_URL (the same variable
+// the sidecars and `tokensafe run-backend` already supply), otherwise "".
+// A runtime mounted on the app's own server cannot recover the listen address
+// itself, so without one of these it stays discoverable only by port scan.
+func DescriptorBaseURL(explicit string) string {
+	if base := strings.TrimSpace(explicit); base != "" {
+		return base
+	}
+	return strings.TrimSpace(os.Getenv("TOKENSAFE_OUMV_APP_URL"))
+}
+
+// DescriptorURL joins an origin and the RPC path exactly once, so a base that
+// already names the endpoint is not doubled.
+func DescriptorURL(base, rpcPath string) string {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if rpcPath == "" {
+		rpcPath = "/__oumv/rpc"
+	}
+	if strings.HasSuffix(base, rpcPath) {
+		return base
+	}
+	return base + rpcPath
 }
 
 // DescriptorPath returns ~/.tokensafe/runtimes/<sha256(realpath(workspace))[:16]>.json

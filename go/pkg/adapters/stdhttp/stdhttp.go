@@ -19,9 +19,10 @@ import (
 // registers routes in the OUMV L1 Surface catalog.
 type ServeMux struct {
 	*http.ServeMux
-	runtime *oumv.Runtime
-	routes  []string
-	mu      sync.RWMutex
+	runtime   *oumv.Runtime
+	routes    []string
+	mu        sync.RWMutex
+	publicURL string
 }
 
 // NewServeMux wraps or creates a ServeMux with OUMV auto-introspection enabled.
@@ -39,6 +40,13 @@ func (m *ServeMux) SetDB(sqlDB *sql.DB) {
 	if m.runtime != nil && sqlDB != nil {
 		m.runtime.SetDBSandbox(db.NewSandbox(sqlDB))
 	}
+}
+
+// SetPublicURL names the origin the app serves (e.g. "http://127.0.0.1:8080"),
+// so Mount can write the §9.2 discovery descriptor. TOKENSAFE_OUMV_APP_URL is the
+// fallback; without either, the mounted runtime is discoverable only by port scan.
+func (m *ServeMux) SetPublicURL(url string) {
+	m.publicURL = strings.TrimSpace(url)
 }
 
 // Handle registers the handler for the given pattern and exposes it to OUMV.
@@ -103,6 +111,10 @@ func (m *ServeMux) Mount(rpcPath string) {
 	m.runtime.SetHandler(m)
 	// Advertise exactly the transports mounted above (spec §2.3/§2.4).
 	m.runtime.SetTransports("http", "sse", "ws")
+	// §9.2: only a known origin is written, never a request Host.
+	if base := oumv.DescriptorBaseURL(m.publicURL); base != "" {
+		_, _ = m.runtime.WriteDescriptor(oumv.DescriptorURL(base, rpcPath))
+	}
 }
 
 // ServeHTTP dispatches with request tracing so Understand(causality) gets

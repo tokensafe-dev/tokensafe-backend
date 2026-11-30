@@ -139,19 +139,19 @@ async def test_verify_sandbox_reports_verified_rollback():
         assert conn.execute(text("SELECT name FROM items WHERE id = 1")).scalar_one() == "a"
 
 
-async def test_verify_sandbox_without_engine_is_not_applicable():
+async def test_verify_sandbox_without_engine_is_rejected():
+    """§4.5: sandbox=rollback without the advertised capability is -32006."""
     runtime = OUMVRuntime()
 
     async def execute(path, method, body=None, headers=None, query_params=None, dry_run=True):
         return {"ok": True}, 200
 
     runtime.set_action_executor(execute)
-    result = await runtime.handle_oumv_verify(target="POST /api/items", sandbox={"mode": "rollback"})
+    with pytest.raises(OumvError) as exc:
+        await runtime.handle_oumv_verify(target="POST /api/items", sandbox={"mode": "rollback"})
 
-    assert result["rolledBack"] is False
-    assert result["rollbackStatus"] == "not_applicable"
-    assert "dbDiff" not in result
-    assert "persistent database state" in result["scope"]["notExecuted"]
+    assert exc.value.code == -32006
+    assert exc.value.data["reason"] == "capability_not_advertised"
 
 
 async def test_verify_sandbox_multistep_shares_one_window_and_reports_failure():

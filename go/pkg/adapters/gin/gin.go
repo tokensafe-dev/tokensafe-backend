@@ -19,6 +19,11 @@ type Options struct {
 	// DB, when set, wires the database/sql rollback sandbox (spec §4 verify.sandbox
 	// and §14.2 oumv/query) — the explicit equivalent of the .NET AddDbContext scan.
 	DB *sql.DB
+	// PublicURL, when set, makes Mount write the §9.2 discovery descriptor for the
+	// origin the app actually serves (e.g. "http://127.0.0.1:8080"). A mounted
+	// runtime cannot recover the listen address itself; TOKENSAFE_OUMV_APP_URL is
+	// the environment fallback, and AutoMountAndServe reads the bound port instead.
+	PublicURL string
 }
 
 // Mount auto-discovers all routes in the Gin engine and mounts the OUMV JSON-RPC endpoint if enabled.
@@ -107,15 +112,25 @@ func Mount(r *gin.Engine, rt *oumv.Runtime, opts ...Options) {
 	r.POST(rpcPath, gin.WrapH(handler))
 	r.OPTIONS(rpcPath, gin.WrapH(handler))
 	rt.SetTransports("http", "sse", "ws")
+
+	// §9.2: a mounted runtime writes the descriptor only when the origin is known,
+	// and never guesses it from a request Host (the file carries the session token).
+	if len(opts) > 0 {
+		if base := oumv.DescriptorBaseURL(opts[0].PublicURL); base != "" {
+			_, _ = rt.WriteDescriptor(oumv.DescriptorURL(base, rpcPath))
+		}
+	} else if base := oumv.DescriptorBaseURL(""); base != "" {
+		_, _ = rt.WriteDescriptor(oumv.DescriptorURL(base, rpcPath))
+	}
 }
 
 // AutoMount creates a development runtime rooted at the current working directory
 // and mounts it on the engine — the one-call integration used by `tokensafe inject`
 // and by generated projects. Production still fails closed: the resolved runtime
 // config disables the transport outside development.
-func AutoMount(r *gin.Engine) *oumv.Runtime {
+func AutoMount(r *gin.Engine, opts ...Options) *oumv.Runtime {
 	rt := oumv.NewRuntime(oumv.Config{Runtime: oumv.DefaultDevelopmentRuntimeConfig()})
-	Mount(r, rt)
+	Mount(r, rt, opts...)
 	return rt
 }
 

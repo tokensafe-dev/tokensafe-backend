@@ -29,7 +29,7 @@
 ## Certification (spec §10)
 
 <!-- certification:start -->
-**14 adapters certified at Level 3** — 49 language-neutral cases (`fixtureVersion` 19) over the transport an agent actually uses. Generated from `certification/*.json` by `scripts/render_certification.py`; CI fails when this block no longer matches the reports.
+**14 adapters certified at Level 3** — 50 language-neutral cases (`fixtureVersion` 20) over the transport an agent actually uses. Generated from `certification/*.json` by `scripts/render_certification.py`; CI fails when this block no longer matches the reports.
 
 | Adapter | Framework | Transport exercised | Level | Cases | Report |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -38,11 +38,11 @@
 | `go-chi` | chi | HTTP `POST /__oumv/rpc` | **3** | 50/50 | [certification/go-chi.json](certification/go-chi.json) |
 | `go-gin` | Gin | HTTP `POST /__oumv/rpc` | **3** | 50/50 | [certification/go-gin.json](certification/go-gin.json) |
 | `go-stdhttp` | net/http | HTTP `POST /__oumv/rpc` | **3** | 50/50 | [certification/go-stdhttp.json](certification/go-stdhttp.json) |
-| `java-spring` | Spring Boot | JDK `POST /__oumv/rpc` + stdio | **3** | 49/49 | [certification/java-spring.json](certification/java-spring.json) |
+| `java-spring` | Spring Boot | JDK `POST /__oumv/rpc` + stdio | **3** | 50/50 | [certification/java-spring.json](certification/java-spring.json) |
 | `next-app-router` | Next.js App Router | Web `Request`/`Response` `POST /__oumv/rpc` | **3** | 53/53 | [certification/next-app-router.json](certification/next-app-router.json) |
 | `node-express` | Express | Node `POST /__oumv/rpc` | **3** | 50/50 | [certification/node-express.json](certification/node-express.json) |
 | `node-fastify` | Fastify | Node `POST /__oumv/rpc` | **3** | 50/50 | [certification/node-fastify.json](certification/node-fastify.json) |
-| `php-laravel` | Laravel / Symfony | PHP `POST /__oumv/rpc` + stdio | **3** | 49/49 | [certification/php-laravel.json](certification/php-laravel.json) |
+| `php-laravel` | Laravel / Symfony | PHP `POST /__oumv/rpc` + stdio | **3** | 50/50 | [certification/php-laravel.json](certification/php-laravel.json) |
 | `python-django` | Django (WSGI) | WSGI `POST /__oumv/rpc` | **3** | 50/50 | [certification/python-django.json](certification/python-django.json) |
 | `python-fastapi` | FastAPI | ASGI `POST /__oumv/rpc` | **3** | 50/50 | [certification/python-fastapi.json](certification/python-fastapi.json) |
 | `python-flask` | Flask (WSGI) | WSGI `POST /__oumv/rpc` | **3** | 50/50 | [certification/python-flask.json](certification/python-flask.json) |

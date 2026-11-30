@@ -150,7 +150,7 @@ async def test_read_only_conformance_certification(tmp_path):
 
 def test_fixture_file_has_level_tagged_v6_shape():
     data = json.loads(FIXTURES.read_text(encoding="utf-8"))
-    assert data["fixtureVersion"] == 19
+    assert data["fixtureVersion"] == 20
     assert data["protocolVersion"] == "1.8.0"
     assert sorted(data["levelDefinitions"]) == ["1", "2", "3"]
     # Push cases belong to transport certificates; the native runners assert the
@@ -159,6 +159,12 @@ def test_fixture_file_has_level_tagged_v6_shape():
     # Capability and session cases are gated on the handshake claim.
     assert all(case.get("requiresCapability") for case in data.get("capabilityCases", []))
     assert all(case.get("requiresCapability") for case in data.get("sessionCases", []))
+    # v20: the negative contract — a parameter whose capability is NOT advertised
+    # is refused with -32006/capability_not_advertised, never executed.
+    absence = data.get("absenceCases", [])
+    assert absence and all(case.get("absentCapability") for case in absence)
+    assert all(case["expectError"]["code"] == -32006 for case in absence)
+    assert all(case["expectError"]["data"]["reason"] == "capability_not_advertised" for case in absence)
     # v12: the §4.1 result-versioning cases are gated by minWireVersion, not a capability.
     etag_cases = [case for case in data["cases"] if case.get("minWireVersion")]
     assert {case["minWireVersion"] for case in etag_cases} == {"1.6.0"}

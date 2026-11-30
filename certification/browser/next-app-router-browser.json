@@ -1,10 +1,10 @@
 {
   "adapterName": "next-app-router-browser",
   "framework": "nextjs",
-  "specVersion": "1.6.0",
-  "fixtureVersion": 15,
-  "total": 48,
-  "passed": 48,
+  "specVersion": "1.8.0",
+  "fixtureVersion": 20,
+  "total": 51,
+  "passed": 51,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -235,8 +235,23 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-inline-verify",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "sandbox-unadvertised-is-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "rate-limited-answers-retry-after",
+      "level": 1,
       "status": "passed"
     },
     {
@@ -255,7 +270,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-28T14:25:30.306Z",
+  "generatedAt": "2026-11-30T00:37:55.145Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

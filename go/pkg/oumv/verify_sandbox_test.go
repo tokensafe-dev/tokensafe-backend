@@ -128,8 +128,11 @@ func TestVerifySandboxUnavailableWithoutSandbox(t *testing.T) {
 		Target:  "GET /api/items",
 		Sandbox: &protocol.VerifySandbox{Mode: "rollback"},
 	})
-	if oumvErr == nil || oumvErr.Code != protocol.ErrRuntimeUnavailable {
-		t.Fatalf("want -32008 without a sandbox, got %+v", oumvErr)
+	if oumvErr == nil || oumvErr.Code != protocol.ErrUnsupportedCapability {
+		t.Fatalf("want -32006 without a sandbox, got %+v", oumvErr)
+	}
+	if data, _ := oumvErr.Data.(map[string]string); data["reason"] != "capability_not_advertised" {
+		t.Fatalf("want reason capability_not_advertised, got %+v", oumvErr.Data)
 	}
 	_, unknown := rt.Verify(context.Background(), &protocol.VerifyParams{
 		Target:  "GET /api/items",

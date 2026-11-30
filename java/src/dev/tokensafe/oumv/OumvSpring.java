@@ -4425,6 +4425,18 @@ public final class OumvSpring {
             if (blank(target)) {
                 throw RpcException.invalidParams("target_required", "target is required for oumv/verify");
             }
+            // §4.5: verify.sandboxRollback is never advertised by this sidecar (it does
+            // not own the application's database session), so the parameter is refused
+            // instead of silently running an unsandboxed verify.
+            Object rawSandbox = params.get("sandbox");
+            if (rawSandbox instanceof Map) {
+                Object sandboxMode = ((Map<?, ?>) rawSandbox).get("mode");
+                if (sandboxMode instanceof String && !blank((String) sandboxMode)) {
+                    throw RpcException.unsupported(
+                            "capability_not_advertised",
+                            "sandbox=rollback requires verify.sandboxRollback, which this runtime does not advertise");
+                }
+            }
             Object rawSteps = params.get("steps");
             if (rawSteps instanceof List && !((List<?>) rawSteps).isEmpty()) {
                 List<?> steps = (List<?>) rawSteps;

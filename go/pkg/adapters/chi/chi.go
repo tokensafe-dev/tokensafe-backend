@@ -20,6 +20,9 @@ type Options struct {
 	// DB, when set, wires the database/sql rollback sandbox (spec §4 verify.sandbox
 	// and §14.2 oumv/query).
 	DB *sql.DB
+	// PublicURL, when set, makes Mount write the §9.2 discovery descriptor for the
+	// origin the app actually serves; TOKENSAFE_OUMV_APP_URL is the fallback.
+	PublicURL string
 }
 
 // Mount auto-discovers all routes in the Chi router and mounts the OUMV JSON-RPC endpoint if enabled.
@@ -100,14 +103,24 @@ func Mount(r chi.Router, rt *oumv.Runtime, opts ...Options) error {
 	})
 	rt.SetTransports("http", "sse", "ws")
 
+	// §9.2: only a known origin is written; a mounted runtime cannot recover the
+	// listen address itself and must not trust a request Host for it.
+	if len(opts) > 0 {
+		if base := oumv.DescriptorBaseURL(opts[0].PublicURL); base != "" {
+			_, _ = rt.WriteDescriptor(oumv.DescriptorURL(base, rpcPath))
+		}
+	} else if base := oumv.DescriptorBaseURL(""); base != "" {
+		_, _ = rt.WriteDescriptor(oumv.DescriptorURL(base, rpcPath))
+	}
+
 	return nil
 }
 
 // AutoMount creates a development runtime rooted at the current working directory
 // and mounts it on the router. See gin.AutoMount for the fail-closed semantics.
-func AutoMount(r chi.Router) (*oumv.Runtime, error) {
+func AutoMount(r chi.Router, opts ...Options) (*oumv.Runtime, error) {
 	rt := oumv.NewRuntime(oumv.Config{Runtime: oumv.DefaultDevelopmentRuntimeConfig()})
-	if err := Mount(r, rt); err != nil {
+	if err := Mount(r, rt, opts...); err != nil {
 		return nil, err
 	}
 	return rt, nil

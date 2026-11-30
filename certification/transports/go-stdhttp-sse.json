@@ -2,7 +2,7 @@
   "adapterName": "go-stdhttp-sse",
   "framework": "net/http",
   "specVersion": "1.8.0",
-  "fixtureVersion": 19,
+  "fixtureVersion": 20,
   "total": 54,
   "passed": 54,
   "failed": 0,
@@ -285,7 +285,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-29T13:22:36.087Z",
+  "generatedAt": "2026-11-30T00:35:23.033Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

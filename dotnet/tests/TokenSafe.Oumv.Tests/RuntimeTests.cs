@@ -111,6 +111,19 @@ public sealed class RuntimeTests : IDisposable
         Assert.NotEqual(-32601, ErrorCode(source));
     }
 
+    /// <summary>Spec §4.5: no advertised sandbox means -32006, never an unsandboxed verify.</summary>
+    [Fact]
+    public async Task Sandbox_request_without_an_advertised_capability_is_refused()
+    {
+        var response = await Call("oumv/verify", new JsonObject
+        {
+            ["target"] = "GET /api/items",
+            ["sandbox"] = new JsonObject { ["mode"] = "rollback" },
+        });
+        Assert.Equal(-32006, ErrorCode(response));
+        Assert.Equal("capability_not_advertised", response?["error"]?["data"]?["reason"]?.GetValue<string>());
+    }
+
     [Fact]
     public async Task Observe_and_understand_honour_the_ifVersion_freshness_handshake()
     {

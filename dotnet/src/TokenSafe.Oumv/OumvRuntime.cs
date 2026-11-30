@@ -1142,7 +1142,7 @@ public sealed class OumvRuntime
         var sandboxRequested = parameters["sandbox"] is JsonObject sandbox && OumvJson.Str(sandbox["mode"]) == "rollback";
         if (sandboxRequested && !_sandbox.HasEngine)
             throw OumvException.Unsupported("UNSUPPORTED_CAPABILITY: verify.sandboxRollback is not available in this app",
-                new Dictionary<string, object?> { ["reason"] = "sandbox_unavailable" });
+                new Dictionary<string, object?> { ["reason"] = "capability_not_advertised" });
 
         var steps = parameters["steps"] as JsonArray;
         var headers = ReadHeaders(parameters["headers"]);

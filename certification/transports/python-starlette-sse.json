@@ -2,7 +2,7 @@
   "adapterName": "python-starlette-sse",
   "framework": "starlette",
   "specVersion": "1.8.0",
-  "fixtureVersion": 19,
+  "fixtureVersion": 20,
   "total": 54,
   "passed": 54,
   "failed": 0,
@@ -285,7 +285,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-29T16:33:57.920Z",
+  "generatedAt": "2026-11-30T00:34:55.156Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

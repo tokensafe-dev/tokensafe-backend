@@ -5,10 +5,13 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 
 namespace TokenSafe.Oumv;
 
@@ -61,7 +64,77 @@ public static class OumvApplicationBuilderExtensions
     public static IApplicationBuilder UseTokensafe(this IApplicationBuilder app)
     {
         var runtime = app.ApplicationServices.GetService<OumvRuntime>() ?? BuildDefault(app);
+        var options = runtime.Options;
+        if (options.EnableDescriptor)
+        {
+            var lifetime = app.ApplicationServices.GetService<IHostApplicationLifetime>();
+            if (lifetime is not null)
+            {
+                // Addresses are only final after the server binds, so the descriptor is
+                // written from ApplicationStarted, not from UseTokensafe() itself.
+                string? written = null;
+                lifetime.ApplicationStarted.Register(() =>
+                {
+                    try
+                    {
+                        var url = ResolveDescriptorUrl(app.ApplicationServices, options);
+                        if (url is not null)
+                        {
+                            written = OumvDescriptorRegistry.Write(
+                                runtime.Editor.Root, options, url, options.DescriptorHome);
+                        }
+                    }
+                    catch
+                    {
+                        // Discovery is best-effort: a read-only home must not stop the server.
+                    }
+                });
+                lifetime.ApplicationStopping.Register(() =>
+                {
+                    if (written is null) return;
+                    try { OumvDescriptorRegistry.Delete(runtime.Editor.Root, options.DescriptorHome); }
+                    catch { /* shutdown must not throw */ }
+                });
+            }
+        }
         return app.UseMiddleware<OumvMiddleware>(runtime);
+    }
+
+    /// <summary>
+    /// Spec §9.2: the descriptor URL comes from the address Kestrel actually bound
+    /// (wildcard hosts normalize to 127.0.0.1). Request headers are never consulted —
+    /// the file carries the session token, so a spoofed Host must not steer it.
+    /// </summary>
+    private static string? ResolveDescriptorUrl(IServiceProvider services, OumvOptions options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.PublicUrl)) return options.PublicUrl;
+        var server = services.GetService<IServer>();
+        var addresses = server?.Features.Get<IServerAddressesFeature>()?.Addresses;
+        var address = addresses?.FirstOrDefault(
+            candidate => candidate.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                      || candidate.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+        if (address is null) return null;
+        UriBuilder builder;
+        try { builder = new UriBuilder(address); }
+        catch (UriFormatException) { return null; }
+        var host = builder.Host;
+        if (host is "0.0.0.0" or "::" or "[::]" or "+" or "*" or "")
+        {
+            builder.Host = "127.0.0.1";
+        }
+        else if (!IsLoopbackHost(host) && string.IsNullOrEmpty(options.AuthToken))
+        {
+            return null;
+        }
+        return builder.Uri.ToString().TrimEnd('/') + "/" + options.RpcPath.TrimStart('/');
+    }
+
+    private static bool IsLoopbackHost(string host)
+    {
+        var bare = host.Trim('[', ']');
+        return bare.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || bare == "127.0.0.1"
+            || bare == "::1";
     }
 
     /// <summary>`UseTokensafe()` without `AddTokensafe()`: every option falls back to a default.</summary>

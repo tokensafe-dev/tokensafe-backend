@@ -1861,9 +1861,12 @@ func (r *Runtime) Verify(ctx context.Context, params *protocol.VerifyParams) (*p
 		sandbox := r.dbSandbox
 		r.mu.RUnlock()
 		if sandbox == nil {
+			// §4.5: a runtime that does not advertise verify.sandboxRollback refuses
+			// the parameter instead of running a verify that proves nothing.
 			return nil, &protocol.OumvError{
-				Code:    protocol.ErrRuntimeUnavailable,
-				Message: "RUNTIME_UNAVAILABLE: sandbox=rollback requested but no database sandbox is configured",
+				Code:    protocol.ErrUnsupportedCapability,
+				Message: "UNSUPPORTED_CAPABILITY: sandbox=rollback requires verify.sandboxRollback, which this runtime does not advertise",
+				Data:    map[string]string{"reason": "capability_not_advertised"},
 			}
 		}
 

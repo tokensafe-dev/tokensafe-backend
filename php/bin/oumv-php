@@ -2941,6 +2941,17 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
     $steps = $params['steps'] ?? null;
     $dispatched = false;
 
+    // §4.5: this sidecar never advertises verify.sandboxRollback (it does not own
+    // the application's database session), so the parameter is refused up front.
+    $sandbox = $params['sandbox'] ?? null;
+    if (is_array($sandbox) && trim((string) ($sandbox['mode'] ?? '')) !== '') {
+        throw new OumvError(
+            -32006,
+            'UNSUPPORTED_CAPABILITY: sandbox=rollback requires verify.sandboxRollback, which this runtime does not advertise',
+            ['reason' => 'capability_not_advertised']
+        );
+    }
+
     if (is_array($steps) && $steps !== []) {
         $results = [];
         $total = 0.0;

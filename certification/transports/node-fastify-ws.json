@@ -2,7 +2,7 @@
   "adapterName": "node-fastify-ws",
   "framework": "fastify",
   "specVersion": "1.8.0",
-  "fixtureVersion": 19,
+  "fixtureVersion": 20,
   "total": 49,
   "passed": 49,
   "failed": 0,
@@ -260,7 +260,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-29T16:33:00.450Z",
+  "generatedAt": "2026-11-30T00:35:53.105Z",
   "environment": {
     "transport": "ws",
     "node": "v24.14.0"
