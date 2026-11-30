@@ -152,8 +152,8 @@ public final class Selftest {
                 "without --app-url the handshake does not claim causality");
         checkEquals(deep(handshakeResult, "capabilities", "mutate", "inlineVerify"), Boolean.TRUE,
                 "the handshake advertises mutate.inlineVerify (wire 1.7.0)");
-        checkEquals(deep(handshakeResult, "capabilities", "verify", "sandboxRollback"), null,
-                "the sidecar does not advertise verify.sandboxRollback");
+        checkEquals(deep(handshakeResult, "capabilities", "verify", "sandboxRollback"), true,
+                "the sidecar advertises verify.sandboxRollback through the app filter");
 
         // ---- observe L0/L1 ---------------------------------------------
         Map<String, Object> l0 = result(client.call("oumv/observe", OumvSpring.map("level", "L0")), "observe L0");
@@ -461,12 +461,12 @@ public final class Selftest {
                 && !((List<?>) deep(verify, "scope", "notExecuted")).isEmpty(), "verify states scope.notExecuted");
         checkEquals(deep(verify, "diff", "dispatch"), "none", "verify never claims a dispatch it did not perform");
 
-        Map<String, Object> sandboxRefused = client.call("oumv/verify",
+        Map<String, Object> sandboxVerify = client.call("oumv/verify",
                 OumvSpring.map("target", "GET /api/products", "sandbox", OumvSpring.map("mode", "rollback")));
-        expectError(sandboxRefused, -32006, "an unadvertised sandbox is refused with -32006");
-        Map<String, Object> sandboxError = asObject(sandboxRefused.get("error"));
-        checkEquals(deep(sandboxError, "data", "reason"), "capability_not_advertised",
-                "the sandbox refusal carries data.reason=capability_not_advertised");
+        checkEquals(deep(sandboxVerify, "result", "rollbackStatus"), "unverified",
+                "a sandbox verify without the app filter reports unverified, not a fake rollback");
+        checkEquals(deep(sandboxVerify, "result", "rolledBack"), false,
+                "no observed rollback means rolledBack=false");
 
         Map<String, Object> steps = result(client.call("oumv/verify",
                 OumvSpring.map("target", "GET /api/products",

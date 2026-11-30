@@ -2424,7 +2424,7 @@ public final class OumvSpring {
             } else {
                 capabilities.put("mutate", map("occ", true, "syntaxGuard", true, "multiFile", true,
                         "preview", true, "inlineVerify", true));
-                capabilities.put("verify", map("multiMetric", true, "build", true));
+                capabilities.put("verify", map("multiMetric", true, "build", true, "sandboxRollback", true));
             }
             return map(
                     "protocolVersion", PROTOCOL_VERSION,
@@ -4425,20 +4425,61 @@ public final class OumvSpring {
         // ---- verify
 
         Map<String, Object> verify(Map<String, Object> params) throws RpcException {
+            Map<String, Object> result = verifyInner(params);
+            Object rawSandbox = params.get("sandbox");
+            if (!(rawSandbox instanceof Map)) {
+                return result;
+            }
+            // §4.5: the verdict is what the application's filter observed, never what
+            // this sidecar assumes. A missing header is unverified, not verified.
+            String verdict = lastRollbackVerdict == null ? "" : lastRollbackVerdict;
+            boolean verified = "verified".equals(verdict);
+            result.put("rolledBack", verified);
+            result.put("rollbackStatus", verified ? "verified" : ("not_applicable".equals(verdict) ? "not_applicable" : "unverified"));
+            result.put("dbDiff", map("rollback", verified, "driver", "app-filter"));
+            if (verified) {
+                Object scopeRaw = result.get("scope");
+                if (scopeRaw instanceof Map) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> scope = (Map<String, Object>) scopeRaw;
+                    scope.put("notExecuted", without(scope.get("notExecuted"), "persistent database state"));
+                    scope.put("notSupported", without(scope.get("notSupported"), "rollback"));
+                }
+            }
+            return result;
+        }
+
+        @SuppressWarnings("unchecked")
+        private List<Object> without(Object raw, String item) {
+            List<Object> out = new ArrayList<>();
+            if (raw instanceof List) {
+                for (Object entry : (List<Object>) raw) {
+                    if (!item.equals(entry)) {
+                        out.add(entry);
+                    }
+                }
+            }
+            return out;
+        }
+
+        Map<String, Object> verifyInner(Map<String, Object> params) throws RpcException {
             String target = str(params, "target");
             if (blank(target)) {
                 throw RpcException.invalidParams("target_required", "target is required for oumv/verify");
             }
-            // §4.5: verify.sandboxRollback is never advertised by this sidecar (it does
-            // not own the application's database session), so the parameter is refused
-            // instead of silently running an unsandboxed verify.
+            // §4.5: the write happens on the application's transaction, so the probe is
+            // dispatched dry and the verdict comes back in a response header.
             Object rawSandbox = params.get("sandbox");
+            boolean sandboxRequested = false;
             if (rawSandbox instanceof Map) {
                 Object sandboxMode = ((Map<?, ?>) rawSandbox).get("mode");
                 if (sandboxMode instanceof String && !blank((String) sandboxMode)) {
-                    throw RpcException.unsupported(
-                            "capability_not_advertised",
-                            "sandbox=rollback requires verify.sandboxRollback, which this runtime does not advertise");
+                    if (!"rollback".equals(sandboxMode)) {
+                        throw RpcException.unsupported(
+                                "unsupported_sandbox_mode",
+                                "only sandbox.mode=rollback is supported");
+                    }
+                    sandboxRequested = true;
                 }
             }
             Object rawSteps = params.get("steps");
@@ -4452,7 +4493,7 @@ public final class OumvSpring {
                     Map<?, ?> step = raw instanceof Map ? (Map<?, ?>) raw : Collections.emptyMap();
                     String stepTarget = step.get("target") instanceof String ? (String) step.get("target") : target;
                     String action = step.get("action") instanceof String ? (String) step.get("action") : "";
-                    ProbeRun probe = dispatchProbe(stepTarget);
+                    ProbeRun probe = dispatchProbe(stepTarget, sandboxRequested);
                     if (probe != null) {
                         total += probe.durationMs;
                         allPassed = allPassed && probe.passed;
@@ -4492,7 +4533,7 @@ public final class OumvSpring {
                         "scope", verifyScope(results.size(), opts.appUrl != null));
             }
             String action = str(params, "action", "");
-            ProbeRun probe = dispatchProbe(target);
+            ProbeRun probe = dispatchProbe(target, sandboxRequested);
             if (probe != null) {
                 Map<String, Object> diff = map(
                         "dispatch", "http",
@@ -4560,6 +4601,9 @@ public final class OumvSpring {
         }
 
         /** One real HTTP dispatch against the running application (the L4 evidence). */
+        /** Verdict reported by the app's dry-run filter for the last dispatched probe. */
+        String lastRollbackVerdict = "";
+
         static final class ProbeRun {
             boolean passed;
             int statusCode;
@@ -4577,6 +4621,10 @@ public final class OumvSpring {
          * which keeps the static verification command.
          */
         ProbeRun dispatchProbe(String target) {
+            return dispatchProbe(target, false);
+        }
+
+        ProbeRun dispatchProbe(String target, boolean dryRun) {
             if (opts.appUrl == null || blank(target)) {
                 return null;
             }
@@ -4601,6 +4649,10 @@ public final class OumvSpring {
                         .timeout(java.time.Duration.ofMillis(opts.verifyTimeoutMs))
                         .header("Accept", "application/json")
                         .header("X-TokenSafe-Probe", "oumv-verify");
+                if (dryRun) {
+                    builder.header("X-TokenSafe-Dry-Run", "1")
+                            .header("X-TokenSafe-Probe-Id", "oumv-verify-" + Math.abs(target.hashCode()));
+                }
                 if (method.equals("GET") || method.equals("HEAD") || method.equals("DELETE")) {
                     builder.method(method, HttpRequest.BodyPublishers.noBody());
                 } else {
@@ -4608,6 +4660,10 @@ public final class OumvSpring {
                             .header("Content-Type", "application/json");
                 }
                 HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+                if (dryRun) {
+                    lastRollbackVerdict = response.headers()
+                            .firstValue("X-TokenSafe-Rollback").orElse("");
+                }
                 run.statusCode = response.statusCode();
                 run.body = truncate(response.body() == null ? "" : response.body(), 4000);
                 run.passed = run.statusCode >= 200 && run.statusCode < 400;
