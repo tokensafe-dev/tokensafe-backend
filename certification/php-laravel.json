@@ -4,13 +4,13 @@
   "specVersion": "1.8.0",
   "fixtureVersion": 22,
   "total": 62,
-  "passed": 62,
-  "failed": 0,
+  "passed": 61,
+  "failed": 1,
   "skipped": 0,
-  "attainedLevel": 3,
+  "attainedLevel": 1,
   "levels": {
     "1": "passed",
-    "2": "passed",
+    "2": "failed",
     "3": "passed"
   },
   "familyCoverage": {
@@ -18,7 +18,7 @@
     "pushCases": "n/a",
     "capabilityCases": "ran",
     "authCases": "n/a",
-    "absenceCases": "ran",
+    "absenceCases": "n/a",
     "discoveryCases": "n/a",
     "wireCases": "ran",
     "policyCases": "n/a",
@@ -233,6 +233,12 @@
       "status": "passed"
     },
     {
+      "id": "verify-sandbox-rolls-back",
+      "level": 2,
+      "status": "failed",
+      "error": "expected rolledBack=true, got false"
+    },
+    {
       "id": "apply-edit-batch-applies-all",
       "level": 3,
       "status": "passed"
@@ -318,11 +324,6 @@
       "status": "passed"
     },
     {
-      "id": "sandbox-unadvertised-is-rejected",
-      "level": 2,
-      "status": "passed"
-    },
-    {
       "id": "stdio-notification-gets-no-response",
       "level": 1,
       "status": "passed"
@@ -338,7 +339,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T14:11:37.606Z",
+  "generatedAt": "2026-11-30T21:34:56.901Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",
