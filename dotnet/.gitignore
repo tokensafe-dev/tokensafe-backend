@@ -4,3 +4,6 @@ dist/
 *.user
 *.nupkg
 *.snupkg
+
+# TokenSafe local cache & runtime metrics
+.tokensafe/
