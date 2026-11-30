@@ -118,7 +118,7 @@ async def test_stdio_conformance_certification(tmp_path):
 
     try:
         report = await conformance.run_conformance(
-            post, FIXTURES, markers, adapter_name="python-stdio", framework="python"
+            post, FIXTURES, markers, adapter_name="python-stdio", framework="python", transport="stdio"
         )
     finally:
         # A child that ignores SIGTERM (or is blocked in a C call) must not hang

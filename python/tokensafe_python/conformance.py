@@ -453,6 +453,77 @@ def _descriptor_evaluate(
     return ""
 
 
+def _raw_wire_request(url: str, headers: Dict[str, str], payload: bytes) -> Dict[str, Any]:
+    """Sends a raw request so an early 413 stays readable.
+
+    An oversized body is refused from its Content-Length before the server drains
+    it; urllib then raises EPIPE while still writing and loses the response. A raw
+    socket lets us stop writing and read the verdict anyway.
+    """
+    import socket as socket_module
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 80
+    path = parsed.path or "/"
+    lines = [f"POST {path} HTTP/1.1", f"Host: {host}:{port}", "Connection: close", "Expect: 100-continue"]
+    lines.extend(f"{key}: {value}" for key, value in headers.items())
+    lines.append(f"Content-Length: {len(payload)}")
+    head = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+    try:
+        with socket_module.create_connection((host, port), timeout=30) as sock:
+            sock.sendall(head)
+            # Give the server the chance to refuse from Content-Length before the
+            # body is written; only send it after 100 Continue (or if the server
+            # ignores the expectation and waits).
+            sock.settimeout(5)
+            received = b""
+            try:
+                while b"\r\n\r\n" not in received:
+                    chunk = sock.recv(65536)
+                    if not chunk:
+                        break
+                    received += chunk
+            except socket_module.timeout:
+                pass
+            head_bytes, _, pending = received.partition(b"\r\n\r\n")
+            if head_bytes.startswith(b"HTTP/1.1 100") or head_bytes.startswith(b"HTTP/1.0 100"):
+                try:
+                    sock.sendall(payload)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                head_bytes = b""
+            elif not head_bytes:
+                try:
+                    sock.sendall(payload)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            sock.settimeout(30)
+            data = head_bytes
+            if pending:
+                data += b"\r\n\r\n" + pending
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+    except OSError as exc:
+        return {"error": f"transport error: {exc}"}
+    head_bytes, _, body = data.partition(b"\r\n\r\n")
+    status_line = head_bytes.split(b"\r\n", 1)[0].decode("latin-1", "replace")
+    parts = status_line.split()
+    status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+    text = body.decode("utf-8", "replace").strip()
+    parsed_body: Any = None
+    if text:
+        try:
+            parsed_body = json.loads(text)
+        except ValueError:
+            return {"status": status, "text": text, "error": f"response is not JSON: {text[:80]}"}
+    return {"status": status, "text": text, "parsed": parsed_body}
+
+
 def _wire_request(case: Dict[str, Any], wire: Dict[str, Any]) -> Dict[str, Any]:
     """Sends one raw frame; returns {status, text, parsed, error}."""
     payload = str(case.get("rawBody") or "")
@@ -463,6 +534,8 @@ def _wire_request(case: Dict[str, Any], wire: Dict[str, Any]) -> Dict[str, Any]:
     headers.update({str(k): str(v) for k, v in (case.get("headers") or {}).items()})
     if wire.get("token"):
         headers["X-OUMV-Session-Token"] = str(wire["token"])
+    if size > 0:
+        return _raw_wire_request(str(wire["url"]), headers, payload.encode("utf-8"))
     request = urlrequest.Request(
         str(wire["url"]), data=payload.encode("utf-8"), headers=headers, method="POST"
     )
@@ -547,6 +620,96 @@ async def _run_wire_case(
     return ""
 
 
+FAMILIES = (
+    "cases",
+    "pushCases",
+    "capabilityCases",
+    "authCases",
+    "absenceCases",
+    "discoveryCases",
+    "wireCases",
+    "policyCases",
+    "browserCases",
+    "sessionCases",
+)
+
+
+def _family_coverage(
+    spec: Dict[str, Any],
+    results: List[Dict[str, Any]],
+    *,
+    transport: str,
+    capabilities: Dict[str, Any],
+    policy: bool,
+    discovery: Optional[Dict[str, Any]],
+    wire: Optional[Dict[str, Any]],
+) -> tuple[Dict[str, str], List[Dict[str, str]]]:
+    """Records why a fixture family produced no case (spec §10.3, revision v1.20).
+
+    ``n/a`` means the family does not apply to this run; ``notRun`` means it was
+    applicable but never executed, and carries the reason. A report with a
+    ``notRun`` entry is incomplete and must not satisfy a claim gate.
+    """
+    owners: Dict[str, str] = {}
+    for family in FAMILIES:
+        for case in spec.get(family) or []:
+            case_id = case.get("id")
+            if isinstance(case_id, str):
+                owners[case_id] = family
+
+    ran = {owners[result["id"]] for result in results if result.get("id") in owners}
+    coverage: Dict[str, str] = {}
+    not_run: List[Dict[str, str]] = []
+    for family in FAMILIES:
+        if not spec.get(family):
+            continue
+        if family in ran:
+            coverage[family] = "ran"
+            continue
+        reason = _not_run_reason(
+            family,
+            transport=transport,
+            capabilities=capabilities,
+            policy=policy,
+            discovery=discovery,
+            wire=wire,
+        )
+        if reason:
+            coverage[family] = "notRun"
+            not_run.append({"family": family, "reason": reason})
+        else:
+            coverage[family] = "n/a"
+    return coverage, not_run
+
+
+def _not_run_reason(
+    family: str,
+    *,
+    transport: str,
+    capabilities: Dict[str, Any],
+    policy: bool,
+    discovery: Optional[Dict[str, Any]],
+    wire: Optional[Dict[str, Any]],
+) -> Optional[str]:
+    if family == "cases":
+        return "the ordered case family produced no result"
+    if family in ("capabilityCases", "sessionCases", "absenceCases"):
+        return None if capabilities else "the runner had no handshake capabilities"
+    if family == "discoveryCases":
+        if transport == "stdio":
+            return None
+        return None if discovery else "no discovery probe was supplied"
+    if family == "wireCases":
+        if transport != "http":
+            return None
+        return None if wire else "no HTTP wire probe was supplied"
+    if family == "policyCases":
+        if policy and not capabilities:
+            return "policy cases need handshake capabilities"
+        return None
+    return None
+
+
 async def run_conformance(
     post: Callable[[str, Dict[str, Any]], Awaitable[Dict[str, Any]]],
     spec_path: str | Path,
@@ -558,6 +721,7 @@ async def run_conformance(
     profile: Optional[str] = None,
     discovery: Optional[Dict[str, Any]] = None,
     wire: Optional[Dict[str, Any]] = None,
+    transport: str = "http",
 ) -> Dict[str, Any]:
     """Runs every fixture case through ``post`` and returns a certification report.
 
@@ -743,6 +907,16 @@ async def run_conformance(
         results.append(outcome)
 
     passed = sum(1 for r in results if r["status"] == "passed")
+    skipped = sum(1 for r in results if r["status"] == "skipped")
+    coverage, not_run = _family_coverage(
+        spec,
+        results,
+        transport=transport,
+        capabilities=capabilities,
+        policy=policy,
+        discovery=discovery,
+        wire=wire,
+    )
     return {
         "adapterName": adapter_name,
         "framework": framework,
@@ -750,7 +924,10 @@ async def run_conformance(
         "fixtureVersion": spec.get("fixtureVersion", 1),
         "total": len(results),
         "passed": passed,
-        "failed": len(results) - passed,
+        "failed": len(results) - passed - skipped,
+        "skipped": skipped,
+        "familyCoverage": coverage,
+        "notRun": not_run,
         "attainedLevel": attained_level(results),
         "levels": summarize_levels(results),
         "cases": results,

@@ -1,0 +1,35 @@
+{
+  "$comment": "Documented (report, family) pairs that an applicable run cannot exercise. A waiver needs a written reason of 20+ characters; a waiver whose family now runs is a hard failure in scripts/check_certification.py, so this list can only shrink.",
+  "waivers": [
+    {
+      "report": "transports/go-stdhttp-sse.json",
+      "family": "discoveryCases",
+      "reason": "The SSE transport certificate reuses the workspace registry already proven by go-stdhttp.json; the transport script does not seed a second home."
+    },
+    {
+      "report": "transports/go-stdhttp-ws.json",
+      "family": "discoveryCases",
+      "reason": "The WS transport certificate reuses the workspace registry already proven by go-stdhttp.json; the transport script does not seed a second home."
+    },
+    {
+      "report": "transports/node-express-sse.json",
+      "family": "discoveryCases",
+      "reason": "The SSE transport certificate reuses the workspace registry already proven by node-express.json; the transport script does not seed a second home."
+    },
+    {
+      "report": "transports/node-express-ws.json",
+      "family": "discoveryCases",
+      "reason": "The WS transport certificate reuses the workspace registry already proven by node-express.json; the transport script does not seed a second home."
+    },
+    {
+      "report": "transports/node-fastify-sse.json",
+      "family": "discoveryCases",
+      "reason": "The SSE transport certificate reuses the workspace registry already proven by node-fastify.json; the transport script does not seed a second home."
+    },
+    {
+      "report": "transports/node-fastify-ws.json",
+      "family": "discoveryCases",
+      "reason": "The WS transport certificate reuses the workspace registry already proven by node-fastify.json; the transport script does not seed a second home."
+    }
+  ]
+}

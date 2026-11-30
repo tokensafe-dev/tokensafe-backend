@@ -201,6 +201,14 @@ jobs:
           pnpm --filter @oumv/schema build
           pnpm --filter @oumv/conformance build
 
+      # The Go cert tests and the Python conformance tests read their committed
+      # copies instead of the checkout; a fixtures bump that misses one of them
+      # would certify an old suite against a new claim. Diff them, don't trust them.
+      - name: Vendored fixtures match the protocol checkout
+        run: |
+          diff -u vendor/oumv/fixtures/conformance-cases.json go/pkg/oumv/testdata/conformance-cases.json
+          diff -u vendor/oumv/fixtures/conformance-cases.json python/tests/conformance-cases.json
+
       - name: Install Node adapter dependencies
         working-directory: node
         run: |

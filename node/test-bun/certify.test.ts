@@ -12,6 +12,7 @@ import {
   FIXTURES_PATH,
   createWorkspace,
   hasConformanceRunner,
+  seedFrontendRegistry,
   writeReport,
   type Workspace,
 } from './helpers.js';
@@ -42,6 +43,7 @@ interface CertApp {
  */
 async function startCertApp(options: { queryDisabled?: boolean; readOnly?: boolean } = {}): Promise<CertApp> {
   const workspace = createWorkspace();
+  seedFrontendRegistry(workspace.dir, home);
   const db = new Database(':memory:');
   db.run('CREATE TABLE fixture (id INTEGER PRIMARY KEY)');
   const sandbox = {
@@ -121,6 +123,8 @@ describe('Elysia/Bun certificate', () => {
           environment: { transport: 'http', auth: 'required', runtime: `bun ${Bun.version}` },
           capabilities: (handshake.result as any)?.capabilities,
           negotiatedVersion: (handshake.result as any)?.protocolVersion,
+          profile: 'backend',
+          discovery: { workspace: live.workspace.dir, home, baseUrl: live.rpcUrl },
           auth: true,
         });
         if (report.failed > 0) console.log(report.cases.filter((entry: any) => entry.status !== 'passed'));
@@ -159,6 +163,8 @@ describe('Elysia/Bun certificate', () => {
             auth: true,
             capabilities: (handshake.result as any)?.capabilities,
             negotiatedVersion: (handshake.result as any)?.protocolVersion,
+          profile: 'backend',
+          discovery: { workspace: live.workspace.dir, home, baseUrl: live.rpcUrl },
             push: source,
             pushTimeoutMs: 5_000,
           });
@@ -196,6 +202,8 @@ describe('Elysia/Bun certificate', () => {
             environment: { transport: 'ws', runtime: `bun ${Bun.version}` },
             capabilities: (handshake.result as any)?.capabilities,
             negotiatedVersion: (handshake.result as any)?.protocolVersion,
+          profile: 'backend',
+          discovery: { workspace: live.workspace.dir, home, baseUrl: live.rpcUrl },
             push: transport,
             pushTimeoutMs: 5_000,
           });
@@ -231,6 +239,8 @@ describe('Elysia/Bun certificate', () => {
           environment: { transport: 'http', auth: 'required', readOnly: true, runtime: `bun ${Bun.version}` },
           capabilities: (handshake.result as any)?.capabilities,
           negotiatedVersion: (handshake.result as any)?.protocolVersion,
+          profile: 'backend',
+          discovery: { workspace: live.workspace.dir, home, baseUrl: live.rpcUrl },
           auth: true,
         });
         if (report.failed > 0) console.log(report.cases.filter((entry: any) => entry.status !== 'passed'));
@@ -257,6 +267,8 @@ describe('Elysia/Bun certificate', () => {
           negotiatedVersion: '1.6.0',
           auth: true,
           policy: true,
+          profile: 'backend',
+          discovery: { workspace: live.workspace.dir, home, baseUrl: live.rpcUrl },
           environment: { transport: 'http', policy: 'query_disabled', runtime: `bun ${Bun.version}` },
         });
         const policyCases = report.cases.filter((c: any) => c.id.startsWith('policy-')).map((c: any) => c.id);

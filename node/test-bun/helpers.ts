@@ -85,3 +85,24 @@ export function writeReport(name: string, report: unknown): void {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, JSON.stringify(report, null, 2) + '\n');
 }
+
+/** Seeds the §9.2 registry with the other profile before the runtime starts. */
+export function seedFrontendRegistry(workspaceDir: string, home: string): void {
+  const root = fs.realpathSync(workspaceDir);
+  const digest = crypto.createHash('sha256').update(root, 'utf-8').digest('hex').slice(0, 16);
+  const registryPath = path.join(home, 'runtimes', `${digest}.json`);
+  fs.mkdirSync(path.dirname(registryPath), { recursive: true });
+  const registry = {
+    workspaceRoot: root,
+    frontend: {
+      type: 'frontend',
+      name: 'conformance-frontend',
+      version: '0.0.0-conformance',
+      url: 'http://127.0.0.1:1/__oumv/rpc',
+      capabilities: { observeLevels: ['L0'], transports: ['http'] },
+    },
+    updatedAt: 0,
+  };
+  fs.writeFileSync(registryPath, JSON.stringify(registry, null, 2) + '\n', { mode: 0o600 });
+  fs.chmodSync(registryPath, 0o600);
+}

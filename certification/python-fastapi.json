@@ -3,9 +3,23 @@
   "framework": "fastapi",
   "specVersion": "1.8.0",
   "fixtureVersion": 21,
-  "total": 57,
-  "passed": 57,
+  "total": 65,
+  "passed": 65,
   "failed": 0,
+  "skipped": 0,
+  "familyCoverage": {
+    "cases": "ran",
+    "pushCases": "n/a",
+    "capabilityCases": "ran",
+    "authCases": "n/a",
+    "absenceCases": "ran",
+    "discoveryCases": "ran",
+    "wireCases": "ran",
+    "policyCases": "n/a",
+    "browserCases": "n/a",
+    "sessionCases": "ran"
+  },
+  "notRun": [],
   "attainedLevel": 3,
   "levels": {
     "1": "passed",
@@ -344,6 +358,54 @@
       "error": ""
     },
     {
+      "id": "sandbox-unadvertised-is-rejected",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "discovery-descriptor-registers-backend",
+      "level": 1,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "http-invalid-json-is-parse-error",
+      "level": 1,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "http-missing-method-is-invalid-request",
+      "level": 1,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "http-wrong-content-type-refused",
+      "level": 1,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "http-oversized-body-refused",
+      "level": 1,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "http-batch-answers-only-requests",
+      "level": 1,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "http-empty-batch-refused",
+      "level": 1,
+      "status": "passed",
+      "error": ""
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed",
@@ -356,5 +418,5 @@
       "error": ""
     }
   ],
-  "generatedAt": "2026-11-30T02:51:57Z"
+  "generatedAt": "2026-11-30T13:02:59Z"
 }

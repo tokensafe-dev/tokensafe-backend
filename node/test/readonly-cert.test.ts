@@ -12,6 +12,8 @@ import {
   FIXTURES_PATH,
   createWorkspace,
   hasConformanceRunner,
+  prepareDiscovery,
+  reservedPort,
   runFixtures,
 } from './helpers/workspace.js';
 
@@ -31,6 +33,7 @@ describe('read-only deployment certificates (§8.5)', () => {
     'certifies Express with no writing methods registered',
     async () => {
       const workspace = createWorkspace();
+      const discovery = prepareDiscovery(workspace.dir);
       const app = express();
       app.use(express.json());
       const runtime = createReadOnlyRuntime({ workspaceDir: workspace.dir });
@@ -38,23 +41,26 @@ describe('read-only deployment certificates (§8.5)', () => {
       app.get('/api/orders', (_request, response) => {
         response.json({ orders: [] });
       });
-      const adapter = mountTokensafe(app, { runtime });
       const server = app.listen(0, '127.0.0.1');
       await new Promise<void>((resolve) => server.once('listening', resolve));
       const port = (server.address() as AddressInfo).port;
+      const rpcUrl = `http://127.0.0.1:${port}/__oumv/rpc`;
+      const adapter = mountTokensafe(app, { runtime, publicUrl: rpcUrl });
       try {
         const { report } = await runFixtures(
-          `http://127.0.0.1:${port}/__oumv/rpc`,
+          rpcUrl,
           workspace.markers,
           'node-express',
           'express',
-          'node-express-readonly'
+          'node-express-readonly',
+          { workspace: workspace.dir, home: discovery.home, baseUrl: rpcUrl }
         );
         expect(report.failed).toBe(0);
         expect(report.cases.filter((entry: any) => entry.id.startsWith('read-only-'))).toHaveLength(6);
       } finally {
         await adapter.dispose();
         await new Promise<void>((resolve) => server.close(() => resolve()));
+        discovery.cleanup();
         workspace.cleanup();
       }
     },
@@ -65,25 +71,29 @@ describe('read-only deployment certificates (§8.5)', () => {
     'certifies Fastify with no writing methods registered',
     async () => {
       const workspace = createWorkspace();
+      const discovery = prepareDiscovery(workspace.dir);
       const app = Fastify({ logger: false });
       const runtime = createReadOnlyRuntime({ workspaceDir: workspace.dir });
-      const adapter = await registerTokensafe(app, { runtime });
+      const port = await reservedPort();
+      const rpcUrl = `http://127.0.0.1:${port}/__oumv/rpc`;
+      const adapter = await registerTokensafe(app, { runtime, publicUrl: rpcUrl });
       app.get('/api/orders', async () => ({ orders: [] }));
-      await app.listen({ port: 0, host: '127.0.0.1' });
-      const port = (app.server.address() as AddressInfo).port;
+      await app.listen({ port, host: '127.0.0.1' });
       try {
         const { report } = await runFixtures(
-          `http://127.0.0.1:${port}/__oumv/rpc`,
+          rpcUrl,
           workspace.markers,
           'node-fastify',
           'fastify',
-          'node-fastify-readonly'
+          'node-fastify-readonly',
+          { workspace: workspace.dir, home: discovery.home, baseUrl: rpcUrl }
         );
         expect(report.failed).toBe(0);
         expect(report.cases.filter((entry: any) => entry.id.startsWith('read-only-'))).toHaveLength(6);
       } finally {
         await adapter.dispose();
         await app.close();
+        discovery.cleanup();
         workspace.cleanup();
       }
     },
@@ -94,6 +104,7 @@ describe('read-only deployment certificates (§8.5)', () => {
     'certifies the Next.js Route Handlers with no writing methods registered',
     async () => {
       const workspace = createWorkspace();
+      const discovery = prepareDiscovery(workspace.dir);
       const routeDir = path.join(workspace.dir, 'app', 'api', 'orders');
       fs.mkdirSync(routeDir, { recursive: true });
       fs.writeFileSync(
@@ -102,7 +113,14 @@ describe('read-only deployment certificates (§8.5)', () => {
         'utf-8'
       );
       const runtime = createReadOnlyRuntime({ workspaceDir: workspace.dir });
-      const handlers = createNextRouteHandlers({ runtime, workspaceDir: workspace.dir, descriptor: false });
+      const port = await reservedPort();
+      const rpcUrl = `http://127.0.0.1:${port}/__oumv/rpc`;
+      const handlers = createNextRouteHandlers({
+        runtime,
+        workspaceDir: workspace.dir,
+        publicUrl: rpcUrl,
+        descriptor: true,
+      });
 
       const readBody = (request: IncomingMessage) =>
         new Promise<Buffer>((resolve) => {
@@ -129,8 +147,7 @@ describe('read-only deployment certificates (§8.5)', () => {
         }
         response.end();
       });
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-      const port = (server.address() as AddressInfo).port;
+      await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
       try {
         const { loadFixtures, runFixtureSuite, httpTransport } = require(CONFORMANCE_ENTRY);
         const transport = httpTransport({ url: `http://127.0.0.1:${port}/__oumv/rpc` });
@@ -146,6 +163,8 @@ describe('read-only deployment certificates (§8.5)', () => {
           environment: { transport: 'http', runtime: 'next-app-router-route-handler', readOnly: true, node: process.version },
           capabilities: (handshake.result as any)?.capabilities,
           negotiatedVersion: (handshake.result as any)?.protocolVersion,
+          profile: 'backend',
+          discovery: { workspace: workspace.dir, home: discovery.home, baseUrl: rpcUrl },
         });
         expect(report.failed).toBe(0);
         expect(report.cases.filter((entry: any) => entry.id.startsWith('read-only-'))).toHaveLength(6);
@@ -157,6 +176,7 @@ describe('read-only deployment certificates (§8.5)', () => {
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
         await handlers.dispose();
+        discovery.cleanup();
         workspace.cleanup();
       }
     },

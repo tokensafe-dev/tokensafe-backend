@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createNextRouteHandlers } from '../src/index.js';
-import { CONFORMANCE_ENTRY, FIXTURES_PATH, createWorkspace, hasConformanceRunner } from './helpers/workspace.js';
+import { CONFORMANCE_ENTRY, FIXTURES_PATH, createWorkspace, hasConformanceRunner, prepareDiscovery, reservedPort } from './helpers/workspace.js';
 
 const require = createRequire(import.meta.url);
 const CERT_TOKEN = 'oumv-cert-token';
@@ -38,7 +38,7 @@ const SCRIPTED_SNAPSHOT = {
   timestamp: 0,
 };
 
-function serveHandlers(handlers: ReturnType<typeof createNextRouteHandlers>): Promise<{ server: Server; base: string }> {
+function serveHandlers(handlers: ReturnType<typeof createNextRouteHandlers>, listenPort = 0): Promise<{ server: Server; base: string }> {
   const port = () => (server.address() as AddressInfo).port;
   const server = createServer(async (req: IncomingMessage, res) => {
     const base = `http://127.0.0.1:${port()}`;
@@ -81,7 +81,7 @@ function serveHandlers(handlers: ReturnType<typeof createNextRouteHandlers>): Pr
     res.end();
   });
   return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${port()}` }));
+    server.listen(listenPort, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${port()}` }));
   });
 }
 
@@ -178,16 +178,20 @@ describe('Next.js App Router browser bridge', () => {
     'certifies the bridge with a scripted page over HTTP at Level 3',
     async () => {
       const workspace = createWorkspace();
+      const discovery = prepareDiscovery(workspace.dir);
       fs.mkdirSync(path.join(workspace.dir, 'app', 'api', 'orders'), { recursive: true });
       fs.writeFileSync(
         path.join(workspace.dir, 'app', 'api', 'orders', 'route.ts'),
         'export async function GET() {\n  return Response.json({ orders: [] });\n}\n',
         'utf-8'
       );
+      const port = await reservedPort();
+      const rpcUrl = `http://127.0.0.1:${port}/__oumv/rpc`;
       const handlers = createNextRouteHandlers({
         workspaceDir: workspace.dir,
         authToken: CERT_TOKEN,
-        descriptor: false,
+        publicUrl: rpcUrl,
+        descriptor: true,
         bridge: true,
         // §14.2: Next passes the DB hook explicitly; the bridge certificate proves the
         // same read surface the plain Next certificate does.
@@ -205,7 +209,7 @@ describe('Next.js App Router browser bridge', () => {
           return new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
         },
       });
-      const { server, base } = await serveHandlers(handlers);
+      const { server, base } = await serveHandlers(handlers, port);
       const client = await startScriptedClient(`${base}/api/tokensafe/bridge`);
       try {
         const { loadFixtures, runFixtureSuite, httpTransport } = require(CONFORMANCE_ENTRY);
@@ -230,6 +234,8 @@ describe('Next.js App Router browser bridge', () => {
           negotiatedVersion: (handshake.result as any)?.protocolVersion,
           auth: true,
           browser: true,
+          profile: 'backend',
+          discovery: { workspace: workspace.dir, home: discovery.home, baseUrl: `${base}/__oumv/rpc` },
         });
         if (report.failed > 0) console.log(report.cases.filter((entry: any) => entry.status !== 'passed'));
         expect(report.failed).toBe(0);
@@ -253,6 +259,7 @@ describe('Next.js App Router browser bridge', () => {
         await client.stop();
         await new Promise<void>((resolve) => server.close(() => resolve()));
         await handlers.dispose();
+        discovery.cleanup();
         workspace.cleanup();
       }
     },

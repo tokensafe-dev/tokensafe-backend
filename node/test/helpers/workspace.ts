@@ -97,7 +97,9 @@ export async function runFixtures(
   adapterName: string,
   framework: string,
   /** Report file stem when it must differ from the adapter name (read-only runs). */
-  reportName?: string
+  reportName?: string,
+  /** Enables the discovery family against the seeded registry. */
+  discovery?: DiscoveryOptions
 ): Promise<FixtureRun> {
   const { loadFixtures, runFixtureSuite, httpTransport, defaultMarkers } = require(CONFORMANCE_CJS);
   const transport = httpTransport({ url });
@@ -111,6 +113,7 @@ export async function runFixtures(
     environment: { transport: 'http', node: process.version },
     capabilities,
     negotiatedVersion,
+    ...(discovery ? { profile: 'backend', discovery } : {}),
   });
   const outDir = process.env.CERT_OUT_DIR;
   if (outDir) {
@@ -123,4 +126,52 @@ export async function runFixtures(
 
 export function reportPath(adapterName: string): string {
   return path.join(process.env.CERT_OUT_DIR ?? '', `${adapterName}.json`);
+}
+
+/** A loopback port reserved and released just before the server binds it. */
+export async function reservedPort(): Promise<number> {
+  const net = await import('node:net');
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+export interface DiscoveryOptions {
+  workspace: string;
+  home: string;
+  baseUrl: string;
+}
+
+/**
+ * Seeds the §9.2 registry with the other profile before the runtime is mounted,
+ * so the discovery case proves read-modify-write instead of a fresh file.
+ * Returns the home directory the adapter must see via TOKENSAFE_HOME.
+ */
+export function prepareDiscovery(workspaceDir: string): { home: string; cleanup: () => void } {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oumv-discovery-home-'));
+  const root = fs.realpathSync(workspaceDir);
+  const digest = crypto.createHash('sha256').update(root, 'utf-8').digest('hex').slice(0, 16);
+  const registryPath = path.join(home, 'runtimes', `${digest}.json`);
+  fs.mkdirSync(path.dirname(registryPath), { recursive: true });
+  const registry = {
+    workspaceRoot: root,
+    frontend: {
+      type: 'frontend',
+      name: 'conformance-frontend',
+      version: '0.0.0-conformance',
+      url: 'http://127.0.0.1:1/__oumv/rpc',
+      capabilities: { observeLevels: ['L0'], transports: ['http'] },
+    },
+    updatedAt: 0,
+  };
+  fs.writeFileSync(registryPath, JSON.stringify(registry, null, 2) + '\n', { mode: 0o600 });
+  fs.chmodSync(registryPath, 0o600);
+  process.env.TOKENSAFE_HOME = home;
+  return { home, cleanup: () => fs.rmSync(home, { recursive: true, force: true }) };
 }

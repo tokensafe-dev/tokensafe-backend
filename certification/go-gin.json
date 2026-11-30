@@ -6,12 +6,26 @@
   "total": 65,
   "passed": 65,
   "failed": 0,
+  "skipped": 0,
   "attainedLevel": 3,
   "levels": {
     "1": "passed",
     "2": "passed",
     "3": "passed"
   },
+  "familyCoverage": {
+    "absenceCases": "n/a",
+    "authCases": "n/a",
+    "browserCases": "n/a",
+    "capabilityCases": "ran",
+    "cases": "ran",
+    "discoveryCases": "ran",
+    "policyCases": "n/a",
+    "pushCases": "n/a",
+    "sessionCases": "ran",
+    "wireCases": "ran"
+  },
+  "notRun": [],
   "cases": [
     {
       "id": "handshake-negotiates-capabilities",
@@ -339,5 +353,5 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T02:48:07Z"
+  "generatedAt": "2026-11-30T13:02:49Z"
 }

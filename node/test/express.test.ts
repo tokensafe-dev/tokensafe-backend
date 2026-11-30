@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { OumvRuntime, mountTokensafe, tracingMiddleware } from '../src/index.js';
-import { createWorkspace, hasConformanceRunner, runFixtures, sha, type Workspace } from './helpers/workspace.js';
+import { createWorkspace, hasConformanceRunner, prepareDiscovery, runFixtures, sha, type Workspace } from './helpers/workspace.js';
 
 describe('Express adapter', () => {
   let workspace: Workspace;
@@ -14,10 +14,12 @@ describe('Express adapter', () => {
   let rpcUrl: string;
   let dispose: () => Promise<void>;
   let runtime: OumvRuntime;
+  let discovery: { home: string; cleanup: () => void };
   let probeRows = 0;
 
   beforeAll(async () => {
     workspace = createWorkspace();
+    discovery = prepareDiscovery(workspace.dir);
     const app = express();
     app.use(express.json());
     // Runtime first, so tracing can wrap the app routes, then mount: mount-time
@@ -57,26 +59,31 @@ describe('Express adapter', () => {
       probeRows += 1;
       res.json({ ok: true });
     });
-    const adapter = mountTokensafe(app, { runtime });
-
     server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', resolve));
     const port = (server.address() as AddressInfo).port;
     baseUrl = `http://127.0.0.1:${port}`;
     rpcUrl = `${baseUrl}/__oumv/rpc`;
+    // Mount after listening so the descriptor carries the live URL (§9.2).
+    const adapter = mountTokensafe(app, { runtime, publicUrl: rpcUrl });
     dispose = adapter.dispose;
   }, 30_000);
 
   afterAll(async () => {
     await dispose?.();
     await new Promise<void>((resolve) => server?.close(() => resolve()));
+    discovery?.cleanup();
     workspace?.cleanup();
   });
 
   it.runIf(hasConformanceRunner)(
     'passes the language-neutral fixtures at level 3',
     async () => {
-      const { report } = await runFixtures(rpcUrl, workspace.markers, 'node-express', 'express');
+      const { report } = await runFixtures(rpcUrl, workspace.markers, 'node-express', 'express', undefined, {
+        workspace: workspace.dir,
+        home: discovery.home,
+        baseUrl: rpcUrl,
+      });
       if (report.failed > 0) {
         console.log(report.cases.filter((c: any) => c.status !== 'passed'));
       }

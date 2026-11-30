@@ -5,12 +5,16 @@ here) through the mounted JSON-RPC endpoint and asserts the conformance level th
 runtime attains. Set CERT_OUT_DIR to write the machine-readable report.
 """
 
+import asyncio
+import hashlib
 import json
 import os
+import socket
 from pathlib import Path
 
 import httpx
 import pytest
+import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import create_engine, text
@@ -23,7 +27,52 @@ EDIT_TARGET = "conformance_edit_target.py"
 EDIT_ORIGINAL = b"value = 41\n"
 
 
-def _cert_app(tmp_path, *, read_only: bool = False):
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _seed_frontend_descriptor(workspace: Path) -> None:
+    """Seeds the other profile in the §9.2 registry (cert_descriptor.sh equivalent)."""
+    home = Path(os.environ["TOKENSAFE_HOME"])
+    root = os.path.realpath(workspace)
+    digest = hashlib.sha256(root.encode("utf-8")).hexdigest()[:16]
+    path = home / "runtimes" / f"{digest}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    registry = {
+        "workspaceRoot": root,
+        "frontend": {
+            "type": "frontend",
+            "name": "conformance-frontend",
+            "version": "0.0.0-conformance",
+            "url": "http://127.0.0.1:1/__oumv/rpc",
+            "capabilities": {"observeLevels": ["L0"], "transports": ["http"]},
+        },
+        "updatedAt": 0,
+    }
+    path.write_text(json.dumps(registry, indent=2) + "\n", encoding="utf-8")
+    os.chmod(path, 0o600)
+
+
+async def _start_server(app, port: int):
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="on")
+    server = uvicorn.Server(config)
+    task = asyncio.create_task(server.serve())
+    for _ in range(200):
+        if server.started:
+            return server, task
+        await asyncio.sleep(0.05)
+    task.cancel()
+    raise AssertionError("uvicorn did not start within 10s")
+
+
+async def _stop_server(server, task) -> None:
+    server.should_exit = True
+    await asyncio.wait_for(task, timeout=10)
+
+
+def _cert_app(tmp_path, port: int, *, read_only: bool = False):
     """The certification app: fixture files, a real SQLite engine and the routes."""
     (tmp_path / "conformance_fixture.py").write_text("value = 0\n", encoding="utf-8")
     (tmp_path / EDIT_TARGET).write_bytes(EDIT_ORIGINAL)
@@ -45,7 +94,12 @@ def _cert_app(tmp_path, *, read_only: bool = False):
         conn.execute(text("CREATE TABLE cert_probe (id INTEGER PRIMARY KEY, v INTEGER)"))
         conn.execute(text("INSERT INTO cert_probe (id, v) VALUES (1, 0)"))
     mounted = mount_tokensafe(
-        app, auto_discover=False, project_root=str(tmp_path), db_engine=engine, read_only=read_only
+        app,
+        project_root=str(tmp_path),
+        db_engine=engine,
+        host="127.0.0.1",
+        port=port,
+        read_only=read_only,
     )
 
     @app.post("/__oumv_sandbox_probe")
@@ -89,23 +143,42 @@ def _cert_app(tmp_path, *, read_only: bool = False):
 
 
 @pytest.mark.asyncio
-async def test_conformance_certification(tmp_path):
-    app, markers = _cert_app(tmp_path)
+async def test_conformance_certification(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("TOKENSAFE_HOME", str(home))
+    port = _free_port()
+    app, markers = _cert_app(tmp_path, port)
+    _seed_frontend_descriptor(tmp_path)
 
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    server, task = await _start_server(app, port)
+    try:
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
 
-        async def post(method, params):
-            resp = await client.post(
-                "/__oumv/rpc",
-                json={"jsonrpc": "2.0", "id": method, "method": method, "params": params},
+            async def post(method, params):
+                resp = await client.post(
+                    "/__oumv/rpc",
+                    json={"jsonrpc": "2.0", "id": method, "method": method, "params": params},
+                )
+                assert resp.status_code == 200, resp.text
+                return resp.json()
+
+            report = await conformance.run_conformance(
+                post,
+                FIXTURES,
+                markers,
+                adapter_name="python-fastapi",
+                framework="fastapi",
+                profile="backend",
+                discovery={
+                    "workspace": str(tmp_path),
+                    "home": str(home),
+                    "base_url": f"http://127.0.0.1:{port}/__oumv/rpc",
+                },
+                wire={"url": f"http://127.0.0.1:{port}/__oumv/rpc"},
             )
-            assert resp.status_code == 200, resp.text
-            return resp.json()
-
-        report = await conformance.run_conformance(
-            post, FIXTURES, markers, adapter_name="python-fastapi", framework="fastapi"
-        )
+    finally:
+        await _stop_server(server, task)
 
     out_dir = os.environ.get("CERT_OUT_DIR")
     if out_dir:
@@ -118,24 +191,43 @@ async def test_conformance_certification(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_read_only_conformance_certification(tmp_path):
+async def test_read_only_conformance_certification(tmp_path, monkeypatch):
     """§8.5 read-only profile: the writing methods are absent, the read surface stays."""
-    app, markers = _cert_app(tmp_path, read_only=True)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("TOKENSAFE_HOME", str(home))
+    port = _free_port()
+    app, markers = _cert_app(tmp_path, port, read_only=True)
+    _seed_frontend_descriptor(tmp_path)
 
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    server, task = await _start_server(app, port)
+    try:
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
 
-        async def post(method, params):
-            resp = await client.post(
-                "/__oumv/rpc",
-                json={"jsonrpc": "2.0", "id": method, "method": method, "params": params},
+            async def post(method, params):
+                resp = await client.post(
+                    "/__oumv/rpc",
+                    json={"jsonrpc": "2.0", "id": method, "method": method, "params": params},
+                )
+                assert resp.status_code == 200, resp.text
+                return resp.json()
+
+            report = await conformance.run_conformance(
+                post,
+                FIXTURES,
+                markers,
+                adapter_name="python-fastapi",
+                framework="fastapi",
+                profile="backend",
+                discovery={
+                    "workspace": str(tmp_path),
+                    "home": str(home),
+                    "base_url": f"http://127.0.0.1:{port}/__oumv/rpc",
+                },
+                wire={"url": f"http://127.0.0.1:{port}/__oumv/rpc"},
             )
-            assert resp.status_code == 200, resp.text
-            return resp.json()
-
-        report = await conformance.run_conformance(
-            post, FIXTURES, markers, adapter_name="python-fastapi", framework="fastapi"
-        )
+    finally:
+        await _stop_server(server, task)
 
     out_dir = os.environ.get("CERT_OUT_DIR")
     if out_dir:

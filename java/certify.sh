@@ -14,8 +14,8 @@
 # The adapter itself stays dependency-free — Maven and Spring exist only here,
 # pinned and cached under ~/.tokensafe/cache.
 #
-#   ./certify.sh            # stdio transport, writes certification/java-spring.json
-#   ./certify.sh --http     # also runs the same suite over HTTP/JSON-RPC (temp report)
+#   ./certify.sh            # HTTP profile -> certification/java-spring.json; stdio -> transports/
+#   ./certify.sh --http     # accepted for compatibility; HTTP is always the certified profile
 #
 # Environment overrides:
 #   OUMV_REPO   path to the agent-oumv checkout (default: ../agent-oumv)
@@ -29,6 +29,7 @@ REPO="$(cd "$HERE/.." && pwd)"
 PROJECTS="$(cd "$REPO/.." && pwd)"
 OUMV="${OUMV_REPO:-$PROJECTS/agent-oumv}"
 REPORT="${REPORT:-$REPO/certification/java-spring.json}"
+TRANSPORT_DIR="$(dirname "$REPORT")/transports"
 MIN_LEVEL="${MIN_LEVEL:-3}"
 ADAPTER="$HERE/src/dev/tokensafe/oumv/OumvSpring.java"
 MARKERS="$HERE/testdata/markers-spring.json"
@@ -53,6 +54,8 @@ command -v node >/dev/null 2>&1 || { echo "node is required for oumv-certify" >&
 [ -f "$VERIFY_FILE" ] || { echo "verify fixture not found: $VERIFY_FILE" >&2; exit 2; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/oumv-java-certify.XXXXXX")"
+TOKENSAFE_HOME="$(mktemp -d "${TMPDIR:-/tmp}/oumv-java-home.XXXXXX")"
+export TOKENSAFE_HOME
 SERVER_PID=""
 APP_PID=""
 cleanup() {
@@ -64,7 +67,7 @@ cleanup() {
     kill "$APP_PID" 2>/dev/null || true
     wait "$APP_PID" 2>/dev/null || true
   fi
-  rm -rf "$WORK"
+  rm -rf "$WORK" "$TOKENSAFE_HOME"
 }
 trap cleanup EXIT
 
@@ -102,7 +105,7 @@ fi
 
 cp -R "$HERE/testdata/spring-app" "$WORK/app"
 mkdir -p "$WORK/classes"
-mkdir -p "$(dirname "$REPORT")"
+mkdir -p "$(dirname "$REPORT")" "$TRANSPORT_DIR"
 
 echo "▸ workspace copy: $WORK/app"
 echo "▸ building the Spring Boot fixture app (Maven: $MVN)"
@@ -161,7 +164,7 @@ node "$CERTIFY" \
   --stdio "$STDIO_CMD" \
   --fixtures "$FIXTURES" \
   --markers "@$MARKERS" \
-  --report "$REPORT" \
+  --report "$TRANSPORT_DIR/java-spring-stdio.json" \
   --min-level "$MIN_LEVEL"
 CERTIFY_EXIT=$?
 set -e
@@ -176,7 +179,7 @@ if [ "$CERTIFY_EXIT" -ne 0 ] && [ "$CERTIFY_EXIT" -ne 1 ]; then
 fi
 
 echo
-echo "== validating $REPORT"
+echo "== validating $TRANSPORT_DIR/java-spring-stdio.json"
 
 node -e '
 const fs = require("fs");
@@ -216,49 +219,49 @@ if (!certified) {
 }
 console.log("✓ certified: adapter java-spring attains OUMV Level " + report.attainedLevel +
   " with " + report.passed + "/" + report.total + " fixtures v" + report.fixtureVersion);
-' "$REPORT" "$OUMV" "$MIN_LEVEL"
+' "$TRANSPORT_DIR/java-spring-stdio.json" "$OUMV" "$MIN_LEVEL"
 
-if [ "$WITH_HTTP" -eq 1 ]; then
-  echo
-  echo "== HTTP parity run (fresh fixture copy, temp report, not committed)"
-  # The stdio run above mutated $WORK/app (create/patch/delete/rename cases), so the
-  # HTTP run needs its own pristine copy of the fixture project.
-  cp -R "$HERE/testdata/spring-app" "$WORK/app-http"
-  mkdir -p "$WORK/classes-http"
-  java --class-path "$JDBC_CLASSPATH" "$ADAPTER" --root "$WORK/app-http" --port 0 \
-    --verify-file "$VERIFY_FILE" --verify-cmd "javac -d $WORK/classes-http {file}" \
-    --app-url "$APP_URL" --db "jdbc:sqlite:$WORK/oumv-cert-http.db" \
-    >"$WORK/http.out" 2>"$WORK/http.err" &
-  SERVER_PID=$!
-  for _ in $(seq 1 100); do
-    grep -q "url=" "$WORK/http.err" 2>/dev/null && break
-    sleep 0.1
-  done
-  URL="$(grep -o 'url=http://[^ ]*' "$WORK/http.err" | head -1 | cut -d= -f2)"
-  if [ -z "$URL" ]; then
-    echo "✗ could not start the HTTP server" >&2
-    cat "$WORK/http.err" >&2
-    exit 1
-  fi
-  echo "  endpoint: $URL"
-  set +e
-  node "$CERTIFY" --adapter java-spring --framework spring --profile backend \
-    --url "$URL" --quiet --fixtures "$FIXTURES" --markers "@$MARKERS" \
-    --report "$WORK/http-report.json" --min-level "$MIN_LEVEL"
-  HTTP_EXIT=$?
-  set -e
-  node -e '
+echo
+echo "== HTTP run (the certified profile: raw frames + §9.2 registry)"
+# The stdio run above mutated $WORK/app (create/patch/delete/rename cases), so the
+# HTTP run needs its own pristine copy of the fixture project.
+cp -R "$HERE/testdata/spring-app" "$WORK/app-http"
+mkdir -p "$WORK/classes-http"
+node "$OUMV/scripts/seed-descriptor.mjs" --workspace "$WORK/app-http" --profile frontend --home "$TOKENSAFE_HOME" >/dev/null
+java --class-path "$JDBC_CLASSPATH" "$ADAPTER" --root "$WORK/app-http" --port 0 \
+  --verify-file "$VERIFY_FILE" --verify-cmd "javac -d $WORK/classes-http {file}" \
+  --app-url "$APP_URL" --db "jdbc:sqlite:$WORK/oumv-cert-http.db" \
+  >"$WORK/http.out" 2>"$WORK/http.err" &
+SERVER_PID=$!
+for _ in $(seq 1 100); do
+  grep -q "url=" "$WORK/http.err" 2>/dev/null && break
+  sleep 0.1
+done
+URL="$(grep -o 'url=http://[^ ]*' "$WORK/http.err" | head -1 | cut -d= -f2)"
+if [ -z "$URL" ]; then
+  echo "✗ could not start the HTTP server" >&2
+  cat "$WORK/http.err" >&2
+  exit 1
+fi
+echo "  endpoint: $URL"
+set +e
+node "$CERTIFY" --adapter java-spring --framework spring --profile backend \
+  --url "$URL" --quiet --fixtures "$FIXTURES" --markers "@$MARKERS" \
+  --discovery-workspace "$WORK/app-http" \
+  --report "$REPORT" --min-level "$MIN_LEVEL"
+HTTP_EXIT=$?
+set -e
+node -e '
 const r = require(process.argv[1]);
 const bad = r.cases.filter((c) => c.status !== "passed");
 console.log("  HTTP: level " + r.attainedLevel + " · " + r.passed + "/" + r.total +
   (bad.length ? " · FAILURES: " + bad.map((c) => c.id).join(", ") : " · all cases passed"));
 if (r.attainedLevel < Number(process.argv[2]) || bad.length) process.exit(1);
-' "$WORK/http-report.json" "$MIN_LEVEL"
-  kill "$SERVER_PID" 2>/dev/null || true
-  wait "$SERVER_PID" 2>/dev/null || true
-  SERVER_PID=""
-  echo "  exit code from the run: $HTTP_EXIT (0 expected)"
-fi
+' "$REPORT" "$MIN_LEVEL"
+kill "$SERVER_PID" 2>/dev/null || true
+wait "$SERVER_PID" 2>/dev/null || true
+SERVER_PID=""
+echo "  exit code from the run: $HTTP_EXIT (0 expected)"
 
 echo
 echo "== read-only profile (§8.5): method absence, proven by the read-only-* cases"

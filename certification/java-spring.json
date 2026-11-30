@@ -3,8 +3,8 @@
   "framework": "spring",
   "specVersion": "1.8.0",
   "fixtureVersion": 21,
-  "total": 59,
-  "passed": 59,
+  "total": 65,
+  "passed": 65,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -13,6 +13,19 @@
     "2": "passed",
     "3": "passed"
   },
+  "familyCoverage": {
+    "cases": "ran",
+    "pushCases": "n/a",
+    "capabilityCases": "ran",
+    "authCases": "n/a",
+    "absenceCases": "ran",
+    "discoveryCases": "ran",
+    "wireCases": "ran",
+    "policyCases": "n/a",
+    "browserCases": "n/a",
+    "sessionCases": "ran"
+  },
+  "notRun": [],
   "cases": [
     {
       "id": "handshake-negotiates-capabilities",
@@ -295,7 +308,37 @@
       "status": "passed"
     },
     {
-      "id": "stdio-notification-gets-no-response",
+      "id": "discovery-descriptor-registers-backend",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-invalid-json-is-parse-error",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-missing-method-is-invalid-request",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-wrong-content-type-refused",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-oversized-body-refused",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-batch-answers-only-requests",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-empty-batch-refused",
       "level": 1,
       "status": "passed"
     },
@@ -310,10 +353,11 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T02:49:12.433Z",
+  "generatedAt": "2026-11-30T13:04:21.102Z",
   "environment": {
-    "transport": "stdio",
+    "transport": "http",
     "profile": "backend",
+    "discovery": "registry",
     "node": "v24.14.0"
   }
 }

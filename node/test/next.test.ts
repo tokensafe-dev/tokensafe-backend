@@ -10,6 +10,8 @@ import {
   FIXTURES_PATH,
   createWorkspace,
   hasConformanceRunner,
+  prepareDiscovery,
+  reservedPort,
 } from './helpers/workspace.js';
 
 const require = createRequire(import.meta.url);
@@ -57,7 +59,7 @@ const CERT_SANDBOX = {
  * profile and is not claimed by the report.
  */
 describe('Next.js App Router adapter', () => {
-  function bridge(handlers: ReturnType<typeof createNextRouteHandlers>): Promise<{ server: Server; url: string }> {
+  function bridge(handlers: ReturnType<typeof createNextRouteHandlers>, listenPort = 0): Promise<{ server: Server; url: string }> {
     const readBody = (req: IncomingMessage) =>
       new Promise<Buffer>((resolve) => {
         const chunks: Buffer[] = [];
@@ -87,7 +89,7 @@ describe('Next.js App Router adapter', () => {
     });
 
     return new Promise((resolve) => {
-      server.listen(0, '127.0.0.1', () => {
+      server.listen(listenPort, '127.0.0.1', () => {
         const port = (server.address() as AddressInfo).port;
         resolve({ server, url: `http://127.0.0.1:${port}/__oumv/rpc` });
       });
@@ -177,13 +179,17 @@ describe('Next.js App Router adapter', () => {
     'certifies the server profile over HTTP at Level 3',
     async () => {
       const workspace = createWorkspace();
+      const discovery = prepareDiscovery(workspace.dir);
       seedNextApp(workspace);
       probeRows = 0;
       probeWrites = 0;
+      const port = await reservedPort();
+      const rpcUrl = `http://127.0.0.1:${port}/__oumv/rpc`;
       const handlers = createNextRouteHandlers({
         workspaceDir: workspace.dir,
         authToken: CERT_TOKEN,
-        descriptor: false,
+        publicUrl: rpcUrl,
+        descriptor: true,
         // §4: the adopter supplies the transaction, the capability is proven here.
         sandbox: CERT_SANDBOX,
         // The cert app's route table, dispatched in-process exactly as an adopter
@@ -207,7 +213,7 @@ describe('Next.js App Router adapter', () => {
           return new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
         },
       });
-      const { server, url } = await bridge(handlers);
+      const { server, url } = await bridge(handlers, port);
       try {
         const { loadFixtures, runFixtureSuite, httpTransport } = require(CONFORMANCE_ENTRY);
         const transport = httpTransport({ url, token: CERT_TOKEN });
@@ -224,6 +230,8 @@ describe('Next.js App Router adapter', () => {
           capabilities: (handshake.result as any)?.capabilities,
           negotiatedVersion: (handshake.result as any)?.protocolVersion,
           auth: true,
+          profile: 'backend',
+          discovery: { workspace: workspace.dir, home: discovery.home, baseUrl: url },
         });
         if (report.failed > 0) console.log(report.cases.filter((entry: any) => entry.status !== 'passed'));
         expect(report.failed).toBe(0);
@@ -243,6 +251,7 @@ describe('Next.js App Router adapter', () => {
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
         await handlers.dispose();
+        discovery.cleanup();
         workspace.cleanup();
       }
     },

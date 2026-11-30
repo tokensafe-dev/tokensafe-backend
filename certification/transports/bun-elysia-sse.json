@@ -3,8 +3,8 @@
   "framework": "elysia",
   "specVersion": "1.8.0",
   "fixtureVersion": 21,
-  "total": 68,
-  "passed": 68,
+  "total": 69,
+  "passed": 69,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -13,6 +13,19 @@
     "2": "passed",
     "3": "passed"
   },
+  "familyCoverage": {
+    "cases": "ran",
+    "pushCases": "ran",
+    "capabilityCases": "ran",
+    "authCases": "ran",
+    "absenceCases": "n/a",
+    "discoveryCases": "ran",
+    "wireCases": "ran",
+    "policyCases": "n/a",
+    "browserCases": "n/a",
+    "sessionCases": "ran"
+  },
+  "notRun": [],
   "cases": [
     {
       "id": "handshake-negotiates-capabilities",
@@ -300,6 +313,11 @@
       "status": "passed"
     },
     {
+      "id": "discovery-descriptor-registers-backend",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "http-invalid-json-is-parse-error",
       "level": 1,
       "status": "passed"
@@ -355,7 +373,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T02:51:25.809Z",
+  "generatedAt": "2026-11-30T13:03:58.820Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

@@ -33,6 +33,7 @@ ADAPTER="$HERE/bin/oumv-php"
 MARKERS="$HERE/testdata/markers-php.json"
 REPORT="${REPORT:-$REPO/certification/php-laravel.json}"
 REPORT_DIR="$(dirname "$REPORT")"
+TRANSPORT_DIR="$REPORT_DIR/transports"
 OUMV_REPO="${OUMV_REPO:-$(cd "$HERE/../.." && pwd)/agent-oumv}"
 
 if [ -z "${PHP:-}" ]; then
@@ -68,13 +69,15 @@ for required in "$FIXTURES" "$CERTIFY" "$REPORT_SCHEMA" "$MARKERS"; do
 done
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/oumv-php-certify.XXXXXX")"
+TOKENSAFE_HOME="$(mktemp -d "${TMPDIR:-/tmp}/oumv-php-home.XXXXXX")"
+export TOKENSAFE_HOME
 APP_PID=""
 cleanup() {
   if [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null; then
     kill "$APP_PID" 2>/dev/null || true
     wait "$APP_PID" 2>/dev/null || true
   fi
-  rm -rf "$TMP"
+  rm -rf "$TMP" "$TOKENSAFE_HOME"
 }
 trap cleanup EXIT
 
@@ -140,7 +143,7 @@ echo "▸ fixtures: $FIXTURES"
 echo "▸ adapter: $ADAPTER"
 echo
 
-mkdir -p "$REPORT_DIR"
+mkdir -p "$REPORT_DIR" "$TRANSPORT_DIR"
 
 set +e
 # §14.2: a SQLite database for the read-only query cases; the sidecar opens it
@@ -195,6 +198,72 @@ if (failures.length || report.attainedLevel < 3) process.exit(1);
 ' -- "$REPORT" "$REPORT_SCHEMA" "$OUMV_REPO/node_modules/ajv/dist/2020.js"
 schema_exit=$?
 set -e
+
+echo
+echo "== HTTP wire probe (raw frames + §9.2 registry on the real HTTP surface)"
+# php -S re-executes the router per request, so sessions/traces/idempotency are not
+# shared across requests: a full L3 claim is impossible in HTTP mode. The stdio
+# report above is the L3 certificate; this probe proves the HTTP framing family and
+# the discovery registry on the same sidecar.
+cp -R "$HERE/testdata/laravel-app" "$TMP/app-http"
+HTTP_PORT="$("$NODE" -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
+"$NODE" "$OUMV_REPO/scripts/seed-descriptor.mjs" --workspace "$TMP/app-http" --profile frontend --home "$TOKENSAFE_HOME" >/dev/null
+"$NODE" -e '
+const fs = require("node:fs");
+const [src, dest] = process.argv.slice(1);
+const spec = JSON.parse(fs.readFileSync(src, "utf8"));
+const out = {
+  ...spec,
+  cases: spec.cases.filter((c) => c.id === "handshake-negotiates-capabilities"),
+  pushCases: [],
+  capabilityCases: [],
+  authCases: [],
+  absenceCases: [],
+  policyCases: [],
+  browserCases: [],
+  sessionCases: [],
+};
+fs.writeFileSync(dest, JSON.stringify(out, null, 2) + "\n");
+' -- "$FIXTURES" "$TMP/wire-fixtures.json"
+( cd "$TMP/app-http" && SESSION_DRIVER=array CACHE_STORE=array QUEUE_CONNECTION=sync \
+    exec "$PHP" -S "127.0.0.1:$HTTP_PORT" "$ADAPTER" --root "$TMP/app-http" --register \
+      --app-url "$APP_URL" --db "sqlite:$TMP/oumv-cert-http.db" ) >"$TMP/http.log" 2>&1 &
+HTTP_PID=$!
+HTTP_READY=0
+for _ in $(seq 1 120); do
+  if ! kill -0 "$HTTP_PID" 2>/dev/null; then
+    echo "✗ the PHP HTTP sidecar exited early; log:" >&2
+    tail -40 "$TMP/http.log" >&2
+    exit 1
+  fi
+  if "$PHP" -r 'exit(@file_get_contents("http://127.0.0.1:" . $argv[1] . "/__oumv/health") === false ? 1 : 0);' "$HTTP_PORT" 2>/dev/null; then
+    HTTP_READY=1
+    break
+  fi
+  sleep 0.25
+done
+[ "$HTTP_READY" -eq 1 ] || { echo "✗ the PHP HTTP sidecar did not answer /__oumv/health; log:" >&2; tail -40 "$TMP/http.log" >&2; exit 1; }
+echo "  endpoint: http://127.0.0.1:$HTTP_PORT/__oumv/rpc"
+set +e
+"$NODE" "$CERTIFY" --adapter php-laravel --framework laravel --profile backend \
+  --url "http://127.0.0.1:$HTTP_PORT/__oumv/rpc" --quiet \
+  --fixtures "$TMP/wire-fixtures.json" --markers "@$MARKERS" \
+  --discovery-workspace "$TMP/app-http" \
+  --report "$TRANSPORT_DIR/php-laravel-http-wire.json" --min-level 1
+http_exit=$?
+set -e
+kill "$HTTP_PID" 2>/dev/null || true
+wait "$HTTP_PID" 2>/dev/null || true
+"$NODE" -e '
+const r = require(process.argv[1]);
+const bad = r.cases.filter((c) => c.status !== "passed");
+const wire = r.cases.filter((c) => c.id.startsWith("http-"));
+const discovery = r.cases.filter((c) => c.id.startsWith("discovery-"));
+console.log("  HTTP probe: " + r.passed + "/" + r.total + " · " + wire.length + " wire cases · " +
+  discovery.length + " discovery cases" + (bad.length ? " · FAILURES: " + bad.map((c) => c.id).join(", ") : ""));
+if (bad.length || wire.length < 6 || discovery.length < 1) process.exit(1);
+' -- "$TRANSPORT_DIR/php-laravel-http-wire.json"
+echo "  exit code from the run: $http_exit (0 expected)"
 
 echo
 echo "== read-only profile (§8.5): method absence, proven by the read-only-* cases"

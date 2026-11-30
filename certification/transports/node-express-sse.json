@@ -13,6 +13,24 @@
     "2": "passed",
     "3": "passed"
   },
+  "familyCoverage": {
+    "cases": "ran",
+    "pushCases": "ran",
+    "capabilityCases": "ran",
+    "authCases": "ran",
+    "absenceCases": "n/a",
+    "discoveryCases": "notRun",
+    "wireCases": "ran",
+    "policyCases": "n/a",
+    "browserCases": "n/a",
+    "sessionCases": "ran"
+  },
+  "notRun": [
+    {
+      "family": "discoveryCases",
+      "reason": "no discovery probe was supplied (--discovery-workspace)"
+    }
+  ],
   "cases": [
     {
       "id": "handshake-negotiates-capabilities",
@@ -345,7 +363,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T02:50:44.146Z",
+  "generatedAt": "2026-11-30T13:03:51.451Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

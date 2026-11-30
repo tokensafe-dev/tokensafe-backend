@@ -26,19 +26,19 @@ const SpecVersion = "1.5.0"
 
 // Case is one language-neutral conformance case.
 type Case struct {
-	ID                 string                 `json:"id"`
-	Level              int                    `json:"level"`
-	Method             string                 `json:"method"`
-	Params             map[string]interface{} `json:"params"`
-	Preconditions      []string               `json:"preconditions"`
-	ExpectResultFields []string               `json:"expectResultFields"`
-	ExpectValues       map[string]interface{} `json:"expectValues"`
-	ExpectError        *CaseError             `json:"expectError"`
-	ExpectLevelEquals           string `json:"expectLevelEquals"`
-	ExpectSha256Field           string `json:"expectSha256Field"`
-	ExpectArrayField            string `json:"expectArrayField"`
-	ExpectEvidence              bool   `json:"expectEvidence"`
-	ExpectVersionMatchesContent string `json:"expectVersionMatchesContent"`
+	ID                          string                 `json:"id"`
+	Level                       int                    `json:"level"`
+	Method                      string                 `json:"method"`
+	Params                      map[string]interface{} `json:"params"`
+	Preconditions               []string               `json:"preconditions"`
+	ExpectResultFields          []string               `json:"expectResultFields"`
+	ExpectValues                map[string]interface{} `json:"expectValues"`
+	ExpectError                 *CaseError             `json:"expectError"`
+	ExpectLevelEquals           string                 `json:"expectLevelEquals"`
+	ExpectSha256Field           string                 `json:"expectSha256Field"`
+	ExpectArrayField            string                 `json:"expectArrayField"`
+	ExpectEvidence              bool                   `json:"expectEvidence"`
+	ExpectVersionMatchesContent string                 `json:"expectVersionMatchesContent"`
 	// RequiresCapability gates a capabilityCase on the handshake claim.
 	RequiresCapability string `json:"requiresCapability,omitempty"`
 	// MinWireVersion gates a case on the wire version the runtime negotiates:
@@ -88,6 +88,12 @@ type Spec struct {
 	DiscoveryCases []DiscoveryCase `json:"discoveryCases"`
 	// WireCases carry raw frames the ordinary request model cannot express (§2.2).
 	WireCases []WireCase `json:"wireCases"`
+	// PushCases, AuthCases and BrowserCases are transport-specific: the native Go
+	// runner does not execute them (the TS CLI does). They are parsed so a report
+	// can tell 'n/a' from a family that silently disappeared.
+	PushCases    []Case `json:"pushCases"`
+	AuthCases    []Case `json:"authCases"`
+	BrowserCases []Case `json:"browserCases"`
 }
 
 // Options configure a Run. The zero value reproduces the historical behaviour.
@@ -160,6 +166,12 @@ type CaseResult struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// FamilyNotRun names a family that was applicable but produced no case.
+type FamilyNotRun struct {
+	Family string `json:"family"`
+	Reason string `json:"reason"`
+}
+
 // Report is the certification artifact for one adapter.
 type Report struct {
 	AdapterName    string            `json:"adapterName"`
@@ -169,8 +181,11 @@ type Report struct {
 	Total          int               `json:"total"`
 	Passed         int               `json:"passed"`
 	Failed         int               `json:"failed"`
+	Skipped        int               `json:"skipped"`
 	AttainedLevel  int               `json:"attainedLevel"`
 	Levels         map[string]string `json:"levels"`
+	FamilyCoverage map[string]string `json:"familyCoverage"`
+	NotRun         []FamilyNotRun    `json:"notRun"`
 	Cases          []CaseResult      `json:"cases"`
 	GeneratedAt    string            `json:"generatedAt"`
 }
@@ -411,15 +426,142 @@ func Run(dispatcher Dispatcher, spec Spec, markers Markers, opts ...Option) Repo
 
 	report.Total = len(report.Cases)
 	for _, c := range report.Cases {
-		if c.Status == "passed" {
+		switch c.Status {
+		case "passed":
 			report.Passed++
-		} else {
+		case "skipped":
+			report.Skipped++
+		default:
 			report.Failed++
 		}
 	}
 	report.AttainedLevel = attainedLevel(report.Cases)
 	report.Levels = summarizeLevels(report.Cases)
+	computeFamilyCoverage(spec, &report, options, capabilities)
 	return report
+}
+
+var familyOrder = []string{
+	"cases", "pushCases", "capabilityCases", "authCases", "absenceCases",
+	"discoveryCases", "wireCases", "policyCases", "browserCases", "sessionCases",
+}
+
+// computeFamilyCoverage records why a family that is part of the fixtures produced
+// no case: 'n/a' when it does not apply to this run, 'notRun' (with the reason)
+// when it applies but the certifier never exercised it (spec §10.3, revision v1.20).
+func computeFamilyCoverage(spec Spec, report *Report, options Options, capabilities map[string]interface{}) {
+	owners := map[string]string{}
+	add := func(family string, ids []string) {
+		for _, id := range ids {
+			owners[id] = family
+		}
+	}
+	caseIDs := func(cases []Case) []string {
+		ids := make([]string, 0, len(cases))
+		for _, c := range cases {
+			ids = append(ids, c.ID)
+		}
+		return ids
+	}
+	add("cases", caseIDs(spec.Cases))
+	add("pushCases", caseIDs(spec.PushCases))
+	add("capabilityCases", caseIDs(spec.CapabilityCases))
+	add("authCases", caseIDs(spec.AuthCases))
+	add("absenceCases", caseIDs(spec.AbsenceCases))
+	add("discoveryCases", discoveryCaseIDs(spec.DiscoveryCases))
+	add("wireCases", wireCaseIDs(spec.WireCases))
+	add("policyCases", caseIDs(spec.PolicyCases))
+	add("browserCases", caseIDs(spec.BrowserCases))
+	add("sessionCases", caseIDs(spec.SessionCases))
+
+	ran := map[string]bool{}
+	for _, c := range report.Cases {
+		if family, ok := owners[c.ID]; ok {
+			ran[family] = true
+		}
+	}
+
+	coverage := map[string]string{}
+	report.NotRun = []FamilyNotRun{}
+	for _, family := range familyOrder {
+		if familyCaseCount(spec, family) == 0 {
+			continue
+		}
+		if ran[family] {
+			coverage[family] = "ran"
+			continue
+		}
+		reason := familyNotRunReason(family, options, capabilities)
+		if reason != "" {
+			coverage[family] = "notRun"
+			report.NotRun = append(report.NotRun, FamilyNotRun{Family: family, Reason: reason})
+		} else {
+			coverage[family] = "n/a"
+		}
+	}
+	report.FamilyCoverage = coverage
+}
+
+func familyNotRunReason(family string, options Options, capabilities map[string]interface{}) string {
+	switch family {
+	case "cases":
+		return "the ordered case family produced no result"
+	case "capabilityCases", "sessionCases", "absenceCases":
+		if len(capabilities) == 0 {
+			return "the runner had no handshake capabilities"
+		}
+	case "discoveryCases":
+		if options.Discovery == nil {
+			return "no discovery probe was supplied (WithDiscovery)"
+		}
+	case "wireCases":
+		if options.Wire == nil {
+			return "no HTTP wire probe was supplied (WithWireHTTP)"
+		}
+	}
+	return ""
+}
+
+func familyCaseCount(spec Spec, family string) int {
+	switch family {
+	case "cases":
+		return len(spec.Cases)
+	case "pushCases":
+		return len(spec.PushCases)
+	case "capabilityCases":
+		return len(spec.CapabilityCases)
+	case "authCases":
+		return len(spec.AuthCases)
+	case "absenceCases":
+		return len(spec.AbsenceCases)
+	case "discoveryCases":
+		return len(spec.DiscoveryCases)
+	case "wireCases":
+		return len(spec.WireCases)
+	case "policyCases":
+		return len(spec.PolicyCases)
+	case "browserCases":
+		return len(spec.BrowserCases)
+	case "sessionCases":
+		return len(spec.SessionCases)
+	}
+	return 0
+}
+
+func discoveryCaseIDs(cases []DiscoveryCase) []string {
+	ids := make([]string, 0, len(cases))
+	for _, c := range cases {
+		ids = append(ids, c.ID)
+	}
+	return ids
+}
+
+func wireCaseIDs(cases []WireCase) []string {
+	ids := make([]string, 0, len(cases))
+	for _, c := range cases {
+		ids = append(ids, c.ID)
+	}
+	return ids
 }
 
 // cleanupCasePaths removes leftover files before a case that creates them, so a

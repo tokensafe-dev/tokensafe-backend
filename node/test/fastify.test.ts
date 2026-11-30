@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import WebSocket from 'ws';
 import { OumvRuntime, registerTokensafe } from '../src/index.js';
-import { createWorkspace, hasConformanceRunner, runFixtures, type Workspace } from './helpers/workspace.js';
+import { createWorkspace, hasConformanceRunner, prepareDiscovery, reservedPort, runFixtures, type Workspace } from './helpers/workspace.js';
 
 async function waitFor<T>(read: () => T | undefined, timeoutMs = 2000): Promise<T> {
   const start = Date.now();
@@ -24,10 +24,12 @@ describe('Fastify adapter', () => {
   let rpcUrl: string;
   let dispose: () => Promise<void>;
   let closeWs: () => Promise<void>;
+  let discovery: { home: string; cleanup: () => void };
   let probeRows = 0;
 
   beforeAll(async () => {
     workspace = createWorkspace();
+    discovery = prepareDiscovery(workspace.dir);
     app = Fastify({ logger: false });
     const runtime = new OumvRuntime({
       workspaceDir: workspace.dir,
@@ -49,7 +51,9 @@ describe('Fastify adapter', () => {
         },
       },
     });
-    const adapter = await registerTokensafe(app, { runtime });
+    const port = await reservedPort();
+    rpcUrl = `http://127.0.0.1:${port}/__oumv/rpc`;
+    const adapter = await registerTokensafe(app, { runtime, publicUrl: rpcUrl });
     app.get('/api/orders', async () => ({ orders: [] }));
     app.post('/api/orders', async (_request, reply) => reply.code(201).send({ id: 1 }));
     app.post('/__oumv_sandbox_probe', async (request, reply) => {
@@ -60,9 +64,7 @@ describe('Fastify adapter', () => {
       return { ok: true };
     });
 
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    const port = (app.server.address() as AddressInfo).port;
-    rpcUrl = `http://127.0.0.1:${port}/__oumv/rpc`;
+    await app.listen({ port, host: '127.0.0.1' });
     dispose = adapter.dispose;
     closeWs = () => Promise.resolve();
     void closeWs;
@@ -71,6 +73,7 @@ describe('Fastify adapter', () => {
   afterAll(async () => {
     await dispose?.();
     await app?.close();
+    discovery?.cleanup();
     workspace?.cleanup();
   });
 
@@ -91,7 +94,11 @@ describe('Fastify adapter', () => {
   it.runIf(hasConformanceRunner)(
     'passes the language-neutral fixtures at level 3',
     async () => {
-      const { report } = await runFixtures(rpcUrl, workspace.markers, 'node-fastify', 'fastify');
+      const { report } = await runFixtures(rpcUrl, workspace.markers, 'node-fastify', 'fastify', undefined, {
+        workspace: workspace.dir,
+        home: discovery.home,
+        baseUrl: rpcUrl,
+      });
       if (report.failed > 0) {
         console.log(report.cases.filter((c: any) => c.status !== 'passed'));
       }

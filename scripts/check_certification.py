@@ -15,7 +15,8 @@ import json
 import sys
 from pathlib import Path
 
-FIELDS = ("attainedLevel", "total", "passed", "failed", "levels")
+FIELDS = ("attainedLevel", "total", "passed", "failed", "levels", "specVersion", "fixtureVersion")
+WAIVERS = Path(__file__).with_name("family-waivers.json")
 
 
 def load_reports(directory: Path) -> dict[str, dict]:
@@ -36,6 +37,29 @@ def case_statuses(report: dict) -> dict[str, str]:
     return {c["id"]: c["status"] for c in report.get("cases", [])}
 
 
+def load_family_waivers() -> set[tuple[str, str]]:
+    """Documented (report, family) pairs that cannot be exercised by that run.
+
+    A waiver needs a written reason: the family was applicable but the transport or
+    the harness cannot prove it. The set can only shrink — a waiver whose family
+    now runs is a hard failure, so an exclusion cannot outlive its cause.
+    """
+    if not WAIVERS.is_file():
+        return set()
+    raw = json.loads(WAIVERS.read_text(encoding="utf-8"))
+    waived: set[tuple[str, str]] = set()
+    for entry in raw.get("waivers") or []:
+        report = str(entry.get("report") or "")
+        family = str(entry.get("family") or "")
+        reason = str(entry.get("reason") or "")
+        if not report or not family:
+            raise SystemExit("family-waivers.json: every waiver needs report and family")
+        if len(reason) < 20:
+            raise SystemExit(f"family-waivers.json: {report}/{family} needs a reason of 20+ chars")
+        waived.add((report, family))
+    return waived
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         print(__doc__)
@@ -49,6 +73,7 @@ def main() -> int:
         return 1
 
     problems: list[str] = []
+    waived = load_family_waivers()
     for name, expected in committed.items():
         actual = fresh.get(name)
         if actual is None:
@@ -62,6 +87,25 @@ def main() -> int:
             for case_id, status in want_cases.items():
                 if got_cases.get(case_id) != status:
                     problems.append(f"{name}: case {case_id} is {got_cases.get(case_id)!r}, committed {status!r}")
+        for entry in actual.get("notRun") or []:
+            family = str(entry.get("family") or "")
+            reason = str(entry.get("reason") or "")
+            if not family:
+                problems.append(f"{name}: notRun entry without a family")
+            elif (name, family) not in waived:
+                problems.append(
+                    f"{name}: family {family} was applicable but not run ({reason}); "
+                    "fix the certification or add a family waiver"
+                )
+
+    for name, family in sorted(waived):
+        report = fresh.get(name)
+        if report is None:
+            problems.append(f"family waiver for unknown report {name}")
+            continue
+        pending = {str(entry.get("family") or "") for entry in report.get("notRun") or []}
+        if family not in pending:
+            problems.append(f"stale family waiver: {name} now runs {family} — delete the waiver")
 
     for name in fresh:
         if name not in committed:
