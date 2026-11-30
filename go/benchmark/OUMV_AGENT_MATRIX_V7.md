@@ -24,22 +24,22 @@ back in one call. `oumv` runs `observe L3` on the endpoint target (handler sourc
 
 ## Results
 
-| Arm | Runs | Solved | Mean steps (min–max) | Mean input (cache-hit share) | Mean output | Cost/run |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `baseline` | 15 | 15/15 | 5.9 (5–8) | 32,231 (84%) | 1,712 | $0.0051 |
-| `tokensafe` | 15 | 15/15 | 3.1 (3–4) | 8,240 (88%) | 401 | $0.0012 |
-| `oumv` | 15 | 15/15 | 2.7 (2–3) | 6,712 (85%) | 433 | $0.0011 |
+| Arm | Runs | Solved | Mean steps (min–max) | Mean input (cache-hit share) | Mean output | Output / call | Output / solved | Reasoning / call | Cost/run |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `baseline` | 15 | 15/15 | 5.9 (5–8) | 32,231 (84%) | 1,712 | 288.6 | 1,712.4 | 0.0 | $0.0051 |
+| `tokensafe` | 15 | 15/15 | 3.1 (3–4) | 8,240 (88%) | 401 | 130.7 | 400.8 | 0.0 | $0.0012 |
+| `oumv` | 15 | 15/15 | 2.7 (2–3) | 6,712 (85%) | 433 | 162.4 | 433.1 | 0.0 | $0.0011 |
 
 **tokensafe vs baseline:** -74.4% input, -76.4% cost, -48.3% steps.
 **oumv vs baseline:** -79.2% input, -77.8% cost, -55.1% steps.
 
 ### Per task (means)
 
-| Task | baseline input | tokensafe input | oumv input | baseline steps | tokensafe steps | oumv steps |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `product-create-status` | 26,800 | 7,912 | 4,527 | 5.4 | 3.2 | 2.0 |
-| `order-conflict-status` | 33,218 | 8,907 | 8,181 | 5.8 | 3.0 | 3.0 |
-| `product-validation-status` | 36,673 | 7,900 | 7,427 | 6.6 | 3.0 | 3.0 |
+| Task | baseline input | tokensafe input | oumv input | baseline output | tokensafe output | oumv output | baseline steps | tokensafe steps | oumv steps |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `product-create-status` | 26,800 | 7,912 | 4,527 | 1,634 | 422 | 347 | 5.4 | 3.2 | 2.0 |
+| `order-conflict-status` | 33,218 | 8,907 | 8,181 | 1,699 | 395 | 448 | 5.8 | 3.0 | 3.0 |
+| `product-validation-status` | 36,673 | 7,900 | 7,427 | 1,805 | 385 | 504 | 6.6 | 3.0 | 3.0 |
 
 ### Output tokens: the mutation unit
 
@@ -54,22 +54,22 @@ Input is the other half: `oumv` gets the handler, its path and its OCC version f
 
 The same arms run a TaskManager sandbox (store + component) whose 12-assertion oracle is re-run after every step. The sandbox declares that oracle as its `npm test`, so `verify="auto"` returns a real verdict, and the frontend OUMV controller is the shipped one (wire 1.7.0; headless mode, so it advertises no inline verify and its prompt falls back to `run_command`).
 
-| Arm | Runs | Solved | Mean steps (min–max) | Mean input (cache-hit share) | Mean output | Cost/run |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `baseline` | 15 | 15/15 | 4.9 (4–6) | 18,396 (92%) | 1,591 | $0.0033 |
-| `tokensafe` | 15 | 15/15 | 4.3 (3–6) | 11,971 (89%) | 507 | $0.0017 |
-| `oumv` | 15 | 15/15 | 4.2 (3–6) | 9,814 (90%) | 642 | $0.0016 |
+| Arm | Runs | Solved | Mean steps (min–max) | Mean input (cache-hit share) | Mean output | Output / call | Output / solved | Reasoning / call | Cost/run |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `baseline` | 15 | 15/15 | 4.9 (4–6) | 18,396 (92%) | 1,591 | 322.4 | 1,590.7 | 0.0 | $0.0033 |
+| `tokensafe` | 15 | 15/15 | 4.3 (3–6) | 11,971 (89%) | 507 | 117.1 | 507.3 | 0.0 | $0.0017 |
+| `oumv` | 15 | 15/15 | 4.2 (3–6) | 9,814 (90%) | 642 | 152.9 | 642.3 | 0.0 | $0.0016 |
 
 **`tokensafe` vs baseline:** -34.9% input, -50.4% cost, -12.2% steps.
 **`oumv` vs baseline:** -46.7% input, -52.7% cost, -14.9% steps.
 
 ### React per task (means)
 
-| Task | baseline input | tokensafe input | oumv input | baseline steps | tokensafe steps | oumv steps |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `search-filter` | 20,198 | 14,236 | 10,542 | 5.2 | 5.0 | 4.4 |
-| `optimistic-rollback` | 18,272 | 14,265 | 12,627 | 5.0 | 4.8 | 5.2 |
-| `saving-indicator` | 16,717 | 7,414 | 6,273 | 4.6 | 3.2 | 3.0 |
+| Task | baseline input | tokensafe input | oumv input | baseline output | tokensafe output | oumv output | baseline steps | tokensafe steps | oumv steps |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `search-filter` | 20,198 | 14,236 | 10,542 | 1,597 | 619 | 570 | 5.2 | 5.0 | 4.4 |
+| `optimistic-rollback` | 18,272 | 14,265 | 12,627 | 1,600 | 517 | 929 | 5.0 | 4.8 | 5.2 |
+| `saving-indicator` | 16,717 | 7,414 | 6,273 | 1,575 | 385 | 428 | 4.6 | 3.2 | 3.0 |
 
 ## Limits
 
@@ -85,5 +85,5 @@ The same arms run a TaskManager sandbox (store + component) whose 12-assertion o
 
 ## Artifacts
 
-- `runs/matrix-v7-big.json`
-- `runs/matrix-v7-react.json`
+- `go/benchmark/runs/matrix-v7-big.json`
+- `go/benchmark/runs/matrix-v7-react.json`

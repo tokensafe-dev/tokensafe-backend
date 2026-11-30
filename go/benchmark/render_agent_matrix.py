@@ -32,14 +32,26 @@ def load(path: str):
 
 def stats(rows: List[dict]) -> Dict[str, float]:
     n = len(rows)
+    total_calls = sum(r["usage"].get("calls", 0) for r in rows)
+    total_out = sum(r["usage"].get("output_tokens", 0) for r in rows)
+    solved_rows = [r for r in rows if r["solved"]]
+    out_solved = (
+        sum(r["usage"].get("output_tokens", 0) for r in solved_rows) / len(solved_rows)
+        if solved_rows else 0.0
+    )
+    reasoning = sum(r["usage"].get("reasoning_tokens", 0) for r in rows)
     return {
         "n": n,
         "solved": sum(1 for r in rows if r["solved"]),
-        "steps": sum(r["usage"]["calls"] for r in rows) / n,
+        "steps": total_calls / n,
         "steps_min": min(r["usage"]["calls"] for r in rows),
         "steps_max": max(r["usage"]["calls"] for r in rows),
         "inp": sum(r["usage"]["input_tokens"] for r in rows) / n,
-        "out": sum(r["usage"]["output_tokens"] for r in rows) / n,
+        "out": total_out / n,
+        "out_per_call": total_out / total_calls if total_calls else 0.0,
+        "out_solved": out_solved,
+        "reasoning": reasoning,
+        "reasoning_per_call": reasoning / total_calls if total_calls else 0.0,
         "usd": sum(r["usage"]["usd"] for r in rows) / n,
         "hit": sum(r["usage"].get("cache_hit_tokens", 0) for r in rows) / n,
         "max_steps": sum(1 for r in rows if r["stop_reason"] == "max_steps"),
@@ -51,8 +63,8 @@ def pct(a: float, b: float) -> str:
 
 
 def arm_table(report: dict, rows: Dict[str, List[dict]]) -> str:
-    out = ["| Arm | Runs | Solved | Mean steps (min–max) | Mean input (cache-hit share) | Mean output | Cost/run |",
-           "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    out = ["| Arm | Runs | Solved | Mean steps (min–max) | Mean input (cache-hit share) | Mean output | Output / call | Output / solved | Reasoning / call | Cost/run |",
+           "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for arm in ARM_ORDER:
         if arm not in rows:
             continue
@@ -60,24 +72,31 @@ def arm_table(report: dict, rows: Dict[str, List[dict]]) -> str:
         out.append(
             f"| `{arm}` | {s['n']} | {s['solved']}/{s['n']} | {s['steps']:.1f} "
             f"({s['steps_min']}–{s['steps_max']}) | {s['inp']:,.0f} "
-            f"({100 * s['hit'] / s['inp']:.0f}%) | {s['out']:,.0f} | ${s['usd']:.4f} |"
+            f"({100 * s['hit'] / s['inp']:.0f}%) | {s['out']:,.0f} | {s['out_per_call']:,.1f} | "
+            f"{s['out_solved']:,.1f} | {s['reasoning_per_call']:,.1f} | ${s['usd']:.4f} |"
         )
     return "\n".join(out)
 
 
 def per_task(rows: Dict[str, List[dict]]) -> str:
     tasks = list(dict.fromkeys(r["task"] for arm in rows for r in rows[arm]))
-    out = ["| Task | baseline input | tokensafe input | oumv input | baseline steps | tokensafe steps | oumv steps |",
-           "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    out = [
+        "| Task | baseline input | tokensafe input | oumv input | "
+        "baseline output | tokensafe output | oumv output | "
+        "baseline steps | tokensafe steps | oumv steps |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
     for task in tasks:
         cells = []
-        for key in ("input_tokens", "calls"):
+        for key in ("input_tokens", "output_tokens", "calls"):
             for arm in ARM_ORDER:
                 rs = [r for r in rows.get(arm, []) if r["task"] == task]
-                fmt = "{:,.0f}" if key == "input_tokens" else "{:.1f}"
-                cells.append(fmt.format(sum(r['usage'][key] for r in rs) / len(rs)) if rs else "—")
-        # cells: base_in, ts_in, oumv_in, base_steps, ts_steps, oumv_steps
-        out.append(f"| `{task}` | {cells[0]} | {cells[1]} | {cells[2]} | {cells[3]} | {cells[4]} | {cells[5]} |")
+                fmt = "{:,.0f}" if key in ("input_tokens", "output_tokens") else "{:.1f}"
+                cells.append(fmt.format(sum(r['usage'].get(key, 0) for r in rs) / len(rs)) if rs else "—")
+        # cells: base_in, ts_in, oumv_in, base_out, ts_out, oumv_out, base_steps, ts_steps, oumv_steps
+        out.append(
+            "| `" + task + "` | " + " | ".join(cells[:9]) + " |"
+        )
     return "\n".join(out)
 
 
