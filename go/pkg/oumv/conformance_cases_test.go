@@ -55,6 +55,14 @@ func TestConformanceCases(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, renameSource), renameOriginal, 0644); err != nil {
 		t.Fatal(err)
 	}
+	// §12: a symlink inside the workspace that resolves outside it.
+	outside := filepath.Join(filepath.Dir(tmpDir), "oumv_conformance_outside.txt")
+	if err := os.WriteFile(outside, []byte("SECRET\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../oumv_conformance_outside.txt", filepath.Join(tmpDir, "__oumv_conformance_symlink.txt")); err != nil && !os.IsExist(err) {
+		t.Fatal(err)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/conformance", func(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +100,11 @@ func TestConformanceCases(t *testing.T) {
 		BatchFileA:         "conformance_batch_a.go",
 		BatchFileB:         "conformance_batch_b.go",
 		BatchContent:       "package conformance\n\nvar Batch = true\n",
+		BomCrlfFile:        "__oumv_conformance_bom_crlf.txt",
+		BomCrlfContent:     "\ufeffpackage conformance\r\n\r\nvar Value = 1\r\n",
+		BomCrlfVersion:     conformance.Version([]byte("\ufeffpackage conformance\r\n\r\nvar Value = 1\r\n")),
+		SymlinkFile:        "__oumv_conformance_symlink.txt",
+		SymlinkOutside:     "../oumv_conformance_outside.txt",
 	})
 	report.AdapterName = rt.Name()
 
