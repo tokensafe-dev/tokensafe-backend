@@ -4,13 +4,13 @@
   "specVersion": "1.8.0",
   "fixtureVersion": 22,
   "total": 62,
-  "passed": 61,
-  "failed": 1,
+  "passed": 62,
+  "failed": 0,
   "skipped": 0,
-  "attainedLevel": 1,
+  "attainedLevel": 3,
   "levels": {
     "1": "passed",
-    "2": "failed",
+    "2": "passed",
     "3": "passed"
   },
   "familyCoverage": {
@@ -235,8 +235,7 @@
     {
       "id": "verify-sandbox-rolls-back",
       "level": 2,
-      "status": "failed",
-      "error": "expected rolledBack=true, got false"
+      "status": "passed"
     },
     {
       "id": "apply-edit-batch-applies-all",
@@ -339,7 +338,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T21:34:56.901Z",
+  "generatedAt": "2026-11-30T21:37:17.491Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

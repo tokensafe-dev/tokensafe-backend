@@ -126,9 +126,14 @@ echo "▸ installing the fixture's Composer dependencies (Composer: $COMPOSER)"
 APP_PORT="$("$NODE" -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
 APP_LOG="$(dirname "$TMP")/$(basename "$TMP").laravel.log"
 echo "▸ starting the Laravel app on 127.0.0.1:$APP_PORT"
-# The fixture has no database: array-backed session/cache keep the framework from
-# resolving a SQLite file it does not ship (Laravel defaults to the database driver).
+# The fixture's dry-run sandbox needs a real connection: the middleware opens a
+# transaction on the application's own session and proves the rollback by reading
+# the probe row afterwards. A file-backed SQLite database keeps that honest (an
+# in-memory database would be a different database per connection).
+mkdir -p "$TMP/app/database"
+: > "$TMP/app/database/database.sqlite"
 ( cd "$TMP/app" && SESSION_DRIVER=array CACHE_STORE=array QUEUE_CONNECTION=sync \
+    DB_CONNECTION=sqlite DB_DATABASE="$TMP/app/database/database.sqlite" \
     exec "$PHP" -S "127.0.0.1:$APP_PORT" -t public ) >"$APP_LOG" 2>&1 &
 APP_PID=$!
 APP_READY=0
