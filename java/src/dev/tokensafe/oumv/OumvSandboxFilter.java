@@ -14,6 +14,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
 import org.springframework.web.context.support.WebApplicationContextUtils;
+import org.springframework.web.util.ContentCachingResponseWrapper;
 
 import javax.sql.DataSource;
 import java.io.IOException;
@@ -95,32 +96,22 @@ public class OumvSandboxFilter implements Filter {
 
         TransactionStatus status = transactionManager.getTransaction(
                 new DefaultTransactionDefinition(DefaultTransactionDefinition.PROPAGATION_REQUIRED));
+        // The verdict is only known after the chain ran, but by then the handler has
+        // already written the body: buffering keeps the response mutable so the header
+        // can still be set (a committed response would silently drop it).
+        ContentCachingResponseWrapper buffered = new ContentCachingResponseWrapper(httpResponse);
         String verdict;
         try {
-            chain.doFilter(request, response);
-            httpResponse.setHeader(ROLLBACK_HEADER, "unverified");
-            // Roll back while the response is still mutable-by-status only: the body may
-            // already be written by the handler, so the header is the evidence channel.
+            chain.doFilter(request, buffered);
             verdict = rollback(transactionManager, status, dataSource, probeTable, probeId);
         } catch (IOException | ServletException | RuntimeException error) {
-            verdict = rollback(transactionManager, status, dataSource, probeTable, probeId);
-            if (!httpResponse.isCommitted()) {
-                httpResponse.setHeader(ROLLBACK_HEADER, verdict);
-            }
+            rollback(transactionManager, status, dataSource, probeTable, probeId);
+            buffered.setHeader(ROLLBACK_HEADER, "unverified");
+            buffered.copyBodyToResponse();
             throw error;
         }
-        if (!httpResponse.isCommitted()) {
-            httpResponse.setHeader(ROLLBACK_HEADER, verdict);
-        } else {
-            // Committed body: the sidecar reads the header it got, so replace it only
-            // when the container still allows header mutation.
-            try {
-                httpResponse.setHeader(ROLLBACK_HEADER, verdict);
-            } catch (IllegalStateException ignored) {
-                // the request was already flushed; the sidecar treats a missing header
-                // as unverified, which is the honest default
-            }
-        }
+        buffered.setHeader(ROLLBACK_HEADER, verdict);
+        buffered.copyBodyToResponse();
     }
 
     @Override

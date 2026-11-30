@@ -18,7 +18,7 @@
     "pushCases": "n/a",
     "capabilityCases": "ran",
     "authCases": "n/a",
-    "absenceCases": "ran",
+    "absenceCases": "n/a",
     "discoveryCases": "ran",
     "wireCases": "ran",
     "policyCases": "n/a",
@@ -233,6 +233,11 @@
       "status": "passed"
     },
     {
+      "id": "verify-sandbox-rolls-back",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-batch-applies-all",
       "level": 3,
       "status": "passed"
@@ -318,11 +323,6 @@
       "status": "passed"
     },
     {
-      "id": "sandbox-unadvertised-is-rejected",
-      "level": 2,
-      "status": "passed"
-    },
-    {
       "id": "discovery-descriptor-registers-backend",
       "level": 1,
       "status": "passed"
@@ -388,7 +388,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T14:11:28.739Z",
+  "generatedAt": "2026-11-30T21:46:57.147Z",
   "environment": {
     "transport": "http",
     "profile": "backend",
