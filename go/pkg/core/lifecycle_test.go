@@ -26,6 +26,14 @@ func cleanEnv(t *testing.T) {
 	}
 }
 
+
+// rpcPost builds a JSON-RPC POST with the §2.2 Content-Type the binding requires.
+func rpcPost(body []byte) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
 func TestDisabledOUMVReturns404AndKeepsMainAppFunctional(t *testing.T) {
 	cleanEnv(t)
 	// Force production environment where OUMV is disabled by default
@@ -52,7 +60,7 @@ func TestDisabledOUMVReturns404AndKeepsMainAppFunctional(t *testing.T) {
 
 	// 2. Verify /__oumv/rpc returns 404 (not mounted, no information leaked)
 	rpcBody, _ := json.Marshal(protocol.NewRequest(1, protocol.MethodHandshake, nil))
-	reqRPC := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(rpcBody))
+	reqRPC := rpcPost(rpcBody)
 	recRPC := httptest.NewRecorder()
 	app.ServeHTTP(recRPC, reqRPC)
 
@@ -73,7 +81,7 @@ func TestAuthenticationEnforcement(t *testing.T) {
 	rpcBody, _ := json.Marshal(protocol.NewRequest(1, protocol.MethodHandshake, nil))
 
 	// 1. Missing token -> 401 Unauthorized
-	reqNoAuth := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(rpcBody))
+	reqNoAuth := rpcPost(rpcBody)
 	recNoAuth := httptest.NewRecorder()
 	app.ServeHTTP(recNoAuth, reqNoAuth)
 
@@ -82,7 +90,7 @@ func TestAuthenticationEnforcement(t *testing.T) {
 	}
 
 	// 2. Invalid token -> 401 Unauthorized
-	reqBadAuth := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(rpcBody))
+	reqBadAuth := rpcPost(rpcBody)
 	reqBadAuth.Header.Set("Authorization", "Bearer wrong-token")
 	recBadAuth := httptest.NewRecorder()
 	app.ServeHTTP(recBadAuth, reqBadAuth)
@@ -92,7 +100,7 @@ func TestAuthenticationEnforcement(t *testing.T) {
 	}
 
 	// 3. Valid Authorization Bearer header -> 200 OK
-	reqGoodAuth := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(rpcBody))
+	reqGoodAuth := rpcPost(rpcBody)
 	reqGoodAuth.Header.Set("Authorization", "Bearer super-secret-token")
 	recGoodAuth := httptest.NewRecorder()
 	app.ServeHTTP(recGoodAuth, reqGoodAuth)
@@ -102,7 +110,7 @@ func TestAuthenticationEnforcement(t *testing.T) {
 	}
 
 	// 4. Valid X-OUMV-Session-Token header -> 200 OK
-	reqSessionToken := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(rpcBody))
+	reqSessionToken := rpcPost(rpcBody)
 	reqSessionToken.Header.Set("X-OUMV-Session-Token", "super-secret-token")
 	recSessionToken := httptest.NewRecorder()
 	app.ServeHTTP(recSessionToken, reqSessionToken)
@@ -139,7 +147,7 @@ func TestCapabilityEnforcement(t *testing.T) {
 	// pillar method answers -32601 METHOD_NOT_FOUND, never -32007.
 	call := func(id int, method string, params interface{}) *protocol.OumvResponse {
 		body, _ := json.Marshal(protocol.NewRequest(id, method, params))
-		req := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(body))
+		req := rpcPost(body)
 		rec := httptest.NewRecorder()
 		app.ServeHTTP(rec, req)
 		var resp protocol.OumvResponse
@@ -191,7 +199,7 @@ func TestReadOnlyProfileHasNoWritingMethods(t *testing.T) {
 
 	call := func(id int, method string, params interface{}) *protocol.OumvResponse {
 		body, _ := json.Marshal(protocol.NewRequest(id, method, params))
-		req := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(body))
+		req := rpcPost(body)
 		rec := httptest.NewRecorder()
 		app.ServeHTTP(rec, req)
 		var resp protocol.OumvResponse
@@ -268,7 +276,7 @@ func TestSecurityBoundaryAndSensitivePathProtection(t *testing.T) {
 	traversalBody, _ := json.Marshal(protocol.NewRequest(1, protocol.MethodGetSource, protocol.GetSourceParams{
 		Path: "../../etc/passwd",
 	}))
-	reqTrav := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(traversalBody))
+	reqTrav := rpcPost(traversalBody)
 	recTrav := httptest.NewRecorder()
 	app.ServeHTTP(recTrav, reqTrav)
 
@@ -282,7 +290,7 @@ func TestSecurityBoundaryAndSensitivePathProtection(t *testing.T) {
 	envBody, _ := json.Marshal(protocol.NewRequest(2, protocol.MethodGetSource, protocol.GetSourceParams{
 		Path: ".env",
 	}))
-	reqEnv := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(envBody))
+	reqEnv := rpcPost(envBody)
 	recEnv := httptest.NewRecorder()
 	app.ServeHTTP(recEnv, reqEnv)
 
