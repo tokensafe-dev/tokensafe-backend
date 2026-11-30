@@ -31,6 +31,8 @@ go.work
 
 # TokenSafe local cache & runtime metrics
 .tokensafe/
+# `tokensafe map` output (generated, never committed)
+tokensafe-out/
 
 # Python
 __pycache__/
