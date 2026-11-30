@@ -51,6 +51,7 @@ def stats(rows: List[dict]) -> Dict[str, float]:
         "out_per_call": total_out / total_calls if total_calls else 0.0,
         "out_solved": out_solved,
         "reasoning": reasoning,
+        "reasoning_reported": any("reasoning_tokens" in (r.get("usage") or {}) for r in rows),
         "reasoning_per_call": reasoning / total_calls if total_calls else 0.0,
         "usd": sum(r["usage"]["usd"] for r in rows) / n,
         "hit": sum(r["usage"].get("cache_hit_tokens", 0) for r in rows) / n,
@@ -69,11 +70,12 @@ def arm_table(report: dict, rows: Dict[str, List[dict]]) -> str:
         if arm not in rows:
             continue
         s = stats(rows[arm])
+        reasoning_cell = f"{s['reasoning_per_call']:,.1f}" if s.get("reasoning_reported") else "—"
         out.append(
             f"| `{arm}` | {s['n']} | {s['solved']}/{s['n']} | {s['steps']:.1f} "
             f"({s['steps_min']}–{s['steps_max']}) | {s['inp']:,.0f} "
             f"({100 * s['hit'] / s['inp']:.0f}%) | {s['out']:,.0f} | {s['out_per_call']:,.1f} | "
-            f"{s['out_solved']:,.1f} | {s['reasoning_per_call']:,.1f} | ${s['usd']:.4f} |"
+            f"{s['out_solved']:,.1f} | {reasoning_cell} | ${s['usd']:.4f} |"
         )
     return "\n".join(out)
 
