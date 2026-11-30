@@ -33,10 +33,7 @@ type Case struct {
 	Preconditions      []string               `json:"preconditions"`
 	ExpectResultFields []string               `json:"expectResultFields"`
 	ExpectValues       map[string]interface{} `json:"expectValues"`
-	ExpectError        *struct {
-		Code int                    `json:"code"`
-		Data map[string]interface{} `json:"data"`
-	} `json:"expectError"`
+	ExpectError        *CaseError             `json:"expectError"`
 	ExpectLevelEquals           string `json:"expectLevelEquals"`
 	ExpectSha256Field           string `json:"expectSha256Field"`
 	ExpectArrayField            string `json:"expectArrayField"`
@@ -58,6 +55,16 @@ type Case struct {
 	RateLimitRequests int `json:"rateLimitRequests,omitempty"`
 	// Requests is how many calls the limited session issues (default: limit + 1).
 	Requests int `json:"requests,omitempty"`
+	// AbsentCapability gates an absenceCase on the capability NOT being advertised.
+	AbsentCapability string `json:"absentCapability,omitempty"`
+	// Profiles scopes an absenceCase to frontend/backend targets.
+	Profiles []string `json:"profiles,omitempty"`
+}
+
+// CaseError is the JSON-RPC error a case expects.
+type CaseError struct {
+	Code int                    `json:"code"`
+	Data map[string]interface{} `json:"data"`
 }
 
 // Spec is the fixture file: cases plus the version metadata they were written against.
@@ -74,6 +81,13 @@ type Spec struct {
 	// workspace policy off (`Run(..., WithPolicy())`): the refusal shape §3.1 rule 5
 	// reserves for a registered method, not method absence.
 	PolicyCases []Case `json:"policyCases"`
+	// AbsenceCases prove the negative contract: an unadvertised capability is
+	// refused with -32006, never silently ignored (spec §4.5, revision v1.18).
+	AbsenceCases []Case `json:"absenceCases"`
+	// DiscoveryCases assert the §9.2 workspace registry file the runtime wrote.
+	DiscoveryCases []DiscoveryCase `json:"discoveryCases"`
+	// WireCases carry raw frames the ordinary request model cannot express (§2.2).
+	WireCases []WireCase `json:"wireCases"`
 }
 
 // Options configure a Run. The zero value reproduces the historical behaviour.
@@ -83,6 +97,13 @@ type Options struct {
 	// capability cases — which require the permission this run switches off — are
 	// left out of the report.
 	Policy bool
+	// Profile is the adapter profile (`frontend` | `backend`); discovery and
+	// absence cases may be profile-scoped.
+	Profile string
+	// Discovery, when set, enables the §9.2 registry family.
+	Discovery *DiscoveryProbe
+	// Wire, when set, enables the HTTP raw-frame family.
+	Wire *WireProbe
 }
 
 // Option mutates Options.
@@ -267,6 +288,10 @@ func Run(dispatcher Dispatcher, spec Spec, markers Markers, opts ...Option) Repo
 			report.Cases = append(report.Cases, result)
 		}
 	}
+
+	runAbsenceCases(dispatcher, spec, markers, options, capabilities, &report)
+	runDiscoveryCases(spec, options, &report)
+	runWireCases(dispatcher, spec, markers, options, &report)
 
 	// Policy cases prove the §14.2 refusal: the method is registered (the capability
 	// is still advertised) and answers -32007 with the registry reason.

@@ -49,6 +49,9 @@ for required in "$CERTIFY" "$FIXTURES" "$MARKERS"; do
 done
 command -v node >/dev/null 2>&1 || { echo "node is required for oumv-certify" >&2; exit 2; }
 
+# §9.2: the discovery family reads the registry file this run writes.
+. "$REPO/python/cert_descriptor.sh"
+
 PORT="${PORT:-18120}"
 APP_DLL="$HERE/certapp/bin/Release/net10.0/TokenSafe.Oumv.CertApp.dll"
 # §12: the app is started with a token so the auth refusal cases run in the
@@ -81,6 +84,9 @@ stop_server() {
 
 cleanup() {
   stop_server
+  if [ -n "$WORKSPACE" ] && [ -f "$SEED_DESCRIPTOR" ]; then
+    check_descriptor_cleanup || true
+  fi
   # An EXIT trap's last failing test would become the script's exit status under
   # `set -e`, so the success path must end in an explicit `return 0`.
   if [ -n "$WORKSPACE" ]; then
@@ -103,6 +109,7 @@ SERVER_LOG="$(dirname "$WORKSPACE")/$(basename "$WORKSPACE").server.log"
 }
 
 start_server() {
+  seed_descriptor
   # CERT_READ_ONLY=1 boots the same app with the §8.5 profile: the adapter reads
   # TOKENSAFE_OUMV_READ_ONLY at AddTokensafe time and omits the writing methods.
   ( cd "$HERE/certapp" && TOKENSAFE_CERT_WORKSPACE="$WORKSPACE" TOKENSAFE_OUMV_AUTH_TOKEN="$CERT_TOKEN" \
@@ -137,9 +144,11 @@ prepare_workspace
 start_server
 node "$CERTIFY" --adapter dotnet-aspnetcore --framework aspnetcore --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" --auth \
+  --discovery-workspace "$WORKSPACE" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$REPORT" --min-level "$MIN_LEVEL"
 stop_server
+check_descriptor_cleanup
 rm -rf "$WORKSPACE"
 WORKSPACE=""
 
@@ -150,9 +159,11 @@ start_server
 node "$CERTIFY" --adapter dotnet-aspnetcore-sse --framework aspnetcore --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --sse "http://127.0.0.1:$PORT/__oumv/events" \
   --token "$CERT_TOKEN" --auth \
+  --discovery-workspace "$WORKSPACE" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$TRANSPORT_DIR/dotnet-aspnetcore-sse.json" --min-level "$MIN_LEVEL"
 stop_server
+check_descriptor_cleanup
 rm -rf "$WORKSPACE"
 WORKSPACE=""
 
@@ -163,9 +174,11 @@ start_server
 node "$CERTIFY" --adapter dotnet-aspnetcore-ws --framework aspnetcore --profile backend \
   --ws "ws://127.0.0.1:$PORT/__oumv/rpc" \
   --token "$CERT_TOKEN" \
+  --discovery-workspace "$WORKSPACE" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$TRANSPORT_DIR/dotnet-aspnetcore-ws.json" --min-level "$MIN_LEVEL"
 stop_server
+check_descriptor_cleanup
 rm -rf "$WORKSPACE"
 WORKSPACE=""
 
@@ -176,6 +189,7 @@ prepare_workspace
 CERT_READ_ONLY=1 start_server
 node "$CERTIFY" --adapter dotnet-aspnetcore --framework aspnetcore --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" --auth \
+  --discovery-workspace "$WORKSPACE" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$RO_REPORT" --min-level "$MIN_LEVEL"
 RO_CASES=$(node -e '
@@ -188,6 +202,7 @@ if (failed.length) { console.error("✗ failures: " + failed.map((c) => c.id + "
 ' "$RO_REPORT")
 echo "$RO_CASES"
 stop_server
+check_descriptor_cleanup
 rm -rf "$WORKSPACE"
 WORKSPACE=""
 

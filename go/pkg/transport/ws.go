@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -111,14 +112,52 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 				break
 			}
 
+			// §2.4 shares the §2.2 envelope rules: a batch frame answers an array,
+			// notifications get no entry, an empty batch is one -32600.
+			if trimmed := bytes.TrimSpace(payload); len(trimmed) > 0 && trimmed[0] == '[' {
+				var items []json.RawMessage
+				if err := json.Unmarshal(trimmed, &items); err != nil {
+					writeErrorFrame(write, protocol.ErrParseError, "Parse error: "+err.Error())
+					continue
+				}
+				if len(items) == 0 {
+					writeErrorFrame(write, protocol.ErrInvalidRequest, "INVALID_REQUEST: empty batch")
+					continue
+				}
+				responses := make([]*protocol.OumvResponse, 0, len(items))
+				for _, item := range items {
+					var probe struct {
+						ID interface{} `json:"id"`
+					}
+					_ = json.Unmarshal(item, &probe)
+					resp := dispatcher.Handle(context.Background(), item)
+					if probe.ID == nil {
+						continue
+					}
+					responses = append(responses, resp)
+				}
+				if len(responses) == 0 {
+					writeErrorFrame(write, protocol.ErrInvalidRequest, "INVALID_REQUEST: empty batch")
+					continue
+				}
+				raw, err := json.Marshal(responses)
+				if err != nil {
+					continue
+				}
+				if write(raw) != nil {
+					break
+				}
+				continue
+			}
+
 			var probe struct {
 				ID interface{} `json:"id"`
 			}
 			_ = json.Unmarshal(payload, &probe)
 
 			resp := dispatcher.Handle(context.Background(), payload)
-			if probe.ID == nil && resp.Error == nil {
-				continue // notification
+			if probe.ID == nil {
+				continue // notification: dispatched, never answered
 			}
 			raw, err := json.Marshal(resp)
 			if err != nil {
@@ -144,4 +183,12 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 		sessionMu.RUnlock()
 		dispatcher.EndSession(bound)
 	})
+}
+
+// writeErrorFrame writes one JSON-RPC error envelope over the socket.
+func writeErrorFrame(write func([]byte) error, code int, message string) {
+	resp := protocol.NewErrorResponse(nil, &protocol.OumvError{Code: code, Message: message})
+	if raw, err := json.Marshal(resp); err == nil {
+		_ = write(raw)
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -216,6 +217,62 @@ func adapterBuilders() []struct {
 	}
 }
 
+// startCertServer reserves a loopback port, tells the adapter where it serves
+// (TOKENSAFE_OUMV_APP_URL), seeds the frontend half of the §9.2 registry and
+// returns the live server plus the conformance options that probe both the
+// registry file and the HTTP wire rules.
+func startCertServer(t *testing.T, workspaceDir string, build func() http.Handler) (string, []conformance.Option) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("TOKENSAFE_HOME", home)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "http://" + listener.Addr().String()
+	t.Setenv("TOKENSAFE_OUMV_APP_URL", base)
+
+	// Seed the frontend entry before the backend mounts: the discovery case proves
+	// the writer preserved it (read-modify-write, atomic rename).
+	root, err := filepath.EvalSymlinks(workspaceDir)
+	if err != nil {
+		root = workspaceDir
+	}
+	registryPath := oumv.DescriptorPath(workspaceDir)
+	if err := os.MkdirAll(filepath.Dir(registryPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seeded, err := json.Marshal(map[string]interface{}{
+		"workspaceRoot": root,
+		"frontend": map[string]interface{}{
+			"type":         "frontend",
+			"name":         "conformance-frontend",
+			"version":      "1.0.0",
+			"url":          "http://127.0.0.1:1/__oumv/rpc",
+			"capabilities": map[string]interface{}{"observeLevels": []string{"L0"}, "transports": []string{"http"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registryPath, seeded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewUnstartedServer(build())
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(func() {
+		server.Close()
+		_ = os.Remove(registryPath)
+	})
+	return base, []conformance.Option{
+		conformance.WithProfile("backend"),
+		conformance.WithDiscovery(workspaceDir, home, base+"/__oumv/rpc"),
+		conformance.WithWireHTTP(base+"/__oumv/rpc", ""),
+	}
+}
+
 // TestAdapterCertification certifies each framework adapter over HTTP and writes
 // a machine-readable report (CERT_OUT_DIR) so the level claim is reproducible.
 func TestAdapterCertification(t *testing.T) {
@@ -234,15 +291,14 @@ func TestAdapterCertification(t *testing.T) {
 			workspaceDir := t.TempDir()
 			rt := newTestRuntime(t, "tokensafe-"+tc.framework, workspaceDir)
 			rt.SetDBSandbox(newCertSandbox(t))
-			handler := tc.build(t, rt)
-			server := httptest.NewServer(handler)
-			defer server.Close()
+			base, certOptions := startCertServer(t, workspaceDir, func() http.Handler { return tc.build(t, rt) })
 
 			markers := workspace(t, workspaceDir, "GET /api/v1/orders")
 			report := conformance.Run(
-				httpDispatcher{url: server.URL + "/__oumv/rpc"},
+				httpDispatcher{url: base + "/__oumv/rpc"},
 				spec,
 				markers,
+				certOptions...,
 			)
 			report.AdapterName = tc.id
 			report.Framework = tc.framework
@@ -294,15 +350,14 @@ func TestAdapterReadOnlyCertification(t *testing.T) {
 			workspaceDir := t.TempDir()
 			rt := newRuntimeWithCapabilities(t, "tokensafe-"+tc.framework+"-readonly", workspaceDir, false, false)
 			rt.SetDBSandbox(newCertSandbox(t))
-			handler := tc.build(t, rt)
-			server := httptest.NewServer(handler)
-			defer server.Close()
+			base, certOptions := startCertServer(t, workspaceDir, func() http.Handler { return tc.build(t, rt) })
 
 			markers := workspace(t, workspaceDir, "GET /api/v1/orders")
 			report := conformance.Run(
-				httpDispatcher{url: server.URL + "/__oumv/rpc"},
+				httpDispatcher{url: base + "/__oumv/rpc"},
 				spec,
 				markers,
+				certOptions...,
 			)
 			report.AdapterName = tc.id
 			report.Framework = tc.framework

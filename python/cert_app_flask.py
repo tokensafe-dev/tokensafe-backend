@@ -12,8 +12,14 @@ import tempfile
 
 from flask import Flask, jsonify, request
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
 
 from tokensafe_python.adapters.flask import mount_tokensafe
+from tokensafe_python.core.sandbox_session import (
+    bind_sandbox_session,
+    current_sandbox_session,
+    reset_sandbox_session,
+)
 
 WORKSPACE = os.environ.get("TOKENSAFE_CERT_WORKSPACE") or os.getcwd()
 # The database lives OUTSIDE the workspace: SQLite touches its file (journal, WAL,
@@ -59,14 +65,33 @@ def create_order():
     return jsonify({"id": 1, "order": payload}), 201
 
 
+def sandbox_run(dispatch):
+    """§4.5: one transaction on the app's own session, always rolled back.
+
+    The WSGI executor calls this inside its worker thread, so the connection, the
+    session and the dispatched request share one thread (SQLite requires it).
+    """
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        session = Session(bind=connection)
+        token = bind_sandbox_session(session)
+        try:
+            dispatch()
+        finally:
+            reset_sandbox_session(token)
+            session.close()
+            transaction.rollback()
+    return {"rolled_back": True}
+
+
 @app.post("/__oumv_sandbox_probe")
 def sandbox_probe():
     if request.headers.get("X-TokenSafe-Dry-Run") != "true":
         return jsonify({"error": "dry-run header required"}), 400
-    with engine.connect() as connection:
-        transaction = connection.begin()
-        connection.execute(text("UPDATE cert_probe SET v = 1 WHERE id = 1"))
-        transaction.rollback()
+    session = current_sandbox_session()
+    if session is None:
+        return jsonify({"error": "sandbox session is not bound"}), 409
+    session.execute(text("UPDATE cert_probe SET v = 1 WHERE id = 1"))
     return jsonify({"ok": True})
 
 
@@ -76,8 +101,11 @@ app.extensions["sqlalchemy"] = _FlaskSqlAlchemyShim(engine)
 
 mounted = mount_tokensafe(
     app,
-    auto_discover=False,
+    auto_discover=True,
     project_root=WORKSPACE,
+    sandbox_run=sandbox_run,
+    host=os.environ.get("TOKENSAFE_CERT_HOST", "127.0.0.1"),
+    port=int(os.environ.get("TOKENSAFE_CERT_PORT", "5000")),
     read_only=READ_ONLY,
     permissions={"query": False} if QUERY_DISABLED else None,
 )

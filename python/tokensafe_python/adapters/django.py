@@ -12,7 +12,7 @@ chain and URL resolution.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from tokensafe_python.adapters._http_binding import (
     register_declared_operations,
@@ -69,6 +69,7 @@ class TokenSafeDjango:
         *,
         rpc_path: str = "/__oumv/rpc",
         db_engine: Optional[Any] = None,
+        sandbox_run: Optional[Callable] = None,
         auto_discover: bool = True,
         host: str = "127.0.0.1",
         port: int = 8000,
@@ -92,7 +93,11 @@ class TokenSafeDjango:
         self._binding = WSGIBinding(self.runtime, rpc_path=rpc_path)
         self._introspect_urls()
         register_declared_operations(self.runtime)
-        self.runtime.set_action_executor(make_wsgi_action_executor(self._dispatch))
+        executor = make_wsgi_action_executor(self._dispatch, sandbox_run)
+        self.runtime.set_action_executor(executor)
+        if sandbox_run is not None:
+            # WSGI: the hook must own the worker thread's connection.
+            self.runtime.set_sandbox_executor(executor.sandbox_execute)
         self._mount()
         if auto_discover:
             write_discovery_descriptor(self.runtime, host=host, port=port, rpc_path=rpc_path)

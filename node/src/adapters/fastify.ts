@@ -55,9 +55,20 @@ export async function registerTokensafe(
   const httpHandler = createHttpHandler({ runtime, authToken: options.authToken, requireAuth: options.requireAuth });
   const sseHandler = createSseHandler({ runtime, authToken: options.authToken, requireAuth: options.requireAuth });
 
+  // Keep the raw bytes: Fastify's JSON parser answers 400 for malformed JSON,
+  // while §2.2 wants 200 + -32700, and it enforces its own 1 MiB limit before
+  // the transport can answer the spec's 413.
+  fastify.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_request, body, done) => {
+    done(null, body);
+  });
+  // Any other media type must reach the transport so it can answer 415 + -32600
+  // itself instead of Fastify's own error envelope.
+  fastify.addContentTypeParser('*', { parseAs: 'buffer' }, (_request, body, done) => {
+    done(null, body);
+  });
+
   const bridge = (handler: (req: any, res: any) => Promise<boolean>) => async (request: FastifyRequest, reply: FastifyReply) => {
-    // Fastify's JSON parser already consumed the stream; hand the parsed body to
-    // the transport, which honours it instead of re-reading (spec §2.2 batch too).
+    // Hand the raw bytes to the transport, which parses and enforces §2.2.
     if (request.body !== undefined) (request.raw as any).body = request.body;
     const handled = await handler(request.raw, reply.raw);
     if (!handled) {
@@ -70,6 +81,8 @@ export async function registerTokensafe(
   fastify.route({
     method: ['POST', 'OPTIONS'],
     url: runtime.transportPath,
+    // The transport owns the limit; give it one byte of headroom to answer 413.
+    bodyLimit: runtime.maxBodyBytes + 1,
     handler: bridge(httpHandler),
   });
   fastify.route({

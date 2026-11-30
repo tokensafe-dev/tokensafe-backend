@@ -1,35 +1,80 @@
 """
-Database transactional sandbox with automatic dry-run rollback and SQL query inspection.
+Database transactional sandbox (spec §4.5).
+
+The runtime does not own the application's ORM session, so it cannot transparently
+open a transaction around a dispatched request: a connection it opened would be a
+different transaction from the one the app's session uses. The adopter therefore
+supplies an explicit ``sandbox_run(dispatch)`` hook that opens one transaction on
+the application's own session, runs the whole dispatch inside it and always rolls
+it back. ``rolledBack`` is reported only from that hook's outcome.
+
+SQLAlchemy query counting stays here for ``dbDiff.queries`` (observation), but it
+is never used as rollback evidence: any connection of the engine can raise a
+``rollback`` event, including a read-only one closing at the end of a request.
 """
 
+import inspect
 import time
-from typing import Any, Dict, List, Optional
-from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable, Dict, List, Optional
+
+
+@dataclass
+class SandboxOutcome:
+    """What the adopter's sandbox hook observed for one verify window."""
+
+    rolled_back: bool
+    queries: Optional[int] = None
+
+
+SandboxRun = Callable[[Callable[[], Awaitable[Any]]], Any]
 
 
 class DBSandbox:
-    """Manages transactional sandboxes and records executed SQL queries."""
+    """Wraps the adopter's transaction hook and records executed SQL queries."""
 
-    def __init__(self, engine: Optional[Any] = None):
+    def __init__(self, engine: Optional[Any] = None, run: Optional[SandboxRun] = None):
         self._engine = engine
+        self._run = run
         self._query_log: List[Dict[str, Any]] = []
         self._is_recording = False
-        self._rollback_count = 0
         self._setup_listeners()
 
     def has_engine(self) -> bool:
         """Returns True when a SQLAlchemy engine is wired into the sandbox."""
         return self._engine is not None
 
+    def has_run_hook(self) -> bool:
+        """True only when the adopter supplied the transaction hook (spec §4.5)."""
+        return self._run is not None
+
+    async def run(self, dispatch: Callable[[], Awaitable[Any]]) -> SandboxOutcome:
+        """Runs ``dispatch`` inside the adopter's transaction and reports its outcome.
+
+        The hook may be synchronous or asynchronous; both forms are awaited here.
+        A hook that returns a plain bool, a ``SandboxOutcome`` or a mapping with
+        ``rolled_back`` is accepted, so a minimal adopter never has to import this
+        module just to answer.
+        """
+        if self._run is None:
+            raise RuntimeError("no sandbox_run hook is wired")
+        outcome = self._run(dispatch)
+        if inspect.isawaitable(outcome):
+            outcome = await outcome
+        if isinstance(outcome, SandboxOutcome):
+            return outcome
+        if isinstance(outcome, dict):
+            return SandboxOutcome(bool(outcome.get("rolled_back")), outcome.get("queries"))
+        return SandboxOutcome(bool(outcome))
+
     def _setup_listeners(self):
-        """Attaches query execution and rollback listeners to SQLAlchemy engine if available."""
+        """Attaches query-execution listeners to the SQLAlchemy engine, if available."""
         if not self._engine:
             return
 
         try:
             from sqlalchemy import event
 
-            # If AsyncEngine, listen on the sync engine
             target = getattr(self._engine, "sync_engine", self._engine)
 
             @event.listens_for(target, "before_cursor_execute")
@@ -41,83 +86,15 @@ class DBSandbox:
                         "timestamp": time.time(),
                         "executemany": executemany,
                     })
-
-            @event.listens_for(target, "rollback")
-            def on_rollback(conn):
-                # Real ROLLBACK observed on a connection of this engine
-                if self._is_recording:
-                    self._rollback_count += 1
         except Exception:
             pass
 
     def start_recording(self):
         self._query_log = []
         self._is_recording = True
-        self._rollback_count = 0
 
     def stop_recording(self) -> List[Dict[str, Any]]:
         self._is_recording = False
         log = list(self._query_log)
         self._query_log = []
         return log
-
-    def rollback_observed(self) -> bool:
-        """True only when an actual ROLLBACK fired on the engine during the recording window.
-
-        Evidence-based rollback reporting: a dry-run without an observed engine
-        rollback MUST NOT be reported as rolled back (OUMV spec §6.2).
-        """
-        return self._rollback_count > 0
-
-    @asynccontextmanager
-    async def simulate_async(self, session: Optional[Any] = None):
-        """Async context manager that forces transaction rollback on completion."""
-        self.start_recording()
-        # If an explicit SQLAlchemy async session or connection is provided
-        nested = None
-        if session and hasattr(session, "begin_nested"):
-            try:
-                nested = await session.begin_nested()
-            except Exception:
-                nested = None
-
-        try:
-            yield self
-        finally:
-            if nested and hasattr(nested, "rollback"):
-                try:
-                    await nested.rollback()
-                except Exception:
-                    pass
-            elif session and hasattr(session, "rollback"):
-                try:
-                    await session.rollback()
-                except Exception:
-                    pass
-            self.stop_recording()
-
-    @contextmanager
-    def simulate_sync(self, session: Optional[Any] = None):
-        """Sync context manager that forces transaction rollback on completion."""
-        self.start_recording()
-        nested = None
-        if session and hasattr(session, "begin_nested"):
-            try:
-                nested = session.begin_nested()
-            except Exception:
-                nested = None
-
-        try:
-            yield self
-        finally:
-            if nested and hasattr(nested, "rollback"):
-                try:
-                    nested.rollback()
-                except Exception:
-                    pass
-            elif session and hasattr(session, "rollback"):
-                try:
-                    session.rollback()
-                except Exception:
-                    pass
-            self.stop_recording()

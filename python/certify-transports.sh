@@ -33,13 +33,16 @@ PYTHON="${PYTHON:-$HERE/.venv/bin/python}"
 [ -n "$PYTHON" ] || { echo "python interpreter not found; set PYTHON" >&2; exit 2; }
 command -v node >/dev/null 2>&1 || { echo "node is required for oumv-certify" >&2; exit 2; }
 
+# §9.2: the discovery family reads the registry file this run writes.
+. "$HERE/cert_descriptor.sh"
+
 mkdir -p "$REPORT_DIR"
 WORKSPACE=""
 SERVER_PID=""
 
 stop_server() {
   if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
-    kill "$SERVER_PID" 2>/dev/null || true
+    kill -TERM "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
   fi
   SERVER_PID=""
@@ -74,8 +77,10 @@ start_server() {
     echo "✗ port $PORT is already in use; kill the stale server first" >&2
     return 1
   fi
+  seed_descriptor
   SERVER_LOG="$WORKSPACE/uvicorn.log"
-  ( export TOKENSAFE_CERT_WORKSPACE="$WORKSPACE" TOKENSAFE_OUMV_AUTH_TOKEN="$CERT_TOKEN"; cd "$HERE"; \
+  ( export TOKENSAFE_CERT_WORKSPACE="$WORKSPACE" TOKENSAFE_OUMV_AUTH_TOKEN="$CERT_TOKEN" \
+      TOKENSAFE_CERT_PORT="$PORT"; cd "$HERE"; \
     exec "$PYTHON" -m uvicorn cert_app:app --host 127.0.0.1 --port "$PORT" --log-level warning ) \
     >"$SERVER_LOG" 2>&1 &
   SERVER_PID=$!
@@ -95,8 +100,11 @@ prepare_workspace
 start_server
 node "$CERTIFY" --adapter python-fastapi-ws --framework fastapi --profile backend \
   --ws "ws://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" --markers "@$MARKERS" --fixtures "$OUMV/fixtures/conformance-cases.json" \
+  --discovery-workspace "$WORKSPACE" \
   --report "$REPORT_DIR/python-fastapi-ws.json" --min-level 3
+check_sandbox_row "$WORKSPACE/cert.sqlite"
 stop_server
+check_descriptor_cleanup
 rm -rf "$WORKSPACE"
 WORKSPACE=""
 
@@ -106,9 +114,12 @@ start_server
 node "$CERTIFY" --adapter python-fastapi-sse --framework fastapi --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --sse "http://127.0.0.1:$PORT/__oumv/events" \
   --token "$CERT_TOKEN" --auth \
+  --discovery-workspace "$WORKSPACE" \
   --markers "@$MARKERS" --fixtures "$OUMV/fixtures/conformance-cases.json" \
   --report "$REPORT_DIR/python-fastapi-sse.json" --min-level 3
+check_sandbox_row "$WORKSPACE/cert.sqlite"
 stop_server
+check_descriptor_cleanup
 rm -rf "$WORKSPACE"
 WORKSPACE=""
 

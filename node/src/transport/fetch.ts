@@ -66,6 +66,14 @@ export function createFetchHandlers(options: FetchHandlerOptions): FetchHandlers
         401
       );
     }
+    // §2.2: the body must be JSON; anything else is a transport failure (415).
+    const contentType = String(request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    if (contentType !== 'application/json') {
+      return jsonResponse(
+        failure(null, ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: application/json required'),
+        415
+      );
+    }
     const raw = await request.text();
     if (new TextEncoder().encode(raw).length > maxBodyBytes) {
       return jsonResponse(failure(null, ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: body too large'), 413);
@@ -74,7 +82,9 @@ export function createFetchHandlers(options: FetchHandlerOptions): FetchHandlers
     try {
       payload = parsePayload(raw);
     } catch (error: any) {
-      return jsonResponse(failure(null, ERROR_CODES.PARSE_ERROR, error?.message ?? 'PARSE_ERROR'));
+      // Keep the parsePayload verdict: invalid JSON is -32700, an empty batch
+      // and a non-object body are -32600.
+      return jsonResponse(failure(null, error?.code ?? ERROR_CODES.PARSE_ERROR, error?.message ?? 'PARSE_ERROR'));
     }
     try {
       return jsonResponse(await dispatchAll(dispatcher, payload));

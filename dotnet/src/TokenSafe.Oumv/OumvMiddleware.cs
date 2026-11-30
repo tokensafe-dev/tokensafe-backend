@@ -248,6 +248,9 @@ public sealed class OumvMiddleware
         return local is null || System.Net.IPAddress.IsLoopback(local);
     }
 
+    /// <summary>§2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.</summary>
+    private const int MaxBodyBytes = 8 * 1024 * 1024;
+
     private static async Task RefuseAsync(HttpContext context, int status, string message, string? reason)
     {
         context.Response.StatusCode = status;
@@ -265,9 +268,36 @@ public sealed class OumvMiddleware
     private async Task HandleRpcAsync(HttpContext context)
     {
         context.Response.ContentType = "application/json";
+        // §2.2: the body must be JSON; anything else is a transport failure (415).
+        var contentType = context.Request.ContentType?.Split(';')[0].Trim().ToLowerInvariant();
+        if (contentType != "application/json")
+        {
+            context.Response.StatusCode = StatusCodes.Status415UnsupportedMediaType;
+            await WriteJsonAsync(context, new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = null,
+                ["error"] = new JsonObject
+                {
+                    ["code"] = OumvErrorCode.InvalidRequest,
+                    ["message"] = "INVALID_REQUEST: application/json required",
+                },
+            });
+            return;
+        }
+        if (context.Request.ContentLength is long declared && declared > MaxBodyBytes)
+        {
+            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+            return;
+        }
         string body;
         using (var reader = new StreamReader(context.Request.Body, Encoding.UTF8))
             body = await reader.ReadToEndAsync(context.RequestAborted);
+        if (Encoding.UTF8.GetByteCount(body) > MaxBodyBytes)
+        {
+            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+            return;
+        }
 
         JsonNode? payload;
         try

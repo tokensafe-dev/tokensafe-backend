@@ -21,6 +21,9 @@ from typing import Any, Dict, Optional, Tuple
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.websockets import WebSocketDisconnect
 
+# §2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.
+MAX_BODY_BYTES = 8 * 1024 * 1024
+
 # Keep in step with python/pyproject.toml [project].version. The discovery
 # descriptor advertises it to the workspace registry.
 PACKAGE_VERSION = "0.12.0"
@@ -195,16 +198,37 @@ class HTTPBinding:
         """POST /rpc: authenticate, parse, dispatch, answer (spec §2.2)."""
         if not is_authorized(request.headers):
             return auth_refusal()
+        content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+        if content_type != "application/json":
+            return JSONResponse(
+                content={
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": "INVALID_REQUEST: application/json required"},
+                },
+                status_code=415,
+            )
+        # §2.2: bodies above maxBodyBytes are refused before parsing.
         try:
-            body = await request.json()
-        except Exception as e:
+            declared = int(request.headers.get("content-length") or 0)
+        except (TypeError, ValueError):
+            declared = 0
+        if declared > MAX_BODY_BYTES:
+            return Response(status_code=413)
+        raw = await request.body()
+        if len(raw) > MAX_BODY_BYTES:
+            return Response(status_code=413)
+        try:
+            body = _json.loads(raw.decode("utf-8")) if raw else None
+        except (ValueError, UnicodeDecodeError) as e:
+            # A parse error is a JSON-RPC error: HTTP stays 200 (§2.2 reserves 4xx
+            # for transport failures).
             return JSONResponse(
                 content={
                     "jsonrpc": "2.0",
                     "id": None,
                     "error": {"code": -32700, "message": f"Parse error: {str(e)}"}
-                },
-                status_code=400,
+                }
             )
         res = await self.runtime.rpc.handle_payload(body)
         return JSONResponse(content=res)
@@ -293,10 +317,17 @@ class HTTPBinding:
             while True:
                 payload = await websocket.receive_json()
                 result = await self.runtime.rpc.handle_payload(payload)
-                if isinstance(payload, dict) and payload.get("id") is not None:
+                should_reply = False
+                if isinstance(payload, list):
+                    # §2.4 shares the §2.2 envelope rules: a batch answers an array
+                    # (notifications already dropped), an empty batch one -32600.
+                    should_reply = (isinstance(result, list) and len(result) > 0) or isinstance(result, dict)
+                elif isinstance(payload, dict) and payload.get("id") is not None:
+                    should_reply = True
+                if should_reply:
                     async with send_lock:
                         await websocket.send_json(result)
-                    if payload.get("method") == "oumv/handshake" and isinstance(result, dict):
+                    if isinstance(payload, dict) and payload.get("method") == "oumv/handshake" and isinstance(result, dict):
                         # A rejected handshake must not unbind a live session:
                         # only a successful result carrying a sessionId rebinds.
                         handshake_result = result.get("result")
@@ -325,17 +356,25 @@ class HTTPBinding:
 
 
 def write_discovery_descriptor(runtime, *, host: str, port: int, rpc_path: str) -> None:
-    """Spec §9.2: the discovery descriptor lives outside the repository."""
-    from tokensafe_python.core.session import write_descriptor
+    """Spec §9.2: the discovery descriptor lives outside the repository.
 
+    The writer must remove only its own entry on shutdown; WSGI bindings have no
+    shutdown event, so the removal is registered at exit (safe on every binding).
+    """
+    import atexit
+
+    from tokensafe_python.core.session import delete_descriptor, write_descriptor
+
+    project_root = runtime._project_root_abs()
     write_descriptor(
-        project_root=runtime._project_root_abs(),
+        project_root=project_root,
         url=f"http://{host}:{port}{rpc_path}",
         name="tokensafe-python",
         version=PACKAGE_VERSION,
         session_token="",
         transports=["http", "sse", "ws"],
     )
+    atexit.register(delete_descriptor, project_root)
 
 
 def install_lifespan_hooks(app, on_startup, on_shutdown) -> None:

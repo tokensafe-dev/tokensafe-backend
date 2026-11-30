@@ -2,7 +2,9 @@ import type { IncomingMessage, Server } from 'node:http';
 import type { Express } from 'express';
 import path from 'node:path';
 import { deleteDescriptor, writeDescriptor } from '../descriptor.js';
+import { ERROR_CODES } from '../errors.js';
 import { OumvRuntime, type OumvRuntimeOptions } from '../runtime.js';
+import { failure } from '../transport/dispatcher.js';
 import { createHttpHandler } from '../transport/http.js';
 import { createSseHandler } from '../transport/sse.js';
 import { withDetectedSandbox } from '../sandbox-detect.js';
@@ -97,6 +99,32 @@ export function mountTokensafe(app: Express, options: ExpressAdapterOptions = {}
     void sseHandler(req, res).then((handled) => {
       if (!handled) next();
     });
+  });
+
+  // A host body parser mounted before the adapter rejects malformed JSON with 400.
+  // §2.2 wants 200 + -32700 (4xx is reserved for 401/403/405/413) and 413 for an
+  // oversized body, so those two parser failures are rewritten on the RPC path.
+  app.use((err: any, req: any, res: any, next: any) => {
+    const pathname = String(req?.originalUrl ?? req?.url ?? '').split('?')[0];
+    if (pathname !== runtime.transportPath) {
+      next(err);
+      return;
+    }
+    if (err?.type === 'entity.parse.failed') {
+      res
+        .status(200)
+        .set('Content-Type', 'application/json')
+        .json(failure(null, ERROR_CODES.PARSE_ERROR, `Parse error: ${err.message}`));
+      return;
+    }
+    if (err?.type === 'entity.too.large') {
+      res
+        .status(413)
+        .set('Content-Type', 'application/json')
+        .json(failure(null, ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: body too large'));
+      return;
+    }
+    next(err);
   });
 
   runtime.setTransports(['http', 'sse']);

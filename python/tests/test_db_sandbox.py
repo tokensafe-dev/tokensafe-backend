@@ -1,12 +1,25 @@
 """
-Tests for DBSandbox transactional rollback and query recording.
+Tests for the §4.5 sandbox hook and query recording.
+
+The runtime does not own the application's transaction: the adopter's
+``sandbox_run(dispatch)`` hook does, and ``rolledBack`` is reported only from what
+that hook observed. These tests pin that contract, including the false-positive
+an engine-level ``rollback`` event used to produce.
 """
+
+import asyncio
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
 
 from tokensafe_python.core.db_sandbox import DBSandbox
 from tokensafe_python.core.runtime import OUMVRuntime
+from tokensafe_python.core.sandbox_session import (
+    bind_sandbox_session,
+    current_sandbox_session,
+    reset_sandbox_session,
+)
 from tokensafe_python.protocol.errors import OumvError
 
 
@@ -24,74 +37,46 @@ def test_db_sandbox_recording():
     assert sandbox._is_recording is False
 
 
-def test_db_sandbox_sync_context_mock():
+async def test_db_sandbox_hook_reports_its_own_outcome():
+    """A sync or async hook, a bool, a mapping or a SandboxOutcome all normalize."""
+    sandbox = DBSandbox(run=lambda dispatch: {"rolled_back": True, "queries": 3})
+    assert sandbox.has_run_hook() is True
+    outcome = await sandbox.run(lambda: None)
+    assert outcome.rolled_back is True
+    assert outcome.queries == 3
+
+    async def async_hook(dispatch):
+        await dispatch()
+        return True
+
+    async def dispatch():
+        return None
+
+    sandbox = DBSandbox(run=async_hook)
+    outcome = await sandbox.run(dispatch)
+    assert outcome.rolled_back is True
+
+    sandbox = DBSandbox(run=lambda dispatch: False)
+    assert (await sandbox.run(lambda: None)).rolled_back is False
+
+
+def test_db_sandbox_without_hook_cannot_run():
     sandbox = DBSandbox()
-
-    class MockSession:
-        def __init__(self):
-            self.rolled_back = False
-
-        def rollback(self):
-            self.rolled_back = True
-
-    session = MockSession()
-
-    with sandbox.simulate_sync(session=session):
-        sandbox._query_log.append({"sql": "INSERT INTO users VALUES ('alice')", "parameters": {}})
-
-    assert session.rolled_back is True
+    assert sandbox.has_run_hook() is False
+    with pytest.raises(RuntimeError):
+        asyncio.run(sandbox.run(lambda: None))
 
 
-@pytest.mark.parametrize("commit", [False, True])
-def test_db_sandbox_rollback_evidence(commit):
-    """rollback_observed() must reflect actual ROLLBACK events on the engine."""
+def test_engine_rollback_event_is_not_evidence():
+    """A ROLLBACK on any connection of the engine must not imply a sandbox rollback."""
     engine = create_engine("sqlite:///:memory:")
     sandbox = DBSandbox(engine=engine)
-    assert sandbox.has_engine() is True
-
     sandbox.start_recording()
-    with engine.begin() as conn:
-        conn.execute(text("CREATE TABLE t (id INTEGER)"))
     with engine.connect() as conn:
-        trans = conn.begin()
-        conn.execute(text("INSERT INTO t VALUES (1)"))
-        if commit:
-            trans.commit()
-        else:
-            trans.rollback()
+        conn.begin().rollback()
     queries = sandbox.stop_recording()
-
-    assert len(queries) >= 1
-    if commit:
-        assert sandbox.rollback_observed() is False
-    else:
-        assert sandbox.rollback_observed() is True
-
-
-def test_db_sandbox_rollback_window_resets_between_recordings():
-    engine = create_engine("sqlite:///:memory:")
-    sandbox = DBSandbox(engine=engine)
-
-    # First window: a real rollback happens
-    sandbox.start_recording()
-    with engine.connect() as conn:
-        trans = conn.begin()
-        trans.rollback()
-    sandbox.stop_recording()
-    assert sandbox.rollback_observed() is True
-
-    # Second window: no rollback happens — counter must reset
-    sandbox.start_recording()
-    sandbox.stop_recording()
-    assert sandbox.rollback_observed() is False
-
-
-def test_db_sandbox_without_engine_reports_not_observed():
-    sandbox = DBSandbox()
-    assert sandbox.has_engine() is False
-    sandbox.start_recording()
-    sandbox.stop_recording()
-    assert sandbox.rollback_observed() is False
+    assert hasattr(sandbox, "start_recording") and queries == []
+    assert not hasattr(sandbox, "rollback_observed"), "the engine event is observation, not evidence"
 
 
 def _engine_with_row():
@@ -102,28 +87,43 @@ def _engine_with_row():
     return engine
 
 
-def _writing_executor(engine, fail_from_call=None):
+def _sandbox_runtime(engine, *, rolled_back=True, fail_from_call=None, queries=1):
     calls = []
+    hook_calls = []
+
+    async def hook(dispatch):
+        hook_calls.append(1)
+        with engine.connect() as conn:
+            tx = conn.begin()
+            session = Session(bind=conn)
+            token = bind_sandbox_session(session)
+            try:
+                await dispatch()
+            finally:
+                reset_sandbox_session(token)
+                session.close()
+                tx.rollback()
+        return {"rolled_back": rolled_back, "queries": queries}
+
+    runtime = OUMVRuntime(db_engine=engine, db_sandbox_run=hook)
 
     async def execute(path, method, body=None, headers=None, query_params=None, dry_run=True):
         calls.append(path)
         assert dry_run is True, "the sandbox must dispatch with the dry-run header"
-        with engine.connect() as conn:
-            tx = conn.begin()
-            conn.execute(text("UPDATE items SET name = 'b' WHERE id = 1"))
-            tx.rollback()
+        session = current_sandbox_session()
+        assert session is not None, "the route must use the session the hook bound"
+        session.execute(text("UPDATE items SET name = 'b' WHERE id = 1"))
         if fail_from_call is not None and len(calls) >= fail_from_call:
             return {"error": "boom"}, 500
         return {"ok": True}, 200
 
-    return execute, calls
+    runtime.set_action_executor(execute)
+    return runtime, calls, hook_calls
 
 
-async def test_verify_sandbox_reports_verified_rollback():
+async def test_verify_sandbox_reports_the_hooks_rollback():
     engine = _engine_with_row()
-    runtime = OUMVRuntime(db_engine=engine)
-    executor, _ = _writing_executor(engine)
-    runtime.set_action_executor(executor)
+    runtime, _calls, hook_calls = _sandbox_runtime(engine)
 
     result = await runtime.handle_oumv_verify(target="POST /api/items", sandbox={"mode": "rollback"})
 
@@ -134,12 +134,24 @@ async def test_verify_sandbox_reports_verified_rollback():
     assert result["dbDiff"]["queries"] == 1
     assert result["dbDiff"]["driver"] == "sqlite"
     assert "persistent database state" not in result["scope"]["notExecuted"]
+    assert len(hook_calls) == 1
 
     with engine.connect() as conn:
         assert conn.execute(text("SELECT name FROM items WHERE id = 1")).scalar_one() == "a"
 
 
-async def test_verify_sandbox_without_engine_is_rejected():
+async def test_verify_sandbox_reports_unverified_when_the_hook_does_not_roll_back():
+    engine = _engine_with_row()
+    runtime, _calls, _hook_calls = _sandbox_runtime(engine, rolled_back=False)
+
+    result = await runtime.handle_oumv_verify(target="POST /api/items", sandbox={"mode": "rollback"})
+
+    assert result["rolledBack"] is False
+    assert result["rollbackStatus"] == "unverified"
+    assert "persistent database state" in result["scope"]["notExecuted"]
+
+
+async def test_verify_sandbox_without_hook_is_rejected():
     """§4.5: sandbox=rollback without the advertised capability is -32006."""
     runtime = OUMVRuntime()
 
@@ -154,11 +166,9 @@ async def test_verify_sandbox_without_engine_is_rejected():
     assert exc.value.data["reason"] == "capability_not_advertised"
 
 
-async def test_verify_sandbox_multistep_shares_one_window_and_reports_failure():
+async def test_verify_sandbox_multistep_uses_one_hook_window():
     engine = _engine_with_row()
-    runtime = OUMVRuntime(db_engine=engine)
-    executor, calls = _writing_executor(engine, fail_from_call=2)
-    runtime.set_action_executor(executor)
+    runtime, calls, hook_calls = _sandbox_runtime(engine, fail_from_call=2)
 
     result = await runtime.handle_oumv_verify(
         steps=[{"target": "POST /a"}, {"target": "POST /b"}], sandbox={"mode": "rollback"}
@@ -166,8 +176,8 @@ async def test_verify_sandbox_multistep_shares_one_window_and_reports_failure():
 
     assert result["status"] == "failed"
     assert [step["status"] for step in result["steps"]] == ["passed", "failed"]
-    assert result["dbDiff"]["queries"] == 2
     assert calls == ["/a", "/b"]
+    assert len(hook_calls) == 1, "the whole request must run inside one transaction"
 
 
 async def test_verify_sandbox_rejects_unknown_mode():

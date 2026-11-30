@@ -70,7 +70,9 @@ READ_ONLY_ABSENT_METHODS = frozenset({
 class OUMVRuntime:
     """Unified runtime coordinator implementing UARP protocol across Python backends."""
 
-    def __init__(self, framework: str = "fastapi", db_engine: Optional[Any] = None, project_root: Optional[str] = None,
+    def __init__(self, framework: str = "fastapi", db_engine: Optional[Any] = None,
+                 db_sandbox_run: Optional[Callable] = None,
+                 project_root: Optional[str] = None,
                  permissions: Optional[Dict[str, Any]] = None, read_only: bool = False,
                  transports: Optional[List[str]] = None):
         self.framework = framework
@@ -80,7 +82,7 @@ class OUMVRuntime:
         self.transports: List[str] = list(transports) if transports else ["http", "sse", "ws"]
         self.causality = CausalityGraph()
         self.state = StateManager()
-        self.db_sandbox = DBSandbox(engine=db_engine)
+        self.db_sandbox = DBSandbox(engine=db_engine, run=db_sandbox_run)
         self.discovery = DiscoveryManager(project_root=project_root)
         self.sessions = SessionRegistry()
         self.rpc = JSONRPCHandler()
@@ -90,6 +92,9 @@ class OUMVRuntime:
         self._schemas: Dict[str, Any] = {}
         self._operations: Dict[str, Dict[str, Any]] = {}
         self._action_executor: Optional[Callable] = None
+        # §4.5: a WSGI binding supplies an executor that runs the adopter's
+        # transaction hook inside the worker thread (one transaction per request).
+        self._sandbox_executor: Optional[Callable] = None
         # L4 evidence: bounded ring of observed RPC executions (never fabricated).
         self._traces: List[Dict[str, Any]] = []
         self._trace_limit = 128
@@ -126,6 +131,15 @@ class OUMVRuntime:
     def set_action_executor(self, executor: Callable):
         """Sets the low-level HTTP / ASGI executor for simulation and mutation."""
         self._action_executor = executor
+
+    def set_sandbox_executor(self, executor: Callable) -> None:
+        """Sets the binding's sandbox executor: one adapter-owned transaction per verify.
+
+        ASGI bindings leave this unset and let `sandbox_run` wrap the async dispatch;
+        WSGI bindings must run the hook inside the worker thread, so they supply an
+        executor that returns `(step_results, SandboxOutcome)` for the whole request.
+        """
+        self._sandbox_executor = executor
 
     def register_route(self, path: str, method: str, handler_name: str, summary: str = "", metadata: Optional[dict] = None):
         """Registers an HTTP route into state and causality graph."""
@@ -408,8 +422,9 @@ class OUMVRuntime:
             "verify": {
                 "multiMetric": True,
                 "surfaceDiff": False,
-                # Only claim rollback when both an engine and a dispatcher exist.
-                "sandboxRollback": self.db_sandbox.has_engine() and self._action_executor is not None,
+                # §4.5: only claim rollback when the adopter supplied the hook that
+                # actually owns the transaction (Node's `sandbox.db.run` analogue).
+                "sandboxRollback": self._sandbox_executor is not None or self.db_sandbox.has_run_hook(),
                 # Wire 1.6.0: oumv/build runs the configured (or requested) command.
                 "build": True,
             },
@@ -1887,13 +1902,12 @@ class OUMVRuntime:
         return result
 
     async def _verify_in_sandbox(self, kwargs: Dict[str, Any]) -> Dict[str, Any]:
-        """Runs verify inside one sandbox window and rolls it back before answering.
+        """Runs every verify step inside ONE transaction the adopter controls.
 
-        Evidence rule (spec §4): `verified` only when a ROLLBACK was observed on the
-        configured engine during the window; an engine without a rollback is
-        `unverified`; no engine at all is `not_applicable`. The application
-        cooperates through the `X-TokenSafe-Dry-Run` header the executor sets, so a
-        runtime never claims a rollback it did not observe.
+        Spec §4.5: the runtime does not own the application's ORM session, so the
+        adopter supplies `sandbox_run(dispatch)`; that hook opens the transaction,
+        runs the whole dispatch inside it and always rolls it back. `rolledBack` is
+        true only when the hook reports it — never inferred from an engine event.
         """
         if not self._action_executor:
             raise OumvError(
@@ -1930,42 +1944,30 @@ class OUMVRuntime:
                 }
             )
 
-        results: List[Dict[str, Any]] = []
-        total = 0.0
         self.db_sandbox.start_recording()
         try:
-            for request in requests:
-                started = time.perf_counter()
-                try:
-                    body, status_code = await self._action_executor(
-                        path=request["path"] or "/",
-                        method=request["method"] or "GET",
-                        body=request["payload"],
-                        headers=request["headers"] or {},
-                        query_params={},
-                        dry_run=True,
-                    )
-                except Exception as exc:  # noqa: BLE001 - reported as a failed step
-                    body, status_code = {"error": str(exc)}, 500
-                elapsed = (time.perf_counter() - started) * 1000.0
-                total += elapsed
-                results.append(
-                    {
-                        "target": request["target"],
-                        "statusCode": int(status_code),
-                        "status": "passed" if status_code < 400 else "failed",
-                        "responseBody": body,
-                    }
-                )
+            if self._sandbox_executor is not None:
+                # WSGI binding: the hook runs inside the worker thread that also
+                # dispatches, so the app's session and the transaction share one
+                # connection. One transaction for the whole request.
+                results, total, outcome = await self._sandbox_executor(requests)
+            else:
+                captured: List[Dict[str, Any]] = []
+                elapsed = {"total": 0.0}
+
+                async def dispatch_all() -> List[Dict[str, Any]]:
+                    steps_result, seconds = await self._dispatch_verify_steps(requests)
+                    captured.extend(steps_result)
+                    elapsed["total"] = seconds
+                    return captured
+
+                outcome = await self.db_sandbox.run(dispatch_all)
+                results, total = captured, elapsed["total"]
         finally:
             queries = self.db_sandbox.stop_recording()
 
-        if self.db_sandbox.has_engine():
-            rollback_verified = self.db_sandbox.rollback_observed()
-            rollback_status = "verified" if rollback_verified else "unverified"
-        else:
-            rollback_verified = False
-            rollback_status = "not_applicable"
+        rollback_verified = bool(outcome.rolled_back)
+        rollback_status = "verified" if rollback_verified else "unverified"
 
         not_executed = ["external processes", "real network"]
         if not rollback_verified:
@@ -1994,14 +1996,49 @@ class OUMVRuntime:
             "rolledBack": rollback_verified,
             "rollbackStatus": rollback_status,
         }
-        if self.db_sandbox.has_engine():
+        if (
+            self.db_sandbox.has_engine()
+            or self.db_sandbox.has_run_hook()
+            or self._sandbox_executor is not None
+        ):
             dialect = getattr(self.db_sandbox._engine, "dialect", None)  # noqa: SLF001 - evidence only
             payload["dbDiff"] = {
                 "rollback": rollback_verified,
-                "queries": len(queries),
-                "driver": getattr(dialect, "name", None) or "sqlalchemy",
+                "queries": int(outcome.queries) if outcome.queries is not None else len(queries),
+                "driver": getattr(dialect, "name", None) or "app-hook",
             }
         return payload
+
+    async def _dispatch_verify_steps(
+        self, requests: List[Dict[str, Any]]
+    ) -> tuple[List[Dict[str, Any]], float]:
+        """Dispatches dry-run steps in order; returns their results and total ms."""
+        results: List[Dict[str, Any]] = []
+        total = 0.0
+        for request in requests:
+            started = time.perf_counter()
+            try:
+                body, status_code = await self._action_executor(
+                    path=request["path"] or "/",
+                    method=request["method"] or "GET",
+                    body=request["payload"],
+                    headers=request["headers"] or {},
+                    query_params={},
+                    dry_run=True,
+                )
+            except Exception as exc:  # noqa: BLE001 - reported as a failed step
+                body, status_code = {"error": str(exc)}, 500
+            elapsed = (time.perf_counter() - started) * 1000.0
+            total += elapsed
+            results.append(
+                {
+                    "target": request["target"],
+                    "statusCode": int(status_code),
+                    "status": "passed" if status_code < 400 else "failed",
+                    "responseBody": body,
+                }
+            )
+        return results, total
 
     async def handle_oumv_verify(self, **kwargs) -> Dict[str, Any]:
         """Verifies state/DOM assertions or simulated mutation diffs."""
@@ -2012,9 +2049,9 @@ class OUMVRuntime:
                     UNSUPPORTED_CAPABILITY,
                     f"UNSUPPORTED_CAPABILITY: sandbox mode {sandbox.get('mode')!r}",
                 )
-            # §4.5: the capability is advertised only when an engine and a dispatcher
-            # exist (see capabilities()); otherwise the refusal is -32006.
-            if not (self.db_sandbox.has_engine() and self._action_executor):
+            # §4.5: the capability is advertised only when the adopter supplied the
+            # transaction hook (see capabilities()); otherwise the refusal is -32006.
+            if not (self._sandbox_executor is not None or self.db_sandbox.has_run_hook()):
                 raise OumvError(
                     UNSUPPORTED_CAPABILITY,
                     "UNSUPPORTED_CAPABILITY: sandbox=rollback requires verify.sandboxRollback, "
@@ -2170,7 +2207,7 @@ class OUMVRuntime:
         dry_run: bool = True,
         **kwargs
     ) -> MutationSimulateResult:
-        """Simulates an action or HTTP mutation inside DB transaction with automatic rollback."""
+        """Simulates a mutation; a rollback is claimed only from the adopter's hook."""
         act_dict = action or kwargs
         act = MutationAction.model_validate(act_dict)
 
@@ -2184,19 +2221,45 @@ class OUMVRuntime:
 
         self.db_sandbox.start_recording()
 
+        async def dispatch_once():
+            return await self._action_executor(
+                path=act.path or "/",
+                method=act.method or "GET",
+                body=act.body,
+                headers=act.headers or {},
+                query_params=act.query_params or {},
+                dry_run=True,
+            )
+
+        rollback_outcome = None
         try:
-            if self._action_executor:
-                sim_response, status_code = await self._action_executor(
-                    path=act.path or "/",
-                    method=act.method or "GET",
-                    body=act.body,
-                    headers=act.headers or {},
-                    query_params=act.query_params or {},
-                    dry_run=True,
-                )
-            else:
+            if not self._action_executor:
                 sim_response = {"mock": "Execution succeeded (no custom executor registered)"}
                 status_code = 200
+            elif self._sandbox_executor is not None:
+                results, _total, rollback_outcome = await self._sandbox_executor([
+                    {
+                        "target": f"{act.method or 'GET'} {act.path or '/'}",
+                        "method": act.method or "GET",
+                        "path": act.path or "/",
+                        "payload": act.body,
+                        "headers": act.headers or {},
+                    }
+                ])
+                sim_response = results[-1]["responseBody"]
+                status_code = int(results[-1]["statusCode"])
+            elif self.db_sandbox.has_run_hook():
+                captured: Dict[str, Any] = {}
+
+                async def run_once():
+                    captured["body"], captured["status"] = await dispatch_once()
+                    return captured
+
+                rollback_outcome = await self.db_sandbox.run(run_once)
+                sim_response = captured["body"]
+                status_code = int(captured["status"])
+            else:
+                sim_response, status_code = await dispatch_once()
         except Exception as ex:
             warnings.append(f"Simulation failed: {str(ex)}")
             status_code = 500
@@ -2208,15 +2271,14 @@ class OUMVRuntime:
         diff = self.state.compute_diff(before_state, after_state)
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 
-        # Evidence-based rollback reporting: only claim rolled_back when a real
-        # ROLLBACK was observed on the engine during the dry-run window.
-        if self.db_sandbox.has_engine():
-            rollback_verified = self.db_sandbox.rollback_observed()
+        # §4.5: without the adopter's transaction hook this call cannot prove a
+        # rollback, so it says `not_applicable` instead of inferring one from an
+        # engine event. With the hook it reports exactly what the hook observed.
+        if rollback_outcome is not None:
+            rollback_verified = bool(rollback_outcome.rolled_back)
             rollback_status = "verified" if rollback_verified else "unverified"
             if not rollback_verified:
-                warnings.append(
-                    "Rollback unverified: no ROLLBACK observed on the DB engine during the dry-run window."
-                )
+                warnings.append("Rollback unverified: the sandbox hook did not report a rollback.")
         else:
             rollback_verified = False
             rollback_status = "not_applicable"

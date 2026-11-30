@@ -64,9 +64,36 @@ export function createHttpHandler(options: HttpHandlerOptions) {
       return true;
     }
 
+    // §2.2: the body must be JSON; anything else is a transport failure (415).
+    const contentType = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+    if (contentType !== 'application/json') {
+      res.statusCode = 415;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(failure(null, ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: application/json required')));
+      return true;
+    }
+
     // Express/Fastify body parsers drain the stream before middleware sees it:
     // honour an already-parsed body, otherwise read ours (limit enforced there).
+    // Fastify's raw parser hands us the buffered bytes verbatim.
     const preParsed = (req as any).body;
+    const rawBody = Buffer.isBuffer(preParsed) ? preParsed : undefined;
+    if (rawBody !== undefined && rawBody.length > maxBodyBytes) {
+      res.statusCode = 413;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(failure(null, ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: body too large')));
+      return true;
+    }
+    if (preParsed !== undefined && typeof preParsed === 'object' && !rawBody) {
+      // The parser already buffered it, so the limit is checked on the serialized
+      // form — a pre-parsed body must not become a hole in §2.2.
+      if (Buffer.byteLength(JSON.stringify(preParsed), 'utf-8') > maxBodyBytes) {
+        res.statusCode = 413;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(failure(null, ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: body too large')));
+        return true;
+      }
+    }
     const chunks: Buffer[] = [];
     let size = 0;
     if (preParsed === undefined) {
@@ -86,9 +113,11 @@ export function createHttpHandler(options: HttpHandlerOptions) {
     res.setHeader('Content-Type', 'application/json');
     try {
       const payload =
-        preParsed !== undefined && typeof preParsed === 'object'
-          ? (preParsed as JsonRpcRequest | JsonRpcRequest[])
-          : parsePayload(Buffer.concat(chunks).toString('utf-8'));
+        rawBody !== undefined
+          ? parsePayload(rawBody.toString('utf-8'))
+          : preParsed !== undefined && typeof preParsed === 'object'
+            ? (preParsed as JsonRpcRequest | JsonRpcRequest[])
+            : parsePayload(Buffer.concat(chunks).toString('utf-8'));
       const response = await dispatchAll(dispatcher, payload);
       res.statusCode = 200;
       res.end(JSON.stringify(response));

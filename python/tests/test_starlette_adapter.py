@@ -145,6 +145,19 @@ def test_db_engine_is_discovered_from_app_state(tmp_path):
 
     assert adapter.runtime.db_sandbox.has_engine()
     caps = _rpc(TestClient(app), "oumv/handshake", {"protocolVersion": "1.6.0"})["result"]["capabilities"]
+    # §4.5: an engine alone is not transaction control — the adopter must supply
+    # the hook, otherwise the capability is not advertised.
+    assert caps["verify"]["sandboxRollback"] is False
+
+    second = _app()
+    second.state.db_engine = engine
+    mount_tokensafe_starlette(
+        second,
+        auto_discover=False,
+        project_root=str(tmp_path),
+        sandbox_run=lambda dispatch: {"rolled_back": True},
+    )
+    caps = _rpc(TestClient(second), "oumv/handshake", {"protocolVersion": "1.6.0"})["result"]["capabilities"]
     assert caps["verify"]["sandboxRollback"] is True
 
 

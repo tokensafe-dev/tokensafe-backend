@@ -118,6 +118,20 @@ public sealed class OumvRuntime
     {
         if (payload is JsonArray batch)
         {
+            if (batch.Count == 0)
+            {
+                // §2.2: an empty batch is an invalid request, not an empty array.
+                return new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = null,
+                    ["error"] = new JsonObject
+                    {
+                        ["code"] = OumvErrorCode.InvalidRequest,
+                        ["message"] = "INVALID_REQUEST: empty batch",
+                    },
+                };
+            }
             var responses = new JsonArray();
             foreach (var item in batch)
             {
@@ -141,6 +155,10 @@ public sealed class OumvRuntime
 
         try
         {
+            // §2.2: a body without a method is an invalid request, not an unknown method.
+            if (string.IsNullOrWhiteSpace(method))
+                throw new OumvException(OumvErrorCode.InvalidRequest, "INVALID_REQUEST: method is required");
+
             // The registry is consulted first, before session validation: a method the
             // runtime does not serve is METHOD_NOT_FOUND whatever the session state is
             // (§3.1 rule 5). Answering -32011 here would leak that the method exists.
@@ -1422,7 +1440,8 @@ public sealed class OumvRuntime
     {
         var query = OumvJson.Str(parameters["query"])?.Trim();
         if (string.IsNullOrEmpty(query))
-            throw OumvException.Validation("VALIDATION_FAILED: query is required", new Dictionary<string, object?> { ["reason"] = "query_required" });
+            throw new OumvException(OumvErrorCode.InvalidParams, "INVALID_PARAMS: query is required",
+                new Dictionary<string, object?> { ["reason"] = "query_required" });
         var limit = Math.Clamp(OumvJson.Int(parameters["limit"]) ?? 20, 1, 100);
 
         var matches = new List<(int Rank, string Symbol, string Path, int Line)>();

@@ -11,12 +11,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
+from urllib import request as urlrequest
+from urllib.error import HTTPError, URLError
 
-SPEC_VERSION = "1.7.0"
+SPEC_VERSION = "1.8.0"
 
 
 @dataclass
@@ -348,6 +351,202 @@ def _wire_at_least(version: str, floor: str) -> bool:
     return True
 
 
+def _normalize_endpoint(value: str) -> str:
+    """WS and HTTP certificates probe the same registry entry; loopback aliases match."""
+    if value.startswith("wss://"):
+        value = "https://" + value[len("wss://"):]
+    elif value.startswith("ws://"):
+        value = "http://" + value[len("ws://"):]
+    value = value.replace("://localhost", "://127.0.0.1", 1)
+    return value.rstrip("/")
+
+
+def _descriptor_probe(discovery: Dict[str, Any]) -> Dict[str, Any]:
+    """Reads ~/.tokensafe/runtimes/<sha256(realpath(workspace))[:16]>.json (§9.2)."""
+    probe: Dict[str, Any] = {
+        "path": "",
+        "root": "",
+        "base_url": str(discovery.get("base_url") or ""),
+        "exists": False,
+        "error": "",
+    }
+    workspace = str(discovery.get("workspace") or "")
+    if not workspace:
+        probe["error"] = "workspace is not resolvable: empty path"
+        return probe
+    home = str(
+        discovery.get("home")
+        or os.environ.get("TOKENSAFE_HOME")
+        or os.path.expanduser("~/.tokensafe")
+    )
+    try:
+        root = os.path.realpath(workspace)
+    except OSError as exc:
+        probe["error"] = f"workspace is not resolvable: {exc}"
+        return probe
+    probe["root"] = root
+    digest = hashlib.sha256(root.encode("utf-8")).hexdigest()[:16]
+    path = os.path.join(home, "runtimes", f"{digest}.json")
+    probe["path"] = path
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except FileNotFoundError:
+        return probe
+    except OSError as exc:
+        probe["exists"] = True
+        probe["error"] = str(exc)
+        return probe
+    probe["exists"] = True
+    try:
+        probe["mode"] = os.stat(path).st_mode & 0o777
+        probe["json"] = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        probe["error"] = f"corrupt registry JSON: {exc}"
+    return probe
+
+
+def _descriptor_has(entry: Any, dotted: str) -> bool:
+    node = entry
+    for segment in dotted.split("."):
+        if not isinstance(node, dict) or segment not in node:
+            return False
+        node = node[segment]
+    return True
+
+
+def _descriptor_evaluate(
+    case: Dict[str, Any], probe: Dict[str, Any], profile: str, base_url: str
+) -> str:
+    if probe.get("error"):
+        return f"descriptor {probe.get('path') or '(unresolved)'} is unreadable: {probe['error']}"
+    if not probe.get("exists") or not isinstance(probe.get("json"), dict):
+        return f"descriptor {probe.get('path')} was not written"
+    registry = probe["json"]
+    entry = registry.get(profile)
+    if not isinstance(entry, dict):
+        return f"descriptor has no {profile} entry (spec §9.2)"
+    spec = case.get("expectDescriptor") or {}
+    for field_name in spec.get("fields") or []:
+        if not _descriptor_has(entry, field_name):
+            return f"{profile} entry missing expected field {field_name!r}"
+    if spec.get("urlMatchesTransport"):
+        url = entry.get("url")
+        if not isinstance(url, str) or not url:
+            return f"{profile} entry has no url"
+        if base_url and _normalize_endpoint(url) != _normalize_endpoint(base_url):
+            return f"descriptor url {url!r} does not match the certified endpoint {base_url!r}"
+    if spec.get("workspaceRootMatches"):
+        if registry.get("workspaceRoot") != probe.get("root"):
+            return (
+                f"workspaceRoot {registry.get('workspaceRoot')!r} is not the canonical "
+                f"workspace {probe.get('root')!r}"
+            )
+    mode = spec.get("mode")
+    if mode:
+        want = int(str(mode), 8)
+        if probe.get("mode") != want:
+            return f"descriptor mode must be {mode}, got 0o{probe.get('mode') or 0:o}"
+    preserved = spec.get("preservesProfile")
+    if preserved and not isinstance(registry.get(preserved), dict):
+        return f"writer did not preserve the {preserved} entry (read-modify-write)"
+    return ""
+
+
+def _wire_request(case: Dict[str, Any], wire: Dict[str, Any]) -> Dict[str, Any]:
+    """Sends one raw frame; returns {status, text, parsed, error}."""
+    payload = str(case.get("rawBody") or "")
+    size = int(case.get("rawBodyBytes") or 0)
+    if size > 0:
+        payload = "x" * size
+    headers = {"Content-Type": "application/json"}
+    headers.update({str(k): str(v) for k, v in (case.get("headers") or {}).items()})
+    if wire.get("token"):
+        headers["X-OUMV-Session-Token"] = str(wire["token"])
+    request = urlrequest.Request(
+        str(wire["url"]), data=payload.encode("utf-8"), headers=headers, method="POST"
+    )
+    try:
+        with urlrequest.urlopen(request, timeout=30) as response:
+            status = response.status
+            body = response.read()
+    except HTTPError as exc:
+        status = exc.code
+        body = exc.read()
+    except URLError as exc:
+        return {"error": f"transport error: {exc}"}
+    text = body.decode("utf-8", "replace").strip()
+    parsed: Any = None
+    if text:
+        try:
+            parsed = json.loads(text)
+        except ValueError as exc:
+            return {"status": status, "text": text, "error": f"response is not JSON: {exc}"}
+    return {"status": status, "text": text, "parsed": parsed}
+
+
+async def _run_wire_case(
+    case: Dict[str, Any],
+    wire: Dict[str, Any],
+    protocol_version: str,
+    post: Callable[[str, Dict[str, Any]], Awaitable[Dict[str, Any]]],
+    markers: Markers,
+) -> str:
+    probe = await asyncio.to_thread(_wire_request, case, wire)
+    if probe.get("error"):
+        return str(probe["error"])
+    if case.get("expectHttpStatus") is not None and probe.get("status") != case["expectHttpStatus"]:
+        return f"expected HTTP {case['expectHttpStatus']}, got {probe.get('status')}"
+    text = str(probe.get("text") or "")
+    parsed = probe.get("parsed")
+    if case.get("expectNoResponse") and text:
+        return f"expected no response frame, got {text[:200]}"
+    batch_result_ids = case.get("expectBatchResultIds") or []
+    batch_errors = case.get("expectBatchErrors") or {}
+    if batch_result_ids or batch_errors:
+        if not isinstance(parsed, list):
+            return f"expected a batch response array, got {text[:200]}"
+        wanted = len(batch_result_ids) + len(batch_errors)
+        if len(parsed) != wanted:
+            return (
+                f"batch must answer exactly {wanted} entries (notifications get none), "
+                f"got {len(parsed)}"
+            )
+        by_id = {
+            str(entry.get("id")): entry
+            for entry in parsed
+            if isinstance(entry, dict) and entry.get("id") is not None
+        }
+        for raw_id in batch_result_ids:
+            entry = by_id.get(str(raw_id))
+            if entry is None:
+                return f"batch response is missing id {raw_id!r}"
+            if entry.get("error"):
+                return f"batch entry {raw_id!r} answered error {entry['error']}"
+        for raw_id, code in batch_errors.items():
+            entry = by_id.get(str(raw_id))
+            if entry is None:
+                return f"batch response is missing id {raw_id!r}"
+            if (entry.get("error") or {}).get("code") != code:
+                return f"batch entry {raw_id!r} must answer error {code}"
+    if case.get("expectError"):
+        if isinstance(parsed, list):
+            return "expected a single error response, got a batch array"
+        single = parsed if isinstance(parsed, dict) else {"jsonrpc": "2.0", "id": None}
+        message = _check(
+            {"id": case["id"], "level": case["level"], "expectError": case["expectError"]},
+            single,
+            markers,
+        )
+        if message:
+            return message
+    if case.get("expectAlive"):
+        alive = await post("oumv/handshake", {"protocolVersion": protocol_version})
+        if alive.get("error"):
+            return f"runtime did not stay alive after the probe: {alive['error']}"
+    return ""
+
+
 async def run_conformance(
     post: Callable[[str, Dict[str, Any]], Awaitable[Dict[str, Any]]],
     spec_path: str | Path,
@@ -356,6 +555,9 @@ async def run_conformance(
     framework: str = "fastapi",
     *,
     policy: bool = False,
+    profile: Optional[str] = None,
+    discovery: Optional[Dict[str, Any]] = None,
+    wire: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Runs every fixture case through ``post`` and returns a certification report.
 
@@ -439,6 +641,55 @@ async def run_conformance(
             if message:
                 outcome["status"] = "failed"
                 outcome["error"] = message
+            results.append(outcome)
+
+    # Absence cases prove the negative contract of §4.5: a parameter whose
+    # capability is not advertised is refused with -32006, never silently run.
+    for case in spec.get("absenceCases") or []:
+        if _capability_enabled(capabilities, str(case.get("absentCapability") or "")):
+            continue
+        if _capability_enabled(capabilities, "readOnly"):
+            continue
+        profiles = case.get("profiles") or []
+        if profiles and (not profile or profile not in profiles):
+            continue
+        outcome = {"id": case["id"], "level": case["level"], "status": "passed", "error": ""}
+        body = await post(case["method"], markers.substitute(case.get("params", {})))
+        message = _check(case, body, markers)
+        if message:
+            outcome["status"], outcome["error"] = "failed", message
+        results.append(outcome)
+
+    # Discovery cases assert the workspace registry the runtime wrote at boot.
+    # The artifact is a host file, so the certifier supplies the workspace.
+    if discovery:
+        probe = _descriptor_probe(discovery)
+        for case in spec.get("discoveryCases") or []:
+            case_profile = case.get("profile")
+            target_profile = case_profile or profile
+            if not target_profile:
+                continue
+            if case_profile and profile and case_profile != profile:
+                continue
+            outcome = {"id": case["id"], "level": case["level"], "status": "passed", "error": ""}
+            message = _descriptor_evaluate(
+                case, probe, str(target_profile), str(discovery.get("base_url") or "")
+            )
+            if message:
+                outcome["status"], outcome["error"] = "failed", message
+            results.append(outcome)
+
+    # Wire cases carry raw frames the ordinary request model cannot express.
+    if wire:
+        for case in spec.get("wireCases") or []:
+            if "http" not in (case.get("transports") or []):
+                continue
+            outcome = {"id": case["id"], "level": case["level"], "status": "passed", "error": ""}
+            message = await _run_wire_case(
+                case, wire, spec.get("protocolVersion", SPEC_VERSION), post, markers
+            )
+            if message:
+                outcome["status"], outcome["error"] = "failed", message
             results.append(outcome)
 
     # Policy cases prove the §14.2 refusal: the method is registered (the capability

@@ -38,11 +38,33 @@ class JSONRPCHandler:
             data = raw_body
 
         if isinstance(data, list):
-            # Batch request
+            # §2.2: batch responses are arrays holding one entry per request;
+            # notifications (no id) get none, and an empty batch is -32600.
+            if not data:
+                return JSONRPCResponse(
+                    id=None,
+                    error=JSONRPCError(code=-32600, message="Invalid Request: empty batch"),
+                ).model_dump()
             results = []
             for item in data:
+                if not isinstance(item, dict):
+                    results.append(
+                        JSONRPCResponse(
+                            id=None,
+                            error=JSONRPCError(code=-32600, message="Invalid Request: batch entry must be an object"),
+                        ).model_dump()
+                    )
+                    continue
+                notification = "id" not in item
                 resp = await self._handle_single(item)
+                if notification:
+                    continue
                 results.append(resp.model_dump())
+            if not results:
+                return JSONRPCResponse(
+                    id=None,
+                    error=JSONRPCError(code=-32600, message="Invalid Request: empty batch"),
+                ).model_dump()
             return results
         elif isinstance(data, dict):
             resp = await self._handle_single(data)
@@ -54,6 +76,10 @@ class JSONRPCHandler:
             ).model_dump()
 
     async def _handle_single(self, data: dict) -> JSONRPCResponse:
+        # A notification (no id) still dispatches — its side effects are real — but
+        # the batch loop discards the envelope.
+        if isinstance(data, dict) and "id" not in data:
+            data = {**data, "id": None}
         try:
             req = JSONRPCRequest.model_validate(data)
         except Exception as e:

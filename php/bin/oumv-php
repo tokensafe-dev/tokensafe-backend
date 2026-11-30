@@ -3367,6 +3367,10 @@ function oumv_preview_one(Workspace $workspace, array $params): array
 function oumv_index(Workspace $workspace, array $params): array
 {
     $query = trim(oumv_str($params, 'query'));
+    // §14.1: an empty query is invalid, never a fabricated hit list.
+    if ($query === '') {
+        throw new OumvError(-32602, 'INVALID_PARAMS: query is required', ['reason' => 'query_required']);
+    }
     $limit = oumv_int($params, 'limit', 50);
     if ($limit <= 0) {
         $limit = 50;

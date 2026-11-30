@@ -2,9 +2,9 @@
   "adapterName": "node-fastify",
   "framework": "fastify",
   "specVersion": "1.8.0",
-  "fixtureVersion": 20,
-  "total": 27,
-  "passed": 27,
+  "fixtureVersion": 21,
+  "total": 37,
+  "passed": 37,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -51,6 +51,16 @@
     },
     {
       "id": "get-source-returns-occ-token",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "get-source-window-returns-requested-lines",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "get-source-ifversion-match-answers-unchanged",
       "level": 2,
       "status": "passed"
     },
@@ -140,6 +150,46 @@
       "status": "passed"
     },
     {
+      "id": "index-empty-query-rejected",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "index-no-match-returns-empty",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "http-invalid-json-is-parse-error",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-missing-method-is-invalid-request",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-wrong-content-type-refused",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-oversized-body-refused",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-batch-answers-only-requests",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-empty-batch-refused",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -150,7 +200,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T00:35:49.770Z",
+  "generatedAt": "2026-11-30T02:50:45.309Z",
   "environment": {
     "transport": "http",
     "node": "v24.14.0"

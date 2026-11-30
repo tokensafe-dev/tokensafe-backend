@@ -41,13 +41,18 @@ PYTHON="${PYTHON:-$HERE/.venv/bin/python}"
 [ -n "$PYTHON" ] || { echo "python interpreter not found; set PYTHON" >&2; exit 2; }
 command -v node >/dev/null 2>&1 || { echo "node is required for oumv-certify" >&2; exit 2; }
 
+# §9.2: the discovery family reads the registry file this run writes.
+. "$HERE/cert_descriptor.sh"
+
 mkdir -p "$REPORT_DIR"
 WORKSPACE=""
 SERVER_PID=""
 
 stop_server() {
   if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
-    kill "$SERVER_PID" 2>/dev/null || true
+    # SIGTERM: cert_serve_flask turns it into a normal exit, so the adapter's
+    # atexit descriptor removal runs.
+    kill -TERM "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
   fi
   SERVER_PID=""
@@ -82,6 +87,9 @@ start_server() {
     echo "✗ port $PORT is already in use; kill the stale server first" >&2
     return 1
   fi
+  seed_descriptor
+  export TOKENSAFE_CERT_DB_DIR="$(dirname "$WORKSPACE")/$(basename "$WORKSPACE").db"
+  mkdir -p "$TOKENSAFE_CERT_DB_DIR"
   # The log lives OUTSIDE the workspace: werkzeug appends a line per request, and a
   # file inside the workspace would change the §4.1 digest on every call, turning a
   # matching ifVersion into a false -32010 (the .NET harness hit the same trap).
@@ -104,6 +112,8 @@ start_server() {
 
 reset_workspace() {
   stop_server
+  check_descriptor_cleanup
+  if [ -n "${TOKENSAFE_CERT_DB_DIR:-}" ]; then rm -rf "$TOKENSAFE_CERT_DB_DIR"; unset TOKENSAFE_CERT_DB_DIR; fi
   if [ -n "$WORKSPACE" ]; then rm -rf "$WORKSPACE"; fi
   WORKSPACE=""
 }
@@ -113,8 +123,10 @@ prepare_workspace
 start_server 0
 node "$CERTIFY" --adapter python-flask --framework flask --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
+  --discovery-workspace "$WORKSPACE" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$REPORT_DIR/python-flask.json" --min-level 3
+check_sandbox_row "$TOKENSAFE_CERT_DB_DIR/cert.sqlite"
 reset_workspace
 
 echo "▸ certifying Flask read-only deployment (§8.5)"
@@ -122,6 +134,7 @@ prepare_workspace
 start_server 1
 node "$CERTIFY" --adapter python-flask --framework flask --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
+  --discovery-workspace "$WORKSPACE" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$REPORT_DIR/python-flask-readonly.json" --min-level 1
 reset_workspace
@@ -131,8 +144,10 @@ prepare_workspace
 start_server 0 1
 node "$CERTIFY" --adapter python-flask --framework flask --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
+  --discovery-workspace "$WORKSPACE" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" --policy \
   --report "$REPORT_DIR/python-flask-query-disabled.json" --min-level 1 --quiet
+check_sandbox_row "$TOKENSAFE_CERT_DB_DIR/cert.sqlite"
 reset_workspace
 
 echo "✓ Flask certificates written to $REPORT_DIR"

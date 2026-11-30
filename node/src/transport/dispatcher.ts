@@ -132,11 +132,11 @@ export function parsePayload(raw: string): JsonRpcRequest | JsonRpcRequest[] {
     throw new OumvError(ERROR_CODES.PARSE_ERROR, `Parse error: ${error.message}`);
   }
   if (Array.isArray(parsed)) {
-    if (parsed.length === 0) throw invalidParams('INVALID_REQUEST: empty batch');
+    if (parsed.length === 0) throw new OumvError(ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: empty batch');
     return parsed as JsonRpcRequest[];
   }
   if (!parsed || typeof parsed !== 'object') {
-    throw invalidParams('INVALID_REQUEST: body must be a JSON-RPC object or array');
+    throw new OumvError(ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: body must be a JSON-RPC object or array');
   }
   return parsed as JsonRpcRequest;
 }
@@ -147,12 +147,10 @@ export async function dispatchAll(
   payload: JsonRpcRequest | JsonRpcRequest[]
 ): Promise<JsonRpcResponse | JsonRpcResponse[]> {
   if (!Array.isArray(payload)) {
-    const response = await dispatcher.dispatch(payload);
-    if (payload.id === undefined && !response.error) {
-      // Notification over a single-object body: acknowledge with no content upstream.
-      return response;
-    }
-    return response;
+    return dispatcher.dispatch(payload);
+  }
+  if (payload.length === 0) {
+    return failure(null, ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: empty batch');
   }
   const responses: JsonRpcResponse[] = [];
   for (const item of payload) {
@@ -161,8 +159,14 @@ export async function dispatchAll(
       continue;
     }
     const response = await dispatcher.dispatch(item);
-    if (item.id === undefined && !response.error) continue;
+    // §2.2: a notification (no id) never gets an entry, even when the method
+    // itself answers an error.
+    if (item.id === undefined) continue;
     responses.push(response);
+  }
+  if (responses.length === 0) {
+    // A batch holding only notifications is an invalid request, not an empty array.
+    return failure(null, ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: empty batch');
   }
   return responses;
 }

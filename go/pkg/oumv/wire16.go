@@ -67,7 +67,7 @@ func (r *Runtime) previewOne(item protocol.ApplyEditBatchItem) (*protocol.Previe
 	if !containsString([]string{"replace", "create", "patch", "symbol", "delete", "rename"}, mode) {
 		return nil, protocol.NewUnsupportedCapabilityError(fmt.Sprintf("unknown preview mode %q", mode))
 	}
-	cleanPath, oerr := validateWorkspacePath(r.config.WorkspaceDir, rel)
+	cleanPath, oerr := validateWorkspacePath(r.workspaceDir, rel)
 	if oerr != nil {
 		return nil, oerr
 	}
@@ -154,7 +154,7 @@ func (r *Runtime) Index(_ context.Context, params *protocol.IndexParams) (*proto
 		match protocol.IndexMatch
 	}
 	hits := []hit{}
-	root := r.config.WorkspaceDir
+	root := r.workspaceDir
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -308,7 +308,7 @@ func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*pro
 	defer cancel()
 	started := time.Now()
 	cmd := exec.CommandContext(runCtx, fields[0], fields[1:]...)
-	cmd.Dir = r.config.WorkspaceDir
+	cmd.Dir = r.workspaceDir
 	outBytes, runErr := cmd.CombinedOutput()
 	durationMs := int(time.Since(started).Milliseconds())
 	diagnostics := parseBuildDiagnostics(string(outBytes), fields[0])

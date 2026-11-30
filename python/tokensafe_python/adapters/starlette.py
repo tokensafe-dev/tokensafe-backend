@@ -9,7 +9,7 @@ module adds only the Starlette-specific route introspection and the lifespan
 wrapper that replaces the deprecated startup/shutdown events.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
@@ -43,6 +43,7 @@ class TokenSafeStarlette:
         *,
         rpc_path: str = "/__oumv/rpc",
         db_engine: Optional[Any] = None,
+        sandbox_run: Optional[Callable] = None,
         auto_discover: bool = True,
         host: str = "127.0.0.1",
         port: int = 8000,
@@ -59,6 +60,7 @@ class TokenSafeStarlette:
             # Explicit wiring wins; otherwise adopt the engine the app's state
             # already holds. Starlette has no dependency_overrides to inspect.
             db_engine=db_engine if db_engine is not None else discover_db_engine(app),
+            db_sandbox_run=sandbox_run,
             project_root=project_root,
             permissions=permissions,
             read_only=read_only,
@@ -163,6 +165,11 @@ class TokenSafeStarlette:
             )
 
         async def on_shutdown():
+            try:
+                from tokensafe_python.core.session import delete_descriptor
+                delete_descriptor(self.runtime._project_root_abs())
+            except Exception:
+                pass
             self.runtime.discovery.unregister_runtime()
 
         install_lifespan_hooks(self.app, on_startup, on_shutdown)
@@ -173,6 +180,7 @@ def mount_tokensafe_starlette(
     *,
     rpc_path: str = "/__oumv/rpc",
     db_engine: Optional[Any] = None,
+    sandbox_run: Optional[Callable] = None,
     auto_discover: bool = True,
     host: str = "127.0.0.1",
     port: int = 8000,
@@ -191,6 +199,7 @@ def mount_tokensafe_starlette(
         app=app,
         rpc_path=rpc_path,
         db_engine=db_engine,
+        sandbox_run=sandbox_run,
         auto_discover=auto_discover,
         host=host,
         port=port,

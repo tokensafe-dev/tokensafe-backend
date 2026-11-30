@@ -3371,8 +3371,12 @@ public final class OumvSpring {
 
         // ---- index (wire 1.6.0, §14.1): ranked symbol search
 
-        Map<String, Object> indexSymbols(Map<String, Object> params) {
+        Map<String, Object> indexSymbols(Map<String, Object> params) throws RpcException {
             String query = str(params, "query", "").trim();
+            // §14.1: an empty query is invalid, never a fabricated hit list.
+            if (query.isEmpty()) {
+                throw RpcException.invalidParams("query_required", "INVALID_PARAMS: query is required");
+            }
             int limit = intParam(params, "limit", 50);
             if (limit <= 0) {
                 limit = 50;

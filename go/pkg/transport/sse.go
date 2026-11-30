@@ -23,6 +23,9 @@ type SSEOptions struct {
 	// Auth, when enabled, refuses an unauthenticated connection with 401 + -32007
 	// before the stream opens (§12: an authenticated binding protects SSE too).
 	Auth *Authorizer
+	// WriteTimeout bounds one write to a slow consumer (§2.3): a client that stops
+	// reading is disconnected instead of pinning the goroutine forever. Default 10s.
+	WriteTimeout time.Duration
 }
 
 // NewSSEHandler implements the optional SSE binding from spec §2.3:
@@ -36,7 +39,7 @@ type SSEOptions struct {
 // `Last-Event-ID` replays everything after it. `?since=<RFC3339>` stays as a
 // timestamp fallback for clients that predate the id cursor.
 func NewSSEHandler(stream EventStream, opts ...SSEOptions) http.Handler {
-	opt := SSEOptions{Heartbeat: 15 * time.Second, Poll: 300 * time.Millisecond}
+	opt := SSEOptions{Heartbeat: 15 * time.Second, Poll: 300 * time.Millisecond, WriteTimeout: 10 * time.Second}
 	if len(opts) > 0 {
 		opt.Auth = opts[0].Auth
 		if opts[0].Heartbeat > 0 {
@@ -44,6 +47,9 @@ func NewSSEHandler(stream EventStream, opts ...SSEOptions) http.Handler {
 		}
 		if opts[0].Poll > 0 {
 			opt.Poll = opts[0].Poll
+		}
+		if opts[0].WriteTimeout > 0 {
+			opt.WriteTimeout = opts[0].WriteTimeout
 		}
 	}
 
@@ -60,6 +66,14 @@ func NewSSEHandler(stream EventStream, opts ...SSEOptions) http.Handler {
 		if !ok {
 			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 			return
+		}
+
+		controller := http.NewResponseController(w)
+		write := func(chunk string) error {
+			// §2.3: a slow consumer must not pin this handler forever.
+			_ = controller.SetWriteDeadline(time.Now().Add(opt.WriteTimeout))
+			_, err := w.Write([]byte(chunk))
+			return err
 		}
 
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -84,22 +98,33 @@ func NewSSEHandler(stream EventStream, opts ...SSEOptions) http.Handler {
 			}
 		}
 
-		writeEvents := func() {
+		writeEvents := func() bool {
 			if stream == nil {
-				return
+				return true
 			}
 			for _, event := range stream.EventsSince(lastID) {
-				w.Write([]byte("id: " + strconv.FormatUint(event.ID, 10) + "\n"))
-				w.Write([]byte("event: " + event.Type + "\n"))
-				w.Write([]byte("data: " + string(event.Data) + "\n\n"))
+				if err := write("id: " + strconv.FormatUint(event.ID, 10) + "\n"); err != nil {
+					return false
+				}
+				if err := write("event: " + event.Type + "\n"); err != nil {
+					return false
+				}
+				if err := write("data: " + string(event.Data) + "\n\n"); err != nil {
+					return false
+				}
 				lastID = event.ID
 			}
 			flusher.Flush()
+			return true
 		}
 
-		w.Write([]byte(": connected\n\n"))
+		if err := write(": connected\n\n"); err != nil {
+			return
+		}
 		flusher.Flush()
-		writeEvents()
+		if !writeEvents() {
+			return
+		}
 
 		heartbeat := time.NewTicker(opt.Heartbeat)
 		poll := time.NewTicker(opt.Poll)
@@ -111,10 +136,14 @@ func NewSSEHandler(stream EventStream, opts ...SSEOptions) http.Handler {
 			case <-r.Context().Done():
 				return
 			case <-heartbeat.C:
-				w.Write([]byte("event: heartbeat\ndata: " + strconv.Quote(time.Now().UTC().Format(time.RFC3339Nano)) + "\n\n"))
+				if err := write("event: heartbeat\ndata: " + strconv.Quote(time.Now().UTC().Format(time.RFC3339Nano)) + "\n\n"); err != nil {
+					return
+				}
 				flusher.Flush()
 			case <-poll.C:
-				writeEvents()
+				if !writeEvents() {
+					return
+				}
 			}
 		}
 	})

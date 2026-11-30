@@ -8,7 +8,7 @@ Starlette adapter in ``adapters/_http_binding.py``; this module only adds the
 FastAPI-specific route/schema introspection and lifecycle hooks.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -24,6 +24,7 @@ from tokensafe_python.adapters._http_binding import (
     is_authorized,
     make_asgi_action_executor,
     register_declared_operations,
+    write_discovery_descriptor,
 )
 
 
@@ -48,6 +49,7 @@ class TokenSafeFastAPI:
         *,
         rpc_path: str = "/__oumv/rpc",
         db_engine: Optional[Any] = None,
+        sandbox_run: Optional[Callable] = None,
         auto_discover: bool = True,
         host: str = "127.0.0.1",
         port: int = 8000,
@@ -64,6 +66,7 @@ class TokenSafeFastAPI:
             # Explicit wiring wins; otherwise adopt the engine the app already holds
             # (the .NET AddDbContext discovery is the template for this).
             db_engine=db_engine if db_engine is not None else _discover_db_engine(app),
+            db_sandbox_run=sandbox_run,
             project_root=project_root,
             permissions=permissions,
             read_only=read_only,
@@ -192,14 +195,8 @@ class TokenSafeFastAPI:
         async def on_startup():
             # Spec §9.2: the discovery descriptor lives outside the repository.
             try:
-                from tokensafe_python.core.session import write_descriptor
-                write_descriptor(
-                    project_root=self.runtime._project_root_abs(),
-                    url=f"http://{self.host}:{self.port}{self.rpc_path}",
-                    name="tokensafe-python",
-                    version="0.3.0",
-                    session_token="",
-                    transports=["http", "sse", "ws"],
+                write_discovery_descriptor(
+                    self.runtime, host=self.host, port=self.port, rpc_path=self.rpc_path
                 )
             except Exception:
                 pass
@@ -217,6 +214,11 @@ class TokenSafeFastAPI:
 
         @self.app.on_event("shutdown")
         async def on_shutdown():
+            try:
+                from tokensafe_python.core.session import delete_descriptor
+                delete_descriptor(self.runtime._project_root_abs())
+            except Exception:
+                pass
             self.runtime.discovery.unregister_runtime()
 
 
@@ -244,6 +246,7 @@ def mount_tokensafe(
     *,
     rpc_path: str = "/__oumv/rpc",
     db_engine: Optional[Any] = None,
+    sandbox_run: Optional[Callable] = None,
     auto_discover: bool = True,
     host: str = "127.0.0.1",
     port: int = 8000,
@@ -270,6 +273,7 @@ def mount_tokensafe(
             app=app,
             rpc_path=rpc_path,
             db_engine=db_engine,
+            sandbox_run=sandbox_run,
             auto_discover=auto_discover,
             host=host,
             port=port,
@@ -281,6 +285,7 @@ def mount_tokensafe(
         app=app,
         rpc_path=rpc_path,
         db_engine=db_engine,
+        sandbox_run=sandbox_run,
         auto_discover=auto_discover,
         host=host,
         port=port,

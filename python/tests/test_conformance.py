@@ -150,7 +150,7 @@ async def test_read_only_conformance_certification(tmp_path):
 
 def test_fixture_file_has_level_tagged_v6_shape():
     data = json.loads(FIXTURES.read_text(encoding="utf-8"))
-    assert data["fixtureVersion"] == 20
+    assert data["fixtureVersion"] == 21
     assert data["protocolVersion"] == "1.8.0"
     assert sorted(data["levelDefinitions"]) == ["1", "2", "3"]
     # Push cases belong to transport certificates; the native runners assert the
@@ -165,6 +165,16 @@ def test_fixture_file_has_level_tagged_v6_shape():
     assert absence and all(case.get("absentCapability") for case in absence)
     assert all(case["expectError"]["code"] == -32006 for case in absence)
     assert all(case["expectError"]["data"]["reason"] == "capability_not_advertised" for case in absence)
+    # v21: the §9.2 registry and the §2.2 transport edge cases are part of the
+    # language-neutral file, so every runner sees the same families.
+    discovery = data.get("discoveryCases", [])
+    assert discovery and all(case["expectDescriptor"]["fields"] for case in discovery)
+    wire = data.get("wireCases", [])
+    assert wire and all(case["transports"] for case in wire)
+    wire_ids = {case["id"] for case in wire}
+    for required in ("http-invalid-json-is-parse-error", "http-oversized-body-refused",
+                     "http-batch-answers-only-requests", "stdio-notification-gets-no-response"):
+        assert required in wire_ids
     # v12: the §4.1 result-versioning cases are gated by minWireVersion, not a capability.
     etag_cases = [case for case in data["cases"] if case.get("minWireVersion")]
     assert {case["minWireVersion"] for case in etag_cases} == {"1.6.0"}

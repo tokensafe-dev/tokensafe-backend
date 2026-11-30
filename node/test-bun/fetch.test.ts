@@ -54,7 +54,11 @@ describe('fetch binding (spec §2.2)', () => {
   it('keeps 200 for a malformed body and reports -32700', async () => {
     const handlers = createFetchHandlers({ runtime: runtime() });
     const res = await handlers.POST(
-      new Request('http://127.0.0.1/__oumv/rpc', { method: 'POST', body: '{not json' })
+      new Request('http://127.0.0.1/__oumv/rpc', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{not json',
+      })
     );
     expect(res.status).toBe(200);
     const payload = (await res.json()) as any;

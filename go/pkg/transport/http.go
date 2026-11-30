@@ -18,6 +18,15 @@ type HTTPOptions struct {
 	Disabled               bool
 }
 
+// MaxBodyBytes is the §2.2 body ceiling: a larger body is refused with HTTP 413
+// before parsing, so a runtime never buffers an unbounded payload.
+const MaxBodyBytes = 8 << 20
+
+// mediaType strips the parameters from a Content-Type header.
+func mediaType(value string) string {
+	return strings.ToLower(strings.TrimSpace(strings.SplitN(value, ";", 2)[0]))
+}
+
 // HTTPHandler implements http.Handler for serving JSON-RPC 2.0 OUMV requests.
 type HTTPHandler struct {
 	dispatcher *Dispatcher
@@ -98,8 +107,19 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 3. Process JSON-RPC Request body
-	body, err := io.ReadAll(r.Body)
+	// §2.2: the body must be JSON; anything else is a transport failure (415).
+	if mediaType(r.Header.Get("Content-Type")) != "application/json" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		_ = json.NewEncoder(w).Encode(protocol.NewErrorResponse(nil, &protocol.OumvError{
+			Code:    protocol.ErrInvalidRequest,
+			Message: "INVALID_REQUEST: Content-Type must be application/json",
+		}))
+		return
+	}
+
+	// 3. Process JSON-RPC Request body (§2.2 maxBodyBytes -> 413)
+	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBodyBytes+1))
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
@@ -110,6 +130,10 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer r.Body.Close()
+	if len(body) > MaxBodyBytes {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		return
+	}
 
 	trimmed := bytes.TrimSpace(body)
 	w.Header().Set("Content-Type", "application/json")
@@ -133,10 +157,21 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = json.Unmarshal(item, &probe)
 			resp := h.dispatcher.Handle(r.Context(), item)
-			if probe.ID == nil && resp.Error == nil {
-				continue // notification
+			if probe.ID == nil {
+				// §2.2: a notification (no id) gets no response entry, even when
+				// the method itself answers an error.
+				continue
 			}
 			responses = append(responses, resp)
+		}
+		if len(responses) == 0 {
+			// An empty batch (or one holding only notifications) is an invalid
+			// request: answer one error object, never an empty array.
+			_ = json.NewEncoder(w).Encode(protocol.NewErrorResponse(nil, &protocol.OumvError{
+				Code:    protocol.ErrInvalidRequest,
+				Message: "INVALID_REQUEST: empty batch",
+			}))
+			return
 		}
 		_ = json.NewEncoder(w).Encode(responses)
 		return

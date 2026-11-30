@@ -116,6 +116,42 @@
       "expectSha256Field": "version"
     },
     {
+      "id": "get-source-window-returns-requested-lines",
+      "level": 2,
+      "method": "oumv/getSource",
+      "params": {
+        "path": "${EDIT_TARGET_FILE}",
+        "startLine": 1,
+        "endLine": 2
+      },
+      "expectResultFields": [
+        "path",
+        "source",
+        "version",
+        "startLine",
+        "endLine"
+      ],
+      "expectValues": {
+        "startLine": 1
+      }
+    },
+    {
+      "id": "get-source-ifversion-match-answers-unchanged",
+      "level": 2,
+      "method": "oumv/getSource",
+      "params": {
+        "path": "${EDIT_TARGET_FILE}",
+        "ifVersion": "${EDIT_TARGET_VERSION}"
+      },
+      "expectResultFields": [
+        "path",
+        "version"
+      ],
+      "expectValues": {
+        "unchanged": true
+      }
+    },
+    {
       "id": "observe-l4-returns-recorded-traces",
       "level": 3,
       "method": "oumv/observe",
@@ -279,6 +315,47 @@
       ],
       "expectVersionMatchesContent": "${EDIT_CONTENT}",
       "requiresCapability": "mutate.occ"
+    },
+    {
+      "id": "preview-edit-patch-reports-diff",
+      "level": 3,
+      "requiresCapability": "mutate.preview",
+      "method": "oumv/previewEdit",
+      "params": {
+        "path": "${NEW_FILE}",
+        "expectedVersion": "${EDIT_CONTENT_VERSION}",
+        "mode": "patch",
+        "hunks": [
+          {
+            "target": "${EDIT_CONTENT}",
+            "replacement": "${PATCH_REPLACEMENT}"
+          }
+        ]
+      },
+      "expectResultFields": [
+        "status",
+        "previews",
+        "applied"
+      ],
+      "expectValues": {
+        "applied": false
+      }
+    },
+    {
+      "id": "get-source-after-preview-keeps-version",
+      "level": 3,
+      "requiresCapability": "mutate.preview",
+      "method": "oumv/getSource",
+      "params": {
+        "path": "${NEW_FILE}"
+      },
+      "expectResultFields": [
+        "path",
+        "version"
+      ],
+      "expectValues": {
+        "version": "${EDIT_CONTENT_VERSION}"
+      }
     },
     {
       "id": "create-existing-file-rejected",
@@ -992,6 +1069,65 @@
         "created": true,
         "verify.status": "passed"
       }
+    },
+    {
+      "id": "preview-edit-conflict-rejected",
+      "level": 2,
+      "requiresCapability": "mutate.preview",
+      "method": "oumv/previewEdit",
+      "params": {
+        "path": "${EDIT_TARGET_FILE}",
+        "replacement": "${EDIT_CONTENT}",
+        "expectedVersion": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expectError": {
+        "code": -32001
+      }
+    },
+    {
+      "id": "index-empty-query-rejected",
+      "level": 3,
+      "requiresCapability": "index.symbols",
+      "method": "oumv/index",
+      "params": {
+        "query": ""
+      },
+      "expectError": {
+        "code": -32602
+      }
+    },
+    {
+      "id": "index-no-match-returns-empty",
+      "level": 3,
+      "requiresCapability": "index.symbols",
+      "method": "oumv/index",
+      "params": {
+        "query": "zzzz_no_such_symbol_zzzz"
+      },
+      "expectResultFields": [
+        "matches",
+        "truncated"
+      ],
+      "expectValues": {
+        "matches": [],
+        "truncated": false
+      }
+    },
+    {
+      "id": "build-failure-reports-failed-status",
+      "level": 3,
+      "requiresCapability": "verify.build",
+      "method": "oumv/build",
+      "params": {
+        "command": "false"
+      },
+      "expectResultFields": [
+        "status",
+        "command"
+      ],
+      "expectValues": {
+        "status": "failed"
+      }
     }
   ],
   "authCases": [
@@ -1058,7 +1194,142 @@
       }
     }
   ],
-  "fixtureVersion": 20,
+  "discoveryCases": [
+    {
+      "id": "discovery-descriptor-registers-backend",
+      "level": 1,
+      "profile": "backend",
+      "expectDescriptor": {
+        "fields": [
+          "type",
+          "name",
+          "version",
+          "url",
+          "capabilities.observeLevels",
+          "capabilities.transports"
+        ],
+        "urlMatchesTransport": true,
+        "workspaceRootMatches": true,
+        "mode": "0600",
+        "preservesProfile": "frontend"
+      }
+    },
+    {
+      "id": "discovery-descriptor-registers-frontend",
+      "level": 1,
+      "profile": "frontend",
+      "expectDescriptor": {
+        "fields": [
+          "type",
+          "name",
+          "version",
+          "url",
+          "capabilities.observeLevels",
+          "capabilities.transports"
+        ],
+        "urlMatchesTransport": true,
+        "workspaceRootMatches": true,
+        "mode": "0600",
+        "preservesProfile": "backend"
+      }
+    }
+  ],
+  "wireCases": [
+    {
+      "id": "http-invalid-json-is-parse-error",
+      "level": 1,
+      "transports": [
+        "http"
+      ],
+      "rawBody": "{\"jsonrpc\":\"2.0\",\"id\":\"wire-invalid-json\",",
+      "expectHttpStatus": 200,
+      "expectError": {
+        "code": -32700
+      }
+    },
+    {
+      "id": "http-missing-method-is-invalid-request",
+      "level": 1,
+      "transports": [
+        "http"
+      ],
+      "rawBody": "{\"jsonrpc\":\"2.0\",\"id\":\"wire-missing-method\",\"params\":{}}",
+      "expectHttpStatus": 200,
+      "expectError": {
+        "code": -32600
+      }
+    },
+    {
+      "id": "http-wrong-content-type-refused",
+      "level": 1,
+      "transports": [
+        "http"
+      ],
+      "rawBody": "{\"jsonrpc\":\"2.0\",\"id\":\"wire-content-type\",\"method\":\"oumv/handshake\",\"params\":{\"protocolVersion\":\"1.8.0\"}}",
+      "headers": {
+        "Content-Type": "text/plain"
+      },
+      "expectHttpStatus": 415,
+      "expectError": {
+        "code": -32600
+      }
+    },
+    {
+      "id": "http-oversized-body-refused",
+      "level": 1,
+      "transports": [
+        "http"
+      ],
+      "rawBodyBytes": 8388609,
+      "expectHttpStatus": 413,
+      "expectAlive": true
+    },
+    {
+      "id": "http-batch-answers-only-requests",
+      "level": 1,
+      "transports": [
+        "http"
+      ],
+      "rawBody": "[{\"jsonrpc\":\"2.0\",\"id\":\"wire-batch-a\",\"method\":\"oumv/handshake\",\"params\":{\"protocolVersion\":\"1.8.0\"}},{\"jsonrpc\":\"2.0\",\"id\":\"wire-batch-b\",\"method\":\"oumv/handshake\",\"params\":{\"protocolVersion\":\"1.8.0\"}},{\"jsonrpc\":\"2.0\",\"method\":\"notifications/oumv.state\",\"params\":{\"sessionId\":\"wire-none\"}}]",
+      "expectBatchResultIds": [
+        "wire-batch-a",
+        "wire-batch-b"
+      ]
+    },
+    {
+      "id": "http-empty-batch-refused",
+      "level": 1,
+      "transports": [
+        "http"
+      ],
+      "rawBody": "[]",
+      "expectError": {
+        "code": -32600
+      }
+    },
+    {
+      "id": "stdio-notification-gets-no-response",
+      "level": 1,
+      "transports": [
+        "stdio"
+      ],
+      "rawBody": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/oumv.state\",\"params\":{\"sessionId\":\"wire-none\"}}",
+      "expectNoResponse": true
+    },
+    {
+      "id": "ws-batch-answers-in-order",
+      "level": 1,
+      "transports": [
+        "ws"
+      ],
+      "rawBody": "[{\"jsonrpc\":\"2.0\",\"id\":\"wire-batch-a\",\"method\":\"oumv/handshake\",\"params\":{\"protocolVersion\":\"1.8.0\"}},{\"jsonrpc\":\"2.0\",\"id\":\"wire-batch-b\",\"method\":\"oumv/handshake\",\"params\":{\"protocolVersion\":\"1.8.0\"}}]",
+      "expectBatchResultIds": [
+        "wire-batch-a",
+        "wire-batch-b"
+      ]
+    }
+  ],
+  "fixtureVersion": 21,
   "policyCases": [
     {
       "id": "policy-query-disabled-is-refused",

@@ -10,6 +10,11 @@ from fastapi import FastAPI, HTTPException, Depends, Request
 from sqlalchemy.orm import Session, sessionmaker
 
 from tokensafe_python.adapters.fastapi import mount_tokensafe
+from tokensafe_python.core.sandbox_session import (
+    bind_sandbox_session,
+    current_sandbox_session,
+    reset_sandbox_session,
+)
 from benchmark.sandboxes.models import (
     ProductCreate,
     ProductResponse,
@@ -27,20 +32,14 @@ from benchmark.sandboxes.tokensafe_fastapi.database import (
 )
 
 
-class DryRunSessionProxy:
-    """Proxies SQLAlchemy Session during dry-run simulation to flush instead of commit, and rollback on exit."""
+class FlushOnlySession:
+    """Flushes instead of committing while the §4.5 sandbox owns the transaction."""
 
     def __init__(self, session: Session):
         self._session = session
-        self.rolled_back = False
 
     def commit(self):
-        # Flush pending queries to execute constraints and get IDs without committing to disk
         self._session.flush()
-
-    def rollback(self):
-        self.rolled_back = True
-        self._session.rollback()
 
     def __getattr__(self, name):
         return getattr(self._session, name)
@@ -61,19 +60,34 @@ def create_tokensafe_app(engine=None) -> FastAPI:
     app.state.session_factory = session_factory
     app.state.engine = engine
 
+    async def sandbox_run(dispatch):
+        """§4.5: one transaction on the app's own session, always rolled back.
+
+        The hook owns the connection; the request handler reads the session from
+        `current_sandbox_session()`, so a write cannot escape the transaction the
+        runtime is about to roll back.
+        """
+        with engine.connect() as connection:
+            transaction = connection.begin()
+            session = Session(bind=connection)
+            token = bind_sandbox_session(session)
+            try:
+                await dispatch()
+            finally:
+                reset_sandbox_session(token)
+                session.close()
+                transaction.rollback()
+        return {"rolled_back": True}
+
     def get_db(request: Request):
+        bound = current_sandbox_session()
+        if bound is not None:
+            # A sandbox window is open: use its session, never a fresh one.
+            yield FlushOnlySession(bound)
+            return
         raw_db = session_factory()
-        is_dry_run = request.headers.get("X-TokenSafe-Dry-Run") == "true"
-
-        if is_dry_run:
-            db = DryRunSessionProxy(raw_db)
-        else:
-            db = raw_db
-
         try:
-            yield db
-            if is_dry_run:
-                raw_db.rollback()
+            yield raw_db
         except Exception:
             raw_db.rollback()
             raise
@@ -255,6 +269,6 @@ def create_tokensafe_app(engine=None) -> FastAPI:
         return _to_order_response(order)
 
     # Mount TokenSafe UARP Runtime
-    mount_tokensafe(app, db_engine=engine, auto_discover=False)
+    mount_tokensafe(app, db_engine=engine, sandbox_run=sandbox_run, auto_discover=False)
 
     return app

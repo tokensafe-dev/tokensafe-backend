@@ -5,6 +5,7 @@ from django.views.decorators.csrf import csrf_exempt
 from sqlalchemy import text
 
 from cert_app_django_engine import engine
+from tokensafe_python.core.sandbox_session import current_sandbox_session
 
 
 def health(request):
@@ -26,8 +27,8 @@ def orders(request):
 def sandbox_probe(request):
     if request.headers.get("X-TokenSafe-Dry-Run") != "true":
         return JsonResponse({"error": "dry-run header required"}, status=400)
-    with engine.connect() as connection:
-        transaction = connection.begin()
-        connection.execute(text("UPDATE cert_probe SET v = 1 WHERE id = 1"))
-        transaction.rollback()
+    session = current_sandbox_session()
+    if session is None:
+        return JsonResponse({"error": "sandbox session is not bound"}, status=409)
+    session.execute(text("UPDATE cert_probe SET v = 1 WHERE id = 1"))
     return JsonResponse({"ok": True})

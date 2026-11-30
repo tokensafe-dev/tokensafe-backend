@@ -15,11 +15,16 @@ transport only and never claims the others.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
+import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from tokensafe_python.core.runtime import OUMVRuntime
+
+# §2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.
+MAX_BODY_BYTES = 8 * 1024 * 1024
 
 CORS_HEADERS = {
     "Access-Control-Allow-Methods": "POST, OPTIONS, GET",
@@ -140,7 +145,17 @@ class WSGIBinding:
                 cors,
             )
 
+        try:
+            declared_length = int(environ.get("CONTENT_LENGTH") or 0)
+        except (TypeError, ValueError):
+            declared_length = 0
+        if declared_length > MAX_BODY_BYTES:
+            # §2.2: the limit is a transport failure, checked before parsing.
+            return _json_response(start_response, "413 Request Entity Too Large", None, cors)
+
         raw = _read_body(environ)
+        if len(raw) > MAX_BODY_BYTES:
+            return _json_response(start_response, "413 Request Entity Too Large", None, cors)
         response = asyncio.run(self.runtime.rpc.handle_payload(raw))
         if response is None:
             return _json_response(start_response, "204 No Content", None, cors)
@@ -149,6 +164,7 @@ class WSGIBinding:
 
 def make_wsgi_action_executor(
     dispatch: Callable[..., Tuple[Any, int]],
+    sandbox_run: Optional[Callable[..., Any]] = None,
 ) -> Callable[..., Awaitable[Tuple[Any, int]]]:
     """Wraps a synchronous test-client dispatch into the runtime's async executor.
 
@@ -156,6 +172,11 @@ def make_wsgi_action_executor(
     and returns ``(body, status_code)``. The runtime awaits the executor, so the
     sync call is moved to a worker thread: a test client is not re-entrant and the
     event loop must not block on it.
+
+    ``sandbox_run`` is the adopter's synchronous §4.5 transaction hook. It must run
+    **inside** the worker thread: a connection opened on the event-loop thread
+    would be a different connection (and SQLite forbids sharing it), so the whole
+    verify window — transaction, steps, rollback — happens in one thread.
     """
 
     async def execute(
@@ -168,4 +189,60 @@ def make_wsgi_action_executor(
     ) -> Tuple[Any, int]:
         return await asyncio.to_thread(dispatch, path, method, body, headers or {}, query_params or {}, dry_run)
 
+    async def sandbox_execute(
+        requests: List[Dict[str, Any]],
+    ) -> Tuple[List[Dict[str, Any]], float, Any]:
+        if sandbox_run is None:
+            raise RuntimeError("no sandbox_run hook is wired for this binding")
+
+        def run_in_thread() -> Tuple[List[Dict[str, Any]], float, Any]:
+            results: List[Dict[str, Any]] = []
+            total = 0.0
+
+            def dispatch_all() -> List[Dict[str, Any]]:
+                nonlocal total
+                for request in requests:
+                    started = time.perf_counter()
+                    try:
+                        body, status_code = dispatch(
+                            request.get("path") or "/",
+                            request.get("method") or "GET",
+                            request.get("payload"),
+                            request.get("headers") or {},
+                            {},
+                            True,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - reported as a failed step
+                        body, status_code = {"error": str(exc)}, 500
+                    elapsed = (time.perf_counter() - started) * 1000.0
+                    total += elapsed
+                    results.append(
+                        {
+                            "target": request.get("target"),
+                            "statusCode": int(status_code),
+                            "status": "passed" if status_code < 400 else "failed",
+                            "responseBody": body,
+                        }
+                    )
+                return results
+
+            outcome = sandbox_run(dispatch_all)
+            if inspect.isawaitable(outcome):
+                outcome = asyncio.run(outcome)
+            return results, total, _normalize_outcome(outcome)
+
+        return await asyncio.to_thread(run_in_thread)
+
+    execute.sandbox_execute = sandbox_execute  # type: ignore[attr-defined]
     return execute
+
+
+def _normalize_outcome(outcome: Any) -> Any:
+    """Accepts a bool, a mapping or a SandboxOutcome from the adopter's hook."""
+    from tokensafe_python.core.db_sandbox import SandboxOutcome
+
+    if isinstance(outcome, SandboxOutcome):
+        return outcome
+    if isinstance(outcome, dict):
+        return SandboxOutcome(bool(outcome.get("rolled_back")), outcome.get("queries"))
+    return SandboxOutcome(bool(outcome))

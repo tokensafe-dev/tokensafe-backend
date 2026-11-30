@@ -11,8 +11,14 @@ import os
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
 
 from tokensafe_python.adapters.fastapi import mount_tokensafe
+from tokensafe_python.core.sandbox_session import (
+    bind_sandbox_session,
+    current_sandbox_session,
+    reset_sandbox_session,
+)
 
 # §14.2 workspace policy: the runtime keeps observeQuery.readOnly advertised and
 # answers oumv/query with -32007 query_disabled (fixtures policyCases).
@@ -29,7 +35,32 @@ with engine.begin() as connection:
     connection.execute(text("INSERT OR IGNORE INTO cert_probe (id, v) VALUES (1, 0)"))
 
 app = FastAPI()
-mounted = mount_tokensafe(app, auto_discover=False, project_root=WORKSPACE, db_engine=engine,
+
+
+async def sandbox_run(dispatch):
+    """§4.5: one transaction on the app's own session, always rolled back.
+
+    The route reads the session through `current_sandbox_session()`; if it opened
+    its own connection the write would escape this transaction and the certificate
+    would prove observation instead of control.
+    """
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        session = Session(bind=connection)
+        token = bind_sandbox_session(session)
+        try:
+            await dispatch()
+        finally:
+            reset_sandbox_session(token)
+            session.close()
+            transaction.rollback()
+    return {"rolled_back": True}
+
+
+mounted = mount_tokensafe(app, auto_discover=True, project_root=WORKSPACE, db_engine=engine,
+                          sandbox_run=sandbox_run,
+                          host=os.environ.get("TOKENSAFE_CERT_HOST", "127.0.0.1"),
+                          port=int(os.environ.get("TOKENSAFE_CERT_PORT", "8000")),
                           permissions={"query": False} if QUERY_DISABLED else None,
                           read_only=READ_ONLY)
 mounted.runtime.register_route("/api/v1/orders", "GET", "orders")
@@ -44,8 +75,8 @@ async def orders():
 async def sandbox_probe(request: Request):
     if request.headers.get("x-tokensafe-dry-run") != "true":
         return JSONResponse({"error": "dry-run header required"}, status_code=400)
-    with engine.connect() as connection:
-        transaction = connection.begin()
-        connection.execute(text("UPDATE cert_probe SET v = 1 WHERE id = 1"))
-        transaction.rollback()
+    session = current_sandbox_session()
+    if session is None:
+        return JSONResponse({"error": "sandbox session is not bound"}, status_code=409)
+    session.execute(text("UPDATE cert_probe SET v = 1 WHERE id = 1"))
     return {"ok": True}

@@ -49,7 +49,17 @@ export function createSseHandler(options: SseOptions) {
     let cursor = Number.parseInt(String(req.headers['last-event-id'] ?? '0'), 10);
     if (!Number.isFinite(cursor) || cursor < 0) cursor = 0;
 
+    // §2.3: the per-client buffer is bounded. A slow consumer is disconnected
+    // instead of buffered without bound; it replays from Last-Event-ID on reconnect.
+    const maxBufferBytes =
+      Number(process.env.TOKENSAFE_OUMV_SSE_MAX_BUFFER ?? '') || 1 << 20;
+
     const flush = () => {
+      if (res.destroyed) return;
+      if (res.writableLength > maxBufferBytes) {
+        res.destroy();
+        return;
+      }
       // `id` is the event's monotonic sequence, shared by trace and state events,
       // so `Last-Event-ID` replays exactly what the client missed (spec §2.3).
       const events = runtime.eventsSince(cursor);
@@ -62,6 +72,11 @@ export function createSseHandler(options: SseOptions) {
 
     const poll = setInterval(flush, pollMs);
     const heartbeat = setInterval(() => {
+      if (res.destroyed) return;
+      if (res.writableLength > maxBufferBytes) {
+        res.destroy();
+        return;
+      }
       res.write(`event: heartbeat\ndata: ${JSON.stringify(new Date().toISOString())}\n\n`);
     }, heartbeatMs);
     const stop = () => {
