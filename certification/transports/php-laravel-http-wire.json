@@ -2,9 +2,9 @@
   "adapterName": "php-laravel",
   "framework": "laravel",
   "specVersion": "1.8.0",
-  "fixtureVersion": 21,
-  "total": 8,
-  "passed": 8,
+  "fixtureVersion": 22,
+  "total": 11,
+  "passed": 11,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 1,
@@ -59,9 +59,24 @@
       "id": "http-empty-batch-refused",
       "level": 1,
       "status": "passed"
+    },
+    {
+      "id": "http-id-object-is-invalid-request",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-id-null-is-echoed",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-params-null-is-invalid-params",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T13:04:30.937Z",
+  "generatedAt": "2026-11-30T13:12:07.174Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

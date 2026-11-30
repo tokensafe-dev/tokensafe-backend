@@ -4860,6 +4860,10 @@ public final class OumvSpring {
         Map<String, Object> handleOne(Map<String, Object> request) {
             boolean notification = !request.containsKey("id");
             Object id = request.get("id");
+            if (id != null && !(id instanceof String) && !(id instanceof Number)) {
+                return notification ? null : errorResponse(null, -32600,
+                        "INVALID_REQUEST: id must be a string, number or null", map("reason", "invalid_request"));
+            }
             Object jsonrpc = request.get("jsonrpc");
             if (jsonrpc != null && !"2.0".equals(jsonrpc)) {
                 return notification ? null : errorResponse(id, -32600,
@@ -4877,7 +4881,7 @@ public final class OumvSpring {
                 for (Map.Entry<String, Object> entry : ((Map<String, Object>) rawParams).entrySet()) {
                     params.put(entry.getKey(), entry.getValue());
                 }
-            } else if (rawParams != null) {
+            } else if (request.containsKey("params")) {
                 return notification ? null : errorResponse(id, -32602,
                         "INVALID_PARAMS: params must be an object", map("reason", "invalid_params"));
             }

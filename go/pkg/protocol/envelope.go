@@ -1,7 +1,9 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -56,6 +58,10 @@ func NewRequest(id interface{}, method string, params interface{}) *OumvRequest 
 	return req
 }
 
+// ErrParamsNotObject marks a params value that is present but not a JSON object.
+// It maps to -32602, not the -32600 an invalid envelope gets.
+var ErrParamsNotObject = errors.New("params must be an object")
+
 // Validate ensures the request envelope conforms to JSON-RPC 2.0.
 func (r *OumvRequest) Validate() error {
 	if r.JSONRPC != "2.0" {
@@ -63,6 +69,17 @@ func (r *OumvRequest) Validate() error {
 	}
 	if r.Method == "" {
 		return fmt.Errorf("method cannot be empty")
+	}
+	switch r.ID.(type) {
+	case nil, string, float64, json.Number:
+	default:
+		return fmt.Errorf("id must be a string, number or null, got %T", r.ID)
+	}
+	if len(r.Params) > 0 {
+		trimmed := bytes.TrimSpace(r.Params)
+		if len(trimmed) == 0 || string(trimmed) == "null" || trimmed[0] != '{' {
+			return ErrParamsNotObject
+		}
 	}
 	return nil
 }

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 class JSONRPCRequest(BaseModel):
     jsonrpc: str = "2.0"
-    id: Union[str, int]
+    id: Optional[Union[str, int, float]] = None
     method: str
     params: Optional[Dict[str, Any]] = None
 
@@ -21,7 +21,7 @@ class JSONRPCError(BaseModel):
 
 class JSONRPCResponse(BaseModel):
     jsonrpc: str = "2.0"
-    id: Optional[Union[str, int]] = None
+    id: Optional[Union[str, int, float]] = None
     result: Optional[Any] = None
     error: Optional[JSONRPCError] = None
 

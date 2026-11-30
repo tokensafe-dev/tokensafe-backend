@@ -574,6 +574,13 @@ async def _run_wire_case(
     parsed = probe.get("parsed")
     if case.get("expectNoResponse") and text:
         return f"expected no response frame, got {text[:200]}"
+    if case.get("expectNullId"):
+        if not isinstance(parsed, dict):
+            return f"expected a response echoing id=null, got {text[:200]}"
+        if parsed.get("id") is not None:
+            return f"expected a response echoing id=null, got id {parsed.get('id')!r}"
+        if parsed.get("error"):
+            return f"expected a result for id=null, got error {parsed['error']}"
     batch_result_ids = case.get("expectBatchResultIds") or []
     batch_errors = case.get("expectBatchErrors") or {}
     if batch_result_ids or batch_errors:

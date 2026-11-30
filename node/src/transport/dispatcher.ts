@@ -138,7 +138,30 @@ export function parsePayload(raw: string): JsonRpcRequest | JsonRpcRequest[] {
   if (!parsed || typeof parsed !== 'object') {
     throw new OumvError(ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: body must be a JSON-RPC object or array');
   }
+  validateEnvelope(parsed as Record<string, unknown>);
   return parsed as JsonRpcRequest;
+}
+
+/** Validates an already-parsed payload (the Express body parser hands one over). */
+export function validateParsed(payload: JsonRpcRequest | JsonRpcRequest[]): void {
+  const items = Array.isArray(payload) ? payload : [payload];
+  for (const item of items) {
+    if (item && typeof item === 'object') validateEnvelope(item as unknown as Record<string, unknown>);
+  }
+}
+
+/** §2.1: the id is a string, number or null; params, when present, is an object. */
+function validateEnvelope(request: Record<string, unknown>): void {
+  const id = request.id;
+  if (id !== undefined && id !== null && typeof id !== 'string' && typeof id !== 'number') {
+    throw new OumvError(ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: id must be a string, number or null');
+  }
+  if (Object.prototype.hasOwnProperty.call(request, 'params')) {
+    const params = request.params;
+    if (params === null || typeof params !== 'object' || Array.isArray(params)) {
+      throw new OumvError(ERROR_CODES.INVALID_PARAMS, 'INVALID_PARAMS: params must be an object');
+    }
+  }
 }
 
 /** Batch semantics (§2.2): ordered responses, notifications get no entry. */

@@ -2,9 +2,9 @@
   "adapterName": "python-django",
   "framework": "django",
   "specVersion": "1.8.0",
-  "fixtureVersion": 21,
-  "total": 65,
-  "passed": 65,
+  "fixtureVersion": 22,
+  "total": 68,
+  "passed": 68,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -333,6 +333,21 @@
       "status": "passed"
     },
     {
+      "id": "http-id-object-is-invalid-request",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-id-null-is-echoed",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-params-null-is-invalid-params",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -353,7 +368,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T13:03:40.497Z",
+  "generatedAt": "2026-11-30T13:13:30.590Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

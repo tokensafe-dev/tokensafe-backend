@@ -80,11 +80,18 @@ class JSONRPCHandler:
         # the batch loop discards the envelope.
         if isinstance(data, dict) and "id" not in data:
             data = {**data, "id": None}
+        raw_id = data.get("id") if isinstance(data, dict) else None
+        safe_id = raw_id if isinstance(raw_id, (str, int, float)) and not isinstance(raw_id, bool) else None
+        if isinstance(data, dict) and "params" in data and not isinstance(data["params"], dict):
+            return JSONRPCResponse(
+                id=safe_id,
+                error=JSONRPCError(code=-32602, message="Invalid params: params must be an object"),
+            )
         try:
             req = JSONRPCRequest.model_validate(data)
         except Exception as e:
             return JSONRPCResponse(
-                id=data.get("id") if isinstance(data, dict) else None,
+                id=safe_id,
                 error=JSONRPCError(code=-32600, message=f"Invalid Request: {str(e)}")
             )
 

@@ -2,9 +2,9 @@
   "adapterName": "bun-elysia",
   "framework": "elysia",
   "specVersion": "1.8.0",
-  "fixtureVersion": 21,
-  "total": 68,
-  "passed": 68,
+  "fixtureVersion": 22,
+  "total": 71,
+  "passed": 71,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -343,6 +343,21 @@
       "status": "passed"
     },
     {
+      "id": "http-id-object-is-invalid-request",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-id-null-is-echoed",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-params-null-is-invalid-params",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -368,7 +383,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T13:03:57.437Z",
+  "generatedAt": "2026-11-30T13:10:46.953Z",
   "environment": {
     "transport": "http",
     "auth": "required",

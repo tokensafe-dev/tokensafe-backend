@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ERROR_CODES } from '../errors.js';
 import type { OumvRuntime } from '../runtime.js';
-import { Dispatcher, dispatchAll, failure, parsePayload, type JsonRpcRequest } from './dispatcher.js';
+import { Dispatcher, dispatchAll, failure, parsePayload, validateParsed, type JsonRpcRequest } from './dispatcher.js';
 
 export interface HttpHandlerOptions {
   runtime: OumvRuntime;
@@ -116,7 +116,7 @@ export function createHttpHandler(options: HttpHandlerOptions) {
         rawBody !== undefined
           ? parsePayload(rawBody.toString('utf-8'))
           : preParsed !== undefined && typeof preParsed === 'object'
-            ? (preParsed as JsonRpcRequest | JsonRpcRequest[])
+            ? (validateParsed(preParsed as JsonRpcRequest | JsonRpcRequest[]), preParsed as JsonRpcRequest | JsonRpcRequest[])
             : parsePayload(Buffer.concat(chunks).toString('utf-8'));
       const response = await dispatchAll(dispatcher, payload);
       res.statusCode = 200;

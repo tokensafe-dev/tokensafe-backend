@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/protocol"
 )
@@ -39,8 +40,12 @@ func (d *Dispatcher) Handle(ctx context.Context, reqBytes []byte) *protocol.Oumv
 	}
 
 	if err := req.Validate(); err != nil {
+		code := protocol.ErrInvalidRequest
+		if errors.Is(err, protocol.ErrParamsNotObject) {
+			code = protocol.ErrInvalidParams
+		}
 		return protocol.NewErrorResponse(req.ID, &protocol.OumvError{
-			Code:    protocol.ErrInvalidRequest,
+			Code:    code,
 			Message: "Invalid Request: " + err.Error(),
 		})
 	}

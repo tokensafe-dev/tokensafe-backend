@@ -2,9 +2,9 @@
   "adapterName": "dotnet-aspnetcore-sse",
   "framework": "aspnetcore",
   "specVersion": "1.8.0",
-  "fixtureVersion": 21,
-  "total": 69,
-  "passed": 69,
+  "fixtureVersion": 22,
+  "total": 72,
+  "passed": 72,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -348,6 +348,21 @@
       "status": "passed"
     },
     {
+      "id": "http-id-object-is-invalid-request",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-id-null-is-echoed",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "http-params-null-is-invalid-params",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -373,7 +388,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T13:04:44.615Z",
+  "generatedAt": "2026-11-30T13:12:42.182Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

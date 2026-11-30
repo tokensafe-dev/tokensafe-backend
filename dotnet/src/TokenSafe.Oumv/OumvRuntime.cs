@@ -149,12 +149,22 @@ public sealed class OumvRuntime
     {
         var id = request["id"]?.DeepClone();
         var method = OumvJson.Str(request["method"]) ?? string.Empty;
-        var isNotification = id is null || (id is JsonValue v && v.TryGetValue<string>(out var s) && s.Length == 0);
+        var isNotification = !request.ContainsKey("id");
         var paramsNode = request["params"] as JsonObject ?? new JsonObject();
+        var hasParams = request.ContainsKey("params");
         var stopwatch = Stopwatch.StartNew();
 
         try
         {
+            // §2.1 (revision v1.20): the id is a string, number or null.
+            if (id is JsonObject || id is JsonArray)
+            {
+                id = null;
+                throw new OumvException(OumvErrorCode.InvalidRequest,
+                    "INVALID_REQUEST: id must be a string, number or null");
+            }
+            if (hasParams && request["params"] is not JsonObject)
+                throw new OumvException(OumvErrorCode.InvalidParams, "INVALID_PARAMS: params must be an object");
             // §2.2: a body without a method is an invalid request, not an unknown method.
             if (string.IsNullOrWhiteSpace(method))
                 throw new OumvException(OumvErrorCode.InvalidRequest, "INVALID_REQUEST: method is required");

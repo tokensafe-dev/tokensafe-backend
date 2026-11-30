@@ -3928,22 +3928,23 @@ final class Adapter
             return oumv_error_envelope(null, new OumvError(-32600, 'INVALID_REQUEST: a JSON-RPC request must be an object'));
         }
         $id = $request['id'] ?? null;
-        $isNotification = !array_key_exists('id', $request) || $id === null;
+        $isNotification = !array_key_exists('id', $request);
         $jsonrpc = $request['jsonrpc'] ?? null;
         $method = $request['method'] ?? null;
-        $params = $request['params'] ?? [];
+        $hasParams = array_key_exists('params', $request);
+        $params = $hasParams ? $request['params'] : [];
 
         try {
+            if ($id !== null && !is_string($id) && !is_int($id) && !is_float($id)) {
+                throw new OumvError(-32600, 'INVALID_REQUEST: id must be a string, number or null');
+            }
             if ($jsonrpc !== '2.0') {
                 throw new OumvError(-32600, 'INVALID_REQUEST: jsonrpc must be "2.0"');
             }
             if (!is_string($method) || trim($method) === '') {
                 throw new OumvError(-32600, 'INVALID_REQUEST: method is required');
             }
-            if ($params === null) {
-                $params = [];
-            }
-            if (!is_array($params) || (array_is_list($params) && $params !== [])) {
+            if ($hasParams && ($params === null || !is_array($params) || (array_is_list($params) && $params !== []))) {
                 throw new OumvError(-32602, 'INVALID_PARAMS: params must be an object');
             }
             $method = trim($method);

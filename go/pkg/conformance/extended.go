@@ -44,6 +44,7 @@ type WireCase struct {
 	ExpectError          *CaseError        `json:"expectError"`
 	ExpectAlive          bool              `json:"expectAlive"`
 	ExpectNoResponse     bool              `json:"expectNoResponse"`
+	ExpectNullID         bool              `json:"expectNullId"`
 	ExpectBatchResultIDs []interface{}     `json:"expectBatchResultIds"`
 	ExpectBatchErrors    map[string]int    `json:"expectBatchErrors"`
 }
@@ -308,6 +309,17 @@ func runWireCase(
 	}
 	if tc.ExpectNoResponse && len(strings.TrimSpace(string(body))) > 0 {
 		return fmt.Sprintf("expected no response frame, got %s", truncate(string(body), 200))
+	}
+	if tc.ExpectNullID {
+		if isBatch || len(strings.TrimSpace(string(body))) == 0 {
+			return fmt.Sprintf("expected a response echoing id=null, got %s", truncate(string(body), 200))
+		}
+		if single.ID != nil {
+			return fmt.Sprintf("expected a response echoing id=null, got id %v", single.ID)
+		}
+		if single.Error != nil {
+			return fmt.Sprintf("expected a result for id=null, got error %d", single.Error.Code)
+		}
 	}
 	if len(tc.ExpectBatchResultIDs) > 0 || len(tc.ExpectBatchErrors) > 0 {
 		if !isBatch {
