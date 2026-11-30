@@ -2775,7 +2775,7 @@ function oumv_verify_scope_not_supported(bool $dispatched = false): array
  *
  * @return array{status:string,step:array<string,mixed>,diff:array<string,mixed>,durationMs:float}
  */
-function oumv_dispatch_one(Workspace $workspace, string $target, string $appUrl): array
+function oumv_dispatch_one(Workspace $workspace, string $target, string $appUrl, bool $dryRun = false): array
 {
     $endpoint = oumv_parse_endpoint_target($target);
     $method = $endpoint !== null && $endpoint['method'] !== '' ? strtoupper($endpoint['method']) : 'GET';
@@ -2785,6 +2785,11 @@ function oumv_dispatch_one(Workspace $workspace, string $target, string $appUrl)
     $handler = $route['handlerName'] ?? '';
     $started = microtime(true);
     $headers = "Accept: application/json\r\nX-TokenSafe-Probe: oumv-verify\r\n";
+    if ($dryRun) {
+        // §4.5: the write happens in the application's session; the sandbox flag and
+        // the probe id are how its filter knows to roll the request back.
+        $headers .= "X-TokenSafe-Dry-Run: 1\r\nX-TokenSafe-Probe-Id: oumv-verify-" . substr(sha1($target), 0, 12) . "\r\n";
+    }
     $body = '';
     if (!in_array($method, ['GET', 'HEAD', 'DELETE'], true)) {
         $headers .= "Content-Type: application/json\r\n";
@@ -2802,10 +2807,14 @@ function oumv_dispatch_one(Workspace $workspace, string $target, string $appUrl)
     $responseBody = @file_get_contents($url, false, $context);
     $responseHeaders = $http_response_header ?? [];
     $statusCode = 0;
+    $rollbackVerdict = '';
     foreach ($responseHeaders as $header) {
         if (preg_match('#^HTTP/\S+\s+(\d{3})#', $header, $match) === 1) {
             $statusCode = (int) $match[1];
-            break;
+            continue;
+        }
+        if ($dryRun && preg_match('#^X-TokenSafe-Rollback:\s*(.+)$#i', $header, $match) === 1) {
+            $rollbackVerdict = trim($match[1]);
         }
     }
     $duration = round((microtime(true) - $started) * 1000, 3);
@@ -2826,6 +2835,7 @@ function oumv_dispatch_one(Workspace $workspace, string $target, string $appUrl)
     ]);
     return [
         'status' => $passed ? 'passed' : 'failed',
+        'rollback' => $rollbackVerdict,
         'step' => [
             'target' => $target,
             'status' => $passed ? 'passed' : 'failed',
@@ -2889,10 +2899,10 @@ function oumv_verify_command(string $template, array $file, Workspace $workspace
  *
  * @return array{status:string,step:array<string,mixed>,diff:array<string,mixed>,durationMs:float}
  */
-function oumv_verify_one(Workspace $workspace, string $target, string $command, ?string $appUrl = null): array
+function oumv_verify_one(Workspace $workspace, string $target, string $command, ?string $appUrl = null, bool $dryRun = false): array
 {
     if ($target !== '' && $appUrl !== null && $appUrl !== '' && oumv_parse_endpoint_target($target) !== null) {
-        return oumv_dispatch_one($workspace, $target, $appUrl);
+        return oumv_dispatch_one($workspace, $target, $appUrl, $dryRun);
     }
     $started = microtime(true);
     if ($target === '') {
@@ -2941,15 +2951,22 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
     $steps = $params['steps'] ?? null;
     $dispatched = false;
 
-    // §4.5: this sidecar never advertises verify.sandboxRollback (it does not own
-    // the application's database session), so the parameter is refused up front.
+    // §4.5: the write happens in the application's session, so the probe is dispatched
+    // dry and the verdict comes back in a response header.
     $sandbox = $params['sandbox'] ?? null;
-    if (is_array($sandbox) && trim((string) ($sandbox['mode'] ?? '')) !== '') {
-        throw new OumvError(
-            -32006,
-            'UNSUPPORTED_CAPABILITY: sandbox=rollback requires verify.sandboxRollback, which this runtime does not advertise',
-            ['reason' => 'capability_not_advertised']
-        );
+    $sandboxRequested = false;
+    if (is_array($sandbox)) {
+        $mode = trim((string) ($sandbox['mode'] ?? ''));
+        if ($mode !== '') {
+            if ($mode !== 'rollback') {
+                throw new OumvError(
+                    -32006,
+                    'UNSUPPORTED_CAPABILITY: only sandbox.mode=rollback is supported',
+                    ['reason' => 'unsupported_sandbox_mode']
+                );
+            }
+            $sandboxRequested = true;
+        }
     }
 
     if (is_array($steps) && $steps !== []) {
@@ -3002,9 +3019,9 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
     if ($target === '') {
         throw new OumvError(-32602, 'target is required', ['reason' => 'target_required']);
     }
-    $outcome = oumv_verify_one($workspace, $target, $command, $appUrl);
+    $outcome = oumv_verify_one($workspace, $target, $command, $appUrl, $sandboxRequested);
     $dispatched = ($outcome['diff']['dispatch'] ?? '') === 'http';
-    return [
+    $result = [
         'status' => $outcome['status'],
         'target' => $target,
         'statusCode' => $outcome['step']['statusCode'] ?? 0,
@@ -3026,6 +3043,23 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
             ? 'verification dispatched the target to ' . (string) $appUrl . ' and recorded the real response as an L4 trace'
             : 'verification ran the configured static check against the resolved handler; no request was dispatched, so no HTTP status is asserted (see scope.notExecuted)',
     ];
+    if ($sandboxRequested) {
+        $verdict = (string) ($outcome['rollback'] ?? '');
+        $verified = $verdict === 'verified';
+        $result['rolledBack'] = $verified;
+        $result['rollbackStatus'] = $verified
+            ? 'verified'
+            : ($verdict === 'not_applicable' ? 'not_applicable' : 'unverified');
+        $result['dbDiff'] = ['rollback' => $verified, 'driver' => 'app-middleware'];
+        if ($verified) {
+            $result['scope']['notExecuted'] = array_values(array_filter(
+                $result['scope']['notExecuted'],
+                static fn ($item) => $item !== 'persistent database state written by the probe'
+                    && $item !== 'persistent database state'
+            ));
+        }
+    }
+    return $result;
 }
 
 /** @return array<string,mixed> */
@@ -3768,7 +3802,7 @@ function oumv_capabilities(bool $readOnly = false, string $transport = 'http', b
     $capabilities['mutate'] = ['occ' => true, 'syntaxGuard' => true, 'multiFile' => true, 'preview' => true, 'inlineVerify' => true];
     // §4.5: the verify answer carries the decomposed timings, durationMs, an honest
     // scope and ordered steps — that is what multiMetric names.
-    $capabilities['verify'] = ['multiMetric' => true, 'build' => true];
+    $capabilities['verify'] = ['multiMetric' => true, 'build' => true, 'sandboxRollback' => true];
     $capabilities['sessions']['idempotency'] = true;
     return $capabilities;
 }

@@ -477,9 +477,12 @@ check('verify states what it did not execute', in_array('runtime dispatch of the
 check('verify resolves a route target to its handler file', ($verify['diff']['checkedFile'] ?? '') === 'app/Http/Controllers/HealthController.php', json_encode($verify['diff'] ?? []));
 check('verify passes on a valid handler', ($verify['status'] ?? '') === 'passed', json_encode($verify['diff'] ?? []));
 
-$sandboxRefused = rpc('oumv/verify', ['target' => 'GET /health', 'sandbox' => ['mode' => 'rollback']]);
-check('an unadvertised sandbox is refused with -32006', errorCode($sandboxRefused) === -32006, (string) errorCode($sandboxRefused));
-check('the sandbox refusal carries capability_not_advertised', (errorData($sandboxRefused)['reason'] ?? '') === 'capability_not_advertised', json_encode(errorData($sandboxRefused)));
+$sandboxVerify = result(rpc('oumv/verify', ['target' => 'GET /health', 'sandbox' => ['mode' => 'rollback']]));
+// Without the Laravel middleware installed the header is absent: the honest answer
+// is "unverified", never an invented rollback.
+check('a sandbox verify without the middleware reports unverified', ($sandboxVerify['rollbackStatus'] ?? '') === 'unverified', json_encode($sandboxVerify['rollbackStatus'] ?? null));
+check('no observed rollback means rolledBack=false', ($sandboxVerify['rolledBack'] ?? true) === false);
+check('the sandbox verdict names its driver', ($sandboxVerify['dbDiff']['driver'] ?? '') === 'app-middleware');
 
 $verifyFile = result(rpc('oumv/verify', ['target' => 'app/Http/Controllers/UserController.php']));
 check('verify accepts a plain workspace file', ($verifyFile['status'] ?? '') === 'passed' && ($verifyFile['diff']['checkedFile'] ?? '') === 'app/Http/Controllers/UserController.php');
