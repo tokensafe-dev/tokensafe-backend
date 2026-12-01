@@ -470,6 +470,23 @@ public final class Selftest {
                         "expectedVersion", occ("package x;\n"), "mode", "create")),
                 -32011, "applyEdit create with expectedVersion is -32011");
 
+        // P0: mode defaulted to replace, so a symbol edit used to overwrite the file.
+        expectError(client.call("oumv/applyEdit",
+                OumvSpring.map("path", "sandbox/SymbolTarget.java", "symbol", "value",
+                        "replacement", "    int value() { return 2; }\n",
+                        "expectedVersion", source.get("version"))),
+                -32602, "applyEdit symbol without mode is -32602");
+        expectError(client.call("oumv/applyEdit",
+                OumvSpring.map("path", "sandbox/SymbolTarget.java", "mode", "replace", "symbol", "value",
+                        "replacement", "    int value() { return 2; }\n",
+                        "expectedVersion", source.get("version"))),
+                -32602, "applyEdit symbol with mode=replace is -32602");
+        expectError(client.call("oumv/previewEdit",
+                OumvSpring.map("path", "sandbox/SymbolTarget.java", "symbol", "value",
+                        "replacement", "    int value() { return 2; }\n",
+                        "expectedVersion", source.get("version"))),
+                -32602, "previewEdit symbol without mode is -32602");
+
         Map<String, Object> patched = result(client.call("oumv/applyEdit",
                 OumvSpring.map("path", "sandbox/SelftestCreated.java", "expectedVersion", occ("package x;\n"),
                         "mode", "patch",
@@ -682,6 +699,16 @@ public final class Selftest {
                 "rename");
         checkEquals(renamed.get("newPath"), "sandbox/RenameTarget.java", "rename reports newPath");
         check(Files.isRegularFile(root.resolve("sandbox/RenameTarget.java")), "rename moved the file");
+
+        // ---- build: §14.3 allowlist --------------------------------------
+        expectError(client.call("oumv/build", OumvSpring.map("command", "echo not-listed")),
+                -32003, "build command outside the allowlist is -32003");
+        Map<String, Object> failingBuild = result(client.call("oumv/build",
+                OumvSpring.map("command", "false")), "build false");
+        checkEquals(failingBuild.get("status"), "failed", "baseline `false` reports failed");
+        Map<String, Object> allowlistedBuild = result(client.call("oumv/build",
+                OumvSpring.map("command", "echo allowlisted-build")), "build allowlisted");
+        checkEquals(allowlistedBuild.get("status"), "passed", "allowlisted command runs");
 
         // ---- verify -----------------------------------------------------
         Map<String, Object> verify = result(client.call("oumv/verify",

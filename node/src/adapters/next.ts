@@ -5,6 +5,7 @@ import { deleteDescriptor, writeDescriptor } from '../descriptor.js';
 import { createFetchHandlers, webHandlerToNode } from '../transport/fetch.js';
 import { getOrCreateBridgeBroker } from '../browser/bridge.js';
 import { createNextBridgeHandlers, type NextBridgeHandlers } from '../browser/handlers.js';
+import { oumvDeploymentAllowed } from '../env.js';
 
 /**
  * Next.js App Router adapter (server profile).
@@ -127,6 +128,19 @@ export function createNextRouteHandlers(options: NextAdapterOptions = {}): NextR
       workspaceDir,
     });
   const token = options.authToken ?? runtime.authToken ?? '';
+  // P0-5: production without a token exports handlers that answer 404; the route
+  // stays mounted (the file exists) but never reaches the runtime.
+  if (!oumvDeploymentAllowed(token)) {
+    const notFound = async () => new Response(null, { status: 404 });
+    return {
+      runtime,
+      POST: notFound,
+      GET: () => new Response(null, { status: 404 }),
+      dispose: async () => {
+        await runtime.dispose();
+      },
+    };
+  }
   const handlers = createFetchHandlers({
     runtime,
     authToken: options.authToken,

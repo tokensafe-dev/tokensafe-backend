@@ -30,6 +30,7 @@ func TestServeMuxSetDBAdvertisesTheRollbackSandbox(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/__oumv/rpc",
 		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"oumv/handshake","params":{}}`))
+	request.RemoteAddr = "127.0.0.1:12345" // tokenless requests are loopback-only
 	request.Header.Set("Content-Type", "application/json")
 	request.Host = "127.0.0.1:8080" // the DNS-rebinding guard requires a loopback Host
 	mux.ServeHTTP(recorder, request)
@@ -59,6 +60,7 @@ func TestServeMuxWithoutDBDoesNotClaimASandbox(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/__oumv/rpc",
 		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"oumv/handshake","params":{}}`))
+	request.RemoteAddr = "127.0.0.1:12345" // tokenless requests are loopback-only
 	request.Header.Set("Content-Type", "application/json")
 	request.Host = "127.0.0.1:8080" // the DNS-rebinding guard requires a loopback Host
 	mux.ServeHTTP(recorder, request)

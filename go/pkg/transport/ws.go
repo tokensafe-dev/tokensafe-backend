@@ -64,6 +64,10 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 			opt.Auth.Refuse(w)
 			return
 		}
+		if !opt.Auth.PeerAllowed(r) {
+			RefusePeer(w)
+			return
+		}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return

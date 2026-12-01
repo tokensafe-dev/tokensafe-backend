@@ -120,7 +120,9 @@ public sealed class DescriptorTests : IDisposable
     [Fact]
     public async Task UseTokensafeWritesTheBoundPortAndRemovesItOnStop()
     {
-        var builder = WebApplication.CreateBuilder();
+        // P0-5: the adapter mounts (and writes a descriptor) only outside production
+        // unless a token is configured, so the default "Production" name would 404.
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddRouting();
         builder.Services.AddTokensafe(options =>

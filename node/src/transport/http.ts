@@ -99,6 +99,18 @@ export function createHttpHandler(options: HttpHandlerOptions) {
       res.end(JSON.stringify(failure(null, ERROR_CODES.PERMISSION_DENIED, 'PERMISSION_DENIED: invalid OUMV session token')));
       return true;
     }
+    // A token authenticates a remote peer; without one the TCP peer itself must be
+    // loopback. Host is spoofable behind a reverse proxy, the socket address is not.
+    if (!token && !isLoopbackRequest(req)) {
+      res.statusCode = 403;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify(
+          failure(null, ERROR_CODES.PERMISSION_DENIED, 'PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token')
+        )
+      );
+      return true;
+    }
 
     // §2.2: the body must be JSON; anything else is a transport failure (415).
     const contentType = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();

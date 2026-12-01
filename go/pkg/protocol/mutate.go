@@ -69,6 +69,12 @@ type ApplyEditBatchItem struct {
 	ExpectedVersion string      `json:"expectedVersion,omitempty"`
 	Replacement     string      `json:"replacement,omitempty"`
 	Hunks           []PatchHunk `json:"hunks,omitempty"`
+	// Symbol and RenameTo are NOT valid in a batch (the single-file modes answer
+	// -32006). They are decoded only so a request that carries one without a mode
+	// is refused (mode_required_with_*) instead of silently becoming a whole-file
+	// replace after the field was dropped.
+	Symbol   string `json:"symbol,omitempty"`
+	RenameTo string `json:"renameTo,omitempty"`
 }
 
 // ApplyEditBatchResultItem reports one applied file of a batch, in request order.

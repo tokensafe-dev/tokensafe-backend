@@ -2435,6 +2435,44 @@ function oumv_get_source(Workspace $workspace, array $params): array
 }
 
 /** @return array<string,mixed> */
+/**
+ * §4.3: `mode` is mandatory whenever `symbol`, `hunks` or `renameTo` is present.
+ * Without it the request defaults to replace, which ignores the field and writes
+ * `replacement` as the WHOLE file — a symbol edit used to truncate the target.
+ */
+function oumv_require_mode_for_scoped_fields(array $item): void
+{
+    $rawMode = strtolower(trim(oumv_str($item, 'mode')));
+    if ($rawMode !== '' && $rawMode !== 'replace') {
+        return;
+    }
+    if (trim(oumv_str($item, 'symbol')) !== '') {
+        throw new OumvError(
+            -32602,
+            "INVALID_PARAMS: mode is required when symbol is present; send mode='symbol' "
+                . '(replace would ignore it and overwrite the whole file)',
+            ['reason' => 'mode_required_with_symbol']
+        );
+    }
+    $hunks = $item['hunks'] ?? null;
+    if (is_array($hunks) && $hunks !== []) {
+        throw new OumvError(
+            -32602,
+            "INVALID_PARAMS: mode is required when hunks is present; send mode='patch' "
+                . '(replace would ignore it and overwrite the whole file)',
+            ['reason' => 'mode_required_with_hunks']
+        );
+    }
+    if (trim(oumv_str($item, 'renameTo')) !== '') {
+        throw new OumvError(
+            -32602,
+            "INVALID_PARAMS: mode is required when renameTo is present; send mode='rename' "
+                . '(replace would ignore it and overwrite the whole file)',
+            ['reason' => 'mode_required_with_rename_to']
+        );
+    }
+}
+
 function oumv_apply_edit(Workspace $workspace, array $params, ?string $command = null, ?string $appUrl = null): array
 {
     // Wire 1.5.0: a request carrying `edits` is a multi-file atomic batch.
@@ -2457,6 +2495,7 @@ function oumv_apply_edit(Workspace $workspace, array $params, ?string $command =
     if ($mode === '') {
         $mode = 'replace';
     }
+    oumv_require_mode_for_scoped_fields($params);
     $modes = ['replace', 'create', 'symbol', 'delete', 'rename', 'patch'];
     if (!in_array($mode, $modes, true)) {
         throw new OumvError(
@@ -3318,6 +3357,7 @@ function oumv_preview_one(Workspace $workspace, array $params): array
     if ($mode === '') {
         $mode = 'replace';
     }
+    oumv_require_mode_for_scoped_fields($params);
     $source = oumv_jail($workspace, $path);
     $exists = is_file($source->absolute);
     $replacement = oumv_param_replacement($params);
@@ -3478,9 +3518,45 @@ function oumv_symbol_rank(string $symbol, string $needle): ?int
 // ---------------------------------------------------------------------------
 
 /** @return array<string,mixed> */
+/**
+ * §14.3 allowlist: a client-supplied build command runs only when configured
+ * (option env, or <workspace>/.tokensafe/oumv.json build.allowlist). The inert
+ * `true`/`false` baseline keeps an honest failing-build answer available.
+ */
+function oumv_build_command_allowed(Workspace $workspace, string $command): bool
+{
+    $allowed = ['true', 'false'];
+    $env = getenv('TOKENSAFE_OUMV_BUILD_ALLOWLIST');
+    if (is_string($env) && $env !== '') {
+        foreach (explode(',', $env) as $entry) {
+            $allowed[] = trim($entry);
+        }
+    }
+    $path = $workspace->root . '/.tokensafe/oumv.json';
+    if (is_file($path)) {
+        $policy = json_decode((string) @file_get_contents($path), true);
+        $list = is_array($policy) ? ($policy['build']['allowlist'] ?? null) : null;
+        if (is_array($list)) {
+            foreach ($list as $entry) {
+                $allowed[] = trim((string) $entry);
+            }
+        }
+    }
+    return in_array(trim($command), $allowed, true);
+}
+
 function oumv_build(Workspace $workspace, array $params, string $template): array
 {
-    $command = trim(oumv_str($params, 'command'));
+    $requested = trim(oumv_str($params, 'command'));
+    if ($requested !== '' && !oumv_build_command_allowed($workspace, $requested)) {
+        throw new OumvError(
+            -32003,
+            'SECURITY_VIOLATION: build command is not in the configured allowlist '
+                . '(set TOKENSAFE_OUMV_BUILD_ALLOWLIST or .tokensafe/oumv.json build.allowlist)',
+            ['reason' => 'build_command_not_allowed', 'command' => $requested]
+        );
+    }
+    $command = $requested;
     if ($command === '') {
         $target = trim(oumv_str($params, 'target'));
         try {
@@ -3617,6 +3693,7 @@ function oumv_stage_batch_item(Workspace $workspace, array $item, array &$seen):
     if ($mode === '') {
         $mode = 'replace';
     }
+    oumv_require_mode_for_scoped_fields($item);
     if (!in_array($mode, ['replace', 'create', 'patch'], true)) {
         throw new OumvError(-32006, 'UNSUPPORTED_CAPABILITY: applyEdit batch mode "' . $mode . '" (only replace/create/patch are atomic)', ['reason' => 'unknown_mode']);
     }
@@ -4851,6 +4928,31 @@ function oumv_env_argv(): array
     return $recovered;
 }
 
+/**
+ * P0-5: a production/staging sidecar starts only with a session token;
+ * TOKENSAFE_OUMV_ENABLED=false disables every tier.
+ */
+function oumv_deployment_enabled(?string $token): bool
+{
+    $flag = strtolower(trim((string) getenv('TOKENSAFE_OUMV_ENABLED')));
+    if (in_array($flag, ['0', 'false', 'no', 'off'], true)) {
+        return false;
+    }
+    $productionLike = false;
+    foreach (['APP_ENV', 'ENVIRONMENT', 'LARAVEL_ENV'] as $name) {
+        $value = getenv($name);
+        if (!is_string($value)) {
+            continue;
+        }
+        foreach (explode(',', strtolower($value)) as $tier) {
+            if (in_array(trim($tier), ['production', 'prod', 'staging', 'stage'], true)) {
+                $productionLike = true;
+            }
+        }
+    }
+    return !$productionLike || trim((string) $token) !== '';
+}
+
 function oumv_main(array $argv): int
 {
     $sapi = PHP_SAPI;
@@ -4870,6 +4972,19 @@ function oumv_main(array $argv): int
     if ($options['help']) {
         fwrite(STDOUT, oumv_usage() . "\n");
         return 0;
+    }
+
+    $deploymentToken = $options['token'] ?? null;
+    if (!is_string($deploymentToken) || trim($deploymentToken) === '') {
+        $deploymentToken = getenv('TOKENSAFE_OUMV_AUTH_TOKEN') ?: (getenv('OUMV_TOKEN') ?: null);
+    }
+    if (!oumv_deployment_enabled($deploymentToken)) {
+        fwrite(
+            STDERR,
+            "oumv-php: refusing to start in a production/staging environment without an OUMV token "
+                . "(set TOKENSAFE_OUMV_AUTH_TOKEN/OUMV_TOKEN, or APP_ENV=development)\n"
+        );
+        return 2;
     }
 
     try {

@@ -21,6 +21,7 @@ func newBatchHandler(t *testing.T) http.Handler {
 func post(t *testing.T, handler http.Handler, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", strings.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:12345"
 	req.Header.Set("Content-Type", "application/json")
 	req.Host = "127.0.0.1:8080" // the DNS-rebinding guard requires a loopback Host
 	rec := httptest.NewRecorder()

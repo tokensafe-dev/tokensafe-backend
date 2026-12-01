@@ -18,6 +18,7 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 from tokensafe_python.core.causality import CausalityGraph
+from tokensafe_python.env import build_command_allowed
 from tokensafe_python.core.state import StateManager
 from tokensafe_python.core.db_sandbox import DBSandbox
 from tokensafe_python.core.discovery import DiscoveryManager
@@ -715,6 +716,35 @@ class OUMVRuntime:
             {"reason": "unknown_query"},
         )
 
+    _MODE_REQUIRED_FIELDS = (
+        ("symbol", "mode_required_with_symbol", "symbol"),
+        ("hunks", "mode_required_with_hunks", "patch"),
+        ("renameTo", "mode_required_with_rename_to", "rename"),
+    )
+
+    @classmethod
+    def _require_mode_for_scoped_fields(cls, item: Dict[str, Any]) -> None:
+        """§4.3: `mode` is mandatory when `symbol`, `hunks` or `renameTo` is present.
+
+        An absent mode defaults to `replace`, and a replace ignores those fields:
+        a symbol edit used to write the snippet as the WHOLE file, truncating
+        every other declaration.
+        """
+        raw = item.get("mode")
+        mode = str(raw or "").strip().lower()
+        if mode and mode != "replace":
+            return
+        for field, reason, expected_mode in cls._MODE_REQUIRED_FIELDS:
+            value = item.get(field)
+            present = bool(value) if not isinstance(value, list) else bool(value)
+            if present:
+                raise OumvError(
+                    INVALID_PARAMS,
+                    f"INVALID_PARAMS: mode is required when {field} is present; "
+                    f"send mode='{expected_mode}' (replace would ignore the field and overwrite the whole file)",
+                    {"reason": reason},
+                )
+
     async def handle_oumv_mutate(self, **kwargs) -> Dict[str, Any]:
         """Applies an OCC source edit — with §3 idempotency replay when a key is given."""
         key = self._idempotency_key(kwargs)
@@ -761,6 +791,7 @@ class OUMVRuntime:
                 )
             return self._apply_edit_batch(edits)
         mode = str(kwargs.get("mode") or "replace").lower()
+        self._require_mode_for_scoped_fields(kwargs)
         if mode not in ("replace", "create", "symbol", "delete", "rename", "patch"):
             raise OumvError(
                 UNSUPPORTED_CAPABILITY,
@@ -856,6 +887,7 @@ class OUMVRuntime:
     def _preview_one(self, item: Dict[str, Any]) -> Dict[str, Any]:
         path = item.get("path") or item.get("filePath")
         mode = str(item.get("mode") or "replace").lower()
+        self._require_mode_for_scoped_fields(item)
         if mode not in ("replace", "create", "symbol", "delete", "rename", "patch"):
             raise OumvError(
                 UNSUPPORTED_CAPABILITY,
@@ -1069,7 +1101,8 @@ class OUMVRuntime:
     async def handle_oumv_build(self, command: Optional[str] = None, target: Optional[str] = None,
                                 timeoutMs: Optional[int] = None, **kwargs) -> Dict[str, Any]:
         """§14.3 run the build/test command and return structured diagnostics."""
-        cmd = str(command or self.build_command or "").strip()
+        requested = str(command or "").strip()
+        cmd = requested or str(self.build_command or "").strip()
         if not cmd:
             return {
                 "status": "skipped",
@@ -1078,6 +1111,15 @@ class OUMVRuntime:
                 "skipReason": "no build command is configured for this runtime (set build_command or pass command)",
             }
         root_abs = self._project_root_abs() or "."
+        # §14.3: a client-supplied command is executable code. The host's own
+        # default runs as configured; a client-named command must be allowlisted.
+        if requested and not build_command_allowed(requested, root_abs):
+            raise OumvError(
+                SECURITY_VIOLATION,
+                "SECURITY_VIOLATION: build command is not in the configured allowlist "
+                "(set TOKENSAFE_OUMV_BUILD_ALLOWLIST or .tokensafe/oumv.json build.allowlist)",
+                {"reason": "build_command_not_allowed", "command": requested},
+            )
         try:
             argv = shlex.split(cmd)
         except ValueError as exc:
@@ -1384,6 +1426,10 @@ class OUMVRuntime:
             seen[key] = index
 
             mode = str(item.get("mode") or "replace").lower()
+            try:
+                self._require_mode_for_scoped_fields(item)
+            except OumvError as err:
+                fail(err)
             if mode not in ("replace", "create", "patch"):
                 fail(
                     OumvError(

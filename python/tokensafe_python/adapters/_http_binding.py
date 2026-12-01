@@ -23,6 +23,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.websockets import WebSocketDisconnect
 
 from tokensafe_python.adapters._origin import REFUSAL_BODY, OriginPolicy
+from tokensafe_python.env import is_loopback_host, oumv_deployment_enabled
 
 # §2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.
 MAX_BODY_BYTES = 8 * 1024 * 1024
@@ -220,12 +221,40 @@ class HTTPBinding:
         """POST /rpc: origin gate, authenticate, parse, dispatch, answer (spec §2.2)."""
         if not self.admit(request.headers):
             return origin_refusal()
+        if not oumv_deployment_enabled():
+            # P0-5: production without a token looks like an unmounted route.
+            return JSONResponse(content={"detail": "Not Found"}, status_code=404)
         response = await self._rpc_response(request)
         return self._with_cors(response, request.headers)
+
+    @staticmethod
+    def _client_host(request) -> Optional[str]:
+        client = getattr(request, "client", None)
+        return getattr(client, "host", None) if client is not None else None
+
+    @staticmethod
+    def _peer_refusal(host: Optional[str]) -> Optional[JSONResponse]:
+        """A token authenticates a remote peer; without one only loopback is served."""
+        if not expected_auth_token() and not is_loopback_host(host):
+            return JSONResponse(
+                content={
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {
+                        "code": -32007,
+                        "message": "PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token",
+                    },
+                },
+                status_code=403,
+            )
+        return None
 
     async def _rpc_response(self, request) -> JSONResponse:
         if not is_authorized(request.headers):
             return auth_refusal()
+        peer_refusal = self._peer_refusal(self._client_host(request))
+        if peer_refusal is not None:
+            return peer_refusal
         content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
         if content_type != "application/json":
             return JSONResponse(
@@ -281,9 +310,14 @@ class HTTPBinding:
         """
         if not self.admit(request.headers):
             return origin_refusal()
+        if not oumv_deployment_enabled():
+            return JSONResponse(content={"detail": "Not Found"}, status_code=404)
         # §12: an authenticated binding protects SSE too, not just the RPC POST.
         if not is_authorized(request.headers):
             return self._with_cors(auth_refusal(), request.headers)
+        peer_refusal = self._peer_refusal(self._client_host(request))
+        if peer_refusal is not None:
+            return self._with_cors(peer_refusal, request.headers)
         last_id = 0
         raw_last = (request.headers.get("last-event-id") or "").strip()
         if raw_last.isdigit():
@@ -323,6 +357,14 @@ class HTTPBinding:
         # WebSocket has no CORS, so the Origin/Host gate is the only cross-site
         # protection here.
         if not self.admit(websocket.headers) or not is_authorized(websocket.headers):
+            await websocket.close(code=1008)
+            return
+        if not oumv_deployment_enabled():
+            await websocket.close(code=1008)
+            return
+        peer = getattr(websocket, "client", None)
+        peer_host = getattr(peer, "host", None) if peer is not None else None
+        if not expected_auth_token() and not is_loopback_host(peer_host):
             await websocket.close(code=1008)
             return
         await websocket.accept()

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"os"
 	"reflect"
 	"runtime"
 	"strings"
@@ -118,9 +119,23 @@ func Mount(r chi.Router, rt *oumv.Runtime, opts ...Options) error {
 }
 
 // AutoMount creates a development runtime rooted at the current working directory
-// and mounts it on the router. See gin.AutoMount for the fail-closed semantics.
+// and mounts it on the router. See gin.AutoMount for the fail-closed semantics:
+// the config is resolved through ResolveRuntimeConfig, so production without a
+// token mounts nothing.
 func AutoMount(r chi.Router, opts ...Options) (*oumv.Runtime, error) {
-	rt := oumv.NewRuntime(oumv.Config{Runtime: oumv.DefaultDevelopmentRuntimeConfig()})
+	cfg, cfgErr := oumv.ResolveRuntimeConfig(oumv.DefaultDevelopmentRuntimeConfig())
+	if cfgErr != nil {
+		cfg = oumv.RuntimeConfig{}
+	}
+	rt := oumv.NewRuntime(oumv.Config{Runtime: &cfg})
+	if !rt.IsEnabled() || !rt.Config().Transport.Enabled {
+		// A silent 404 is the worst failure mode for a zero-config dev mount: say
+		// which switch is missing instead of looking like a routing bug.
+		fmt.Fprintf(os.Stderr,
+			"tokensafe: OUMV not mounted (environment=%q, no auth token); run through `tokensafe run-backend`, "+
+				"set TOKENSAFE_OUMV_AUTOMOUNT=1 or APP_ENV=development for a local run, "+
+				"or TOKENSAFE_OUMV_AUTH_TOKEN in production\n", cfg.Environment)
+	}
 	if err := Mount(r, rt, opts...); err != nil {
 		return nil, err
 	}

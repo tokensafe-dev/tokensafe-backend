@@ -65,6 +65,16 @@ public static class OumvApplicationBuilderExtensions
     {
         var runtime = app.ApplicationServices.GetService<OumvRuntime>() ?? BuildDefault(app);
         var options = runtime.Options;
+        // P0-5: production/staging without a token mounts nothing, so the app keeps
+        // its own 404; a configured token enables the authenticated surface.
+        var environmentName = app.ApplicationServices.GetService<IWebHostEnvironment>()?.EnvironmentName;
+        if (!OumvDeploymentGate.Enabled(
+                environmentName,
+                options.AuthToken,
+                Environment.GetEnvironmentVariable("TOKENSAFE_OUMV_ENABLED")))
+        {
+            return app;
+        }
         if (options.EnableDescriptor)
         {
             var lifetime = app.ApplicationServices.GetService<IHostApplicationLifetime>();

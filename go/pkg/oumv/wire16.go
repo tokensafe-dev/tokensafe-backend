@@ -36,6 +36,8 @@ func (r *Runtime) PreviewEdit(ctx context.Context, params *protocol.PreviewEditP
 		items = append(items, protocol.ApplyEditBatchItem{
 			Path:            params.Path,
 			Mode:            params.Mode,
+			Symbol:          params.Symbol,
+			RenameTo:        params.RenameTo,
 			ExpectedVersion: params.ExpectedVersion,
 			Replacement:     params.Replacement,
 			Hunks:           params.Hunks,
@@ -63,6 +65,9 @@ func (r *Runtime) previewOne(item protocol.ApplyEditBatchItem) (*protocol.Previe
 	mode := strings.ToLower(strings.TrimSpace(item.Mode))
 	if mode == "" {
 		mode = "replace"
+	}
+	if modeErr := requireModeForScopedFields(item.Mode, item.Symbol, item.RenameTo, len(item.Hunks)); modeErr != nil {
+		return nil, modeErr
 	}
 	if !containsString([]string{"replace", "create", "patch", "symbol", "delete", "rename"}, mode) {
 		return nil, protocol.NewUnsupportedCapabilityError(fmt.Sprintf("unknown preview mode %q", mode))
@@ -287,7 +292,8 @@ func (r *Runtime) Query(ctx context.Context, params *protocol.QueryParams) (*pro
 // Build runs the §14.3 command (params.Command overrides the configured default)
 // and publishes observed errors as diagnostic events (§2.6).
 func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*protocol.BuildResult, *protocol.OumvError) {
-	command := strings.TrimSpace(params.Command)
+	requested := strings.TrimSpace(params.Command)
+	command := requested
 	if command == "" {
 		command = strings.TrimSpace(r.config.BuildCommand)
 	}
@@ -298,6 +304,17 @@ func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*pro
 			Diagnostics: []protocol.BuildDiagnostic{},
 			SkipReason: "no build command is configured for this runtime (set RuntimeConfig.BuildCommand or pass command)",
 		}, nil
+	}
+	// §14.3: a client-supplied command is executable code. Only the host's own
+	// default and explicitly allowlisted commands may run; anything else is a
+	// policy refusal, not a build result.
+	if requested != "" && !r.buildCommandAllowed(requested) {
+		return nil, &protocol.OumvError{
+			Code: protocol.ErrSecurityViolation,
+			Message: "SECURITY_VIOLATION: build command is not in the configured allowlist " +
+				"(set TOKENSAFE_OUMV_BUILD_ALLOWLIST or .tokensafe/oumv.json build.allowlist)",
+			Data: map[string]interface{}{"reason": "build_command_not_allowed", "command": requested},
+		}
 	}
 	fields := strings.Fields(command)
 	timeout := time.Duration(params.TimeoutMs) * time.Millisecond

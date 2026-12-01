@@ -59,11 +59,13 @@ cp "$HERE/testdata/plain/probe.php" "$TMP/laravel/plain-probe.php"
 
 echo
 echo "▸ 1/3 stdio: handshake, observe, getSource, applyEdit, verify, understand (Laravel fixture)"
-"$PHP" "$HERE/selftest.php" "$TMP/laravel" "$ADAPTER"
+TOKENSAFE_OUMV_BUILD_ALLOWLIST="echo allowlisted-build" \
+  "$PHP" "$HERE/selftest.php" "$TMP/laravel" "$ADAPTER"
 
 echo
 echo "▸ 2/3 static scan: Symfony #[Route] attributes"
-"$PHP" "$HERE/selftest.php" "$TMP/symfony" "$ADAPTER" --symfony
+TOKENSAFE_OUMV_BUILD_ALLOWLIST="echo allowlisted-build" \
+  "$PHP" "$HERE/selftest.php" "$TMP/symfony" "$ADAPTER" --symfony
 
 echo
 echo "▸ 3/3 HTTP: php -S router binding"
@@ -185,6 +187,18 @@ if [ "$http_failures" -ne 0 ]; then
   echo "HTTP transport: ${http_failures} failure(s)" >&2
   exit 1
 fi
+
+echo
+echo "▸ deployment gate: production without a token refuses to start (P0-5)"
+if ( env -u TOKENSAFE_OUMV_AUTH_TOKEN -u OUMV_TOKEN APP_ENV=production \
+      "$PHP" "$ADAPTER" --root "$TMP/laravel" --stdio </dev/null >/dev/null 2>"$TMP/gate.err" ); then
+  echo "✗ the sidecar started in production without a token" >&2
+  exit 1
+fi
+case "$(cat "$TMP/gate.err")" in
+  *"refusing to start"*) echo "  ✓ production without a token exits non-zero" ;;
+  *) echo "✗ unexpected refusal output:" >&2; cat "$TMP/gate.err" >&2; exit 1 ;;
+esac
 
 echo
 echo "✓ selftest passed"

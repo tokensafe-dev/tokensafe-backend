@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OumvRuntime, checkSyntax, extractSymbolRange, parseVerifyTarget } from '../src/runtime.js';
 import { resolveWorkspacePath } from '../src/paths.js';
-import { createWorkspace, sha } from './helpers/workspace.js';
+import { createWorkspace, sha, SYMBOL_REPLACEMENT } from './helpers/workspace.js';
 
 describe('OumvRuntime core', () => {
   let cleanup = () => {};
@@ -88,6 +88,101 @@ describe('OumvRuntime core', () => {
         ],
       })
     ).toBe(-32002);
+  });
+
+  it('refuses a scoped edit without mode instead of overwriting the file', async () => {
+    // P0: mode defaulted to replace, so a symbol edit wrote the snippet as the
+    // WHOLE file; the file below proves no byte was written.
+    const workspace = createWorkspace();
+    cleanup = workspace.cleanup;
+    const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
+    const file = `${workspace.dir}/symbol_target.js`;
+    const before = fs.readFileSync(file, 'utf-8');
+    const version = sha(before);
+
+    const editFailure = async (params: Record<string, any>) => {
+      try {
+        await runtime.applyEdit(params);
+        return { code: 0 };
+      } catch (error: any) {
+        return { code: error.code, reason: error.data?.reason };
+      }
+    };
+    const previewFailure = (params: Record<string, any>) => {
+      try {
+        runtime.previewEdit(params);
+        return { code: 0 };
+      } catch (error: any) {
+        return { code: error.code, reason: error.data?.reason };
+      }
+    };
+
+    for (const mode of [undefined, 'replace']) {
+      const extra = mode ? { mode } : {};
+      expect(
+        await editFailure({
+          path: 'symbol_target.js',
+          symbol: 'value',
+          replacement: SYMBOL_REPLACEMENT,
+          expectedVersion: version,
+          ...extra,
+        })
+      ).toEqual({ code: -32602, reason: 'mode_required_with_symbol' });
+      expect(
+        previewFailure({
+          path: 'symbol_target.js',
+          symbol: 'value',
+          replacement: SYMBOL_REPLACEMENT,
+          expectedVersion: version,
+          ...extra,
+        })
+      ).toEqual({ code: -32602, reason: 'mode_required_with_symbol' });
+    }
+    expect(fs.readFileSync(file, 'utf-8')).toBe(before);
+
+    // hunks and renameTo are ignored by replace for the same reason.
+    expect(
+      (
+        await editFailure({
+          path: 'edit_target.js',
+          hunks: [{ target: '41', replacement: '42' }],
+          expectedVersion: sha('export const value = 41;\n'),
+        })
+      ).reason
+    ).toBe('mode_required_with_hunks');
+    expect(
+      (
+        await editFailure({
+          path: 'rename_source.js',
+          renameTo: 'renamed.js',
+          expectedVersion: sha('export const renameMe = true;\n'),
+        })
+      ).reason
+    ).toBe('mode_required_with_rename_to');
+  });
+
+  it('refuses a build command outside the allowlist', async () => {
+    // §14.3: `oumv/build` runs executable code, so a client-supplied command must
+    // be allowlisted; the host default is never subject to the client list.
+    const workspace = createWorkspace();
+    cleanup = workspace.cleanup;
+    const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
+
+    const refusal = await runtime.build({ command: 'sh -c echo pwned' }).catch((error: any) => error);
+    expect(refusal.code).toBe(-32003);
+    expect(refusal.data).toMatchObject({ reason: 'build_command_not_allowed' });
+
+    const baseline = await runtime.build({ command: 'false' });
+    expect(baseline.status).toBe('failed');
+
+    fs.mkdirSync(`${workspace.dir}/.tokensafe`, { recursive: true });
+    fs.writeFileSync(
+      `${workspace.dir}/.tokensafe/oumv.json`,
+      JSON.stringify({ build: { allowlist: ['node -e process.exit(0)'] } }),
+      'utf-8'
+    );
+    const allowed = await runtime.build({ command: 'node -e process.exit(0)' });
+    expect(allowed.status).toBe('passed');
   });
 
   it('creates a new file with mode=create and never overwrites', async () => {

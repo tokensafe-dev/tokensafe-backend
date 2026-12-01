@@ -4,6 +4,7 @@ import { createReadOnlyRuntime } from '../readonly.js';
 import { OumvRuntime, type OumvRuntimeOptions } from '../runtime.js';
 import { createFetchHandlers, isAuthorizedFetchRequest, webHandlerToNode } from '../transport/fetch.js';
 import { bindWsSession, type WsSessionBinding } from '../transport/ws-core.js';
+import { oumvDeploymentAllowed } from '../env.js';
 
 /**
  * Elysia / Bun adapter.
@@ -51,6 +52,16 @@ export function createElysiaPlugin(options: ElysiaAdapterOptions = {}): ElysiaAd
       ? createReadOnlyRuntime({ ...options, workspaceDir })
       : new OumvRuntime({ ...options, workspaceDir }));
   const token = options.authToken ?? runtime.authToken ?? '';
+  // P0-5: production without a token registers no route (the app answers 404).
+  if (!oumvDeploymentAllowed(token)) {
+    return {
+      runtime,
+      plugin: new Elysia({ name: 'tokensafe-oumv' }),
+      dispose: async () => {
+        await runtime.dispose();
+      },
+    };
+  }
   const rpcPath = runtime.transportPath;
   const eventsPath = rpcPath.replace(/\/rpc$/, '/events');
   const handlers = createFetchHandlers({

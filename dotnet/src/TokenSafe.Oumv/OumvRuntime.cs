@@ -548,8 +548,8 @@ public sealed class OumvRuntime
         }
     }
 
-    private static OumvException Invalid(string message) =>
-        new(OumvErrorCode.InvalidParams, $"INVALID_PARAMS: {message}");
+    private static OumvException Invalid(string message, IDictionary<string, object?>? data = null) =>
+        new(OumvErrorCode.InvalidParams, $"INVALID_PARAMS: {message}", data);
 
     /* -------------------------------------------------------------- understand */
 
@@ -836,11 +836,34 @@ public sealed class OumvRuntime
         return payload;
     }
 
+    /// <summary>
+    /// §4.3: `mode` is mandatory whenever `symbol`, `hunks` or `renameTo` is present.
+    /// Without it the request defaults to replace, which ignores the field and writes
+    /// `replacement` as the WHOLE file — a symbol edit used to truncate every other
+    /// declaration in the target.
+    /// </summary>
+    private static void RequireModeForScopedFields(JsonObject item)
+    {
+        var rawMode = OumvJson.Str(item["mode"]);
+        var mode = (rawMode ?? "replace").Trim().ToLowerInvariant();
+        if (mode.Length > 0 && mode != "replace") return;
+        if (!string.IsNullOrWhiteSpace(OumvJson.Str(item["symbol"])))
+            throw Invalid("mode is required when symbol is present; send mode='symbol' (replace would ignore it and overwrite the whole file)",
+                new Dictionary<string, object?> { ["reason"] = "mode_required_with_symbol" });
+        if (item["hunks"] is JsonArray hunks && hunks.Count > 0)
+            throw Invalid("mode is required when hunks is present; send mode='patch' (replace would ignore it and overwrite the whole file)",
+                new Dictionary<string, object?> { ["reason"] = "mode_required_with_hunks" });
+        if (!string.IsNullOrWhiteSpace(OumvJson.Str(item["renameTo"])))
+            throw Invalid("mode is required when renameTo is present; send mode='rename' (replace would ignore it and overwrite the whole file)",
+                new Dictionary<string, object?> { ["reason"] = "mode_required_with_rename_to" });
+    }
+
     private JsonObject ApplyEditSingle(JsonObject parameters)
     {
         var path = OumvJson.Str(parameters["path"]) ?? throw Invalid("path is required");
         var absolute = _editor.Resolve(path);
         var mode = (OumvJson.Str(parameters["mode"]) ?? "replace").ToLowerInvariant();
+        RequireModeForScopedFields(parameters);
         var replacement = OumvJson.Str(parameters["replacement"]);
         var expectedVersion = OumvJson.Str(parameters["expectedVersion"])?.Trim();
         var symbol = OumvJson.Str(parameters["symbol"]);
@@ -1036,6 +1059,14 @@ public sealed class OumvRuntime
             seen[key] = index;
 
             var mode = (OumvJson.Str(item["mode"]) ?? "replace").ToLowerInvariant();
+            try
+            {
+                RequireModeForScopedFields(item);
+            }
+            catch (OumvException error)
+            {
+                throw fail(error);
+            }
             if (mode is not ("replace" or "create" or "patch"))
                 throw fail(OumvException.Unsupported(
                     $"UNSUPPORTED_CAPABILITY: applyEdit batch mode {mode} (only replace/create/patch are atomic)",
@@ -1316,6 +1347,7 @@ public sealed class OumvRuntime
         var absolute = _editor.Resolve(path);
         var relative = _editor.Relative(absolute);
         var mode = (OumvJson.Str(parameters["mode"]) ?? "replace").ToLowerInvariant();
+        RequireModeForScopedFields(parameters);
         var replacement = OumvJson.Str(parameters["replacement"]);
         var expectedVersion = OumvJson.Str(parameters["expectedVersion"])?.Trim();
         var symbol = OumvJson.Str(parameters["symbol"]);
@@ -1527,16 +1559,54 @@ public sealed class OumvRuntime
 
     /* ---------------------------------------------------- §14.3 oumv/build */
 
+    /// <summary>§14.3 allowlist: option, env and <workspace>/.tokensafe/oumv.json build.allowlist.</summary>
+    private HashSet<string> BuildAllowlistEntries()
+    {
+        var entries = new HashSet<string>(StringComparer.Ordinal) { "true", "false" };
+        foreach (var entry in _options.BuildAllowlist ?? Array.Empty<string>())
+            entries.Add((entry ?? string.Empty).Trim());
+        foreach (var entry in (Environment.GetEnvironmentVariable("TOKENSAFE_OUMV_BUILD_ALLOWLIST") ?? string.Empty).Split(','))
+            entries.Add(entry.Trim());
+        try
+        {
+            var raw = File.ReadAllText(Path.Combine(_editor.Root, ".tokensafe", "oumv.json"));
+            if (JsonNode.Parse(raw) is JsonObject policy && policy["build"]?["allowlist"] is JsonArray list)
+            {
+                foreach (var node in list) entries.Add((OumvJson.Str(node) ?? string.Empty).Trim());
+            }
+        }
+        catch
+        {
+            // No policy file (or an unreadable one): only the configured entries apply.
+        }
+        entries.Remove(string.Empty);
+        return entries;
+    }
+
     private async Task<JsonNode> BuildAsync(JsonObject parameters, CancellationToken cancellationToken)
     {
-        var command = OumvJson.Str(parameters["command"])?.Trim();
-        if (string.IsNullOrEmpty(command)) command = _options.BuildCommand;
+        var requested = OumvJson.Str(parameters["command"])?.Trim();
+        var command = string.IsNullOrEmpty(requested) ? _options.BuildCommand : requested;
         var timeoutMs = Math.Clamp(OumvJson.Int(parameters["timeoutMs"]) ?? 120_000, 1_000, 600_000);
         if (string.IsNullOrEmpty(command))
         {
             return OumvJson.Obj(
                 ("status", "skipped"), ("command", "none"), ("diagnostics", new JsonArray()),
                 ("skipReason", "no build command configured: set OumvOptions.BuildCommand or pass params.command"));
+        }
+        // §14.3: a client-supplied command is executable code. The host's own default
+        // runs as configured; a client-named command must be allowlisted.
+        if (!string.IsNullOrEmpty(requested) && !BuildAllowlistEntries().Contains(requested))
+        {
+            throw new OumvException(
+                OumvErrorCode.SecurityViolation,
+                "SECURITY_VIOLATION: build command is not in the configured allowlist " +
+                "(set TOKENSAFE_OUMV_BUILD_ALLOWLIST or .tokensafe/oumv.json build.allowlist)",
+                new Dictionary<string, object?>
+                {
+                    ["reason"] = "build_command_not_allowed",
+                    ["command"] = requested,
+                });
         }
 
         var isWindows = OperatingSystem.IsWindows();

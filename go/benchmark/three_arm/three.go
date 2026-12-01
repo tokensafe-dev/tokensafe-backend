@@ -200,6 +200,7 @@ func runOUMVArm(app *tokensafe_go.TokenSafeApp) ([]Turn, float64, error) {
 
 		start := time.Now()
 		req := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(reqBody))
+		req.RemoteAddr = "127.0.0.1:12345" // in-process call; tokenless peers must be loopback
 		req.Header.Set("Content-Type", "application/json")
 		req.Host = "127.0.0.1" // in-process call; the DNS-rebinding guard requires a loopback Host
 		rec := httptest.NewRecorder()
