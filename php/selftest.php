@@ -302,6 +302,80 @@ check('baseline failing build reports failed', ($failingBuild['status'] ?? '') =
 $allowedBuild = result(rpc('oumv/build', ['command' => 'echo allowlisted-build']));
 check('allowlisted build runs', ($allowedBuild['status'] ?? '') === 'passed');
 
+// §3 (wire 1.6.0): a build is cancellable from another worker through the
+// marker file (FPM processes share no memory). A helper writes the marker while
+// the build runs; the child is terminated and the request answers -32008.
+$cancelRequest = 'op-cancel-' . getmypid();
+$cancelMarkerDir = $root . '/.tokensafe/cancel';
+$cancelMarker = $cancelMarkerDir . '/' . sha1("\0" . $cancelRequest) . '.cancel';
+exec(sprintf(
+    '%s -r %s > /dev/null 2>&1 &',
+    escapeshellarg($phpBinary),
+    escapeshellarg('usleep(300000); @mkdir(' . var_export($cancelMarkerDir, true) . ', 0700, true); touch(' . var_export($cancelMarker, true) . ');')
+));
+$cancelledBuild = rpc('oumv/build', ['command' => 'sleep 5', 'requestId' => $cancelRequest]);
+check('a cancelled build is -32008', errorCode($cancelledBuild) === -32008, (string) errorCode($cancelledBuild));
+check('a cancelled build reports reason=cancelled', (errorData($cancelledBuild)['reason'] ?? '') === 'cancelled');
+$finishedBuild = rpc('oumv/build', ['command' => 'echo allowlisted-build', 'requestId' => 'op-finished-' . getmypid()]);
+check('a build with a requestId still completes', errorCode($finishedBuild) === 0);
+$lateCancel = result(rpc('oumv/cancel', ['requestId' => 'op-finished-' . getmypid()]));
+check('cancelling a finished build reports finished', ($lateCancel['finished'] ?? false) === true && ($lateCancel['cancelled'] ?? true) === false);
+$unknownCancel = result(rpc('oumv/cancel', ['requestId' => 'op-unknown']));
+check('cancelling an unknown id is a result', ($unknownCancel['cancelled'] ?? true) === false && ($unknownCancel['requestId'] ?? '') === 'op-unknown');
+$lastCancel = result(rpc('oumv/cancel', ['target' => 'last']));
+check('target last with nothing in flight is finished', ($lastCancel['cancelled'] ?? true) === false && ($lastCancel['finished'] ?? false) === true);
+
+// §4.3 OCC atomicity: two writers based on one version must not both succeed.
+// Two adapter processes share only the workspace, so this exercises the flock.
+$concurrencyPath = 'concurrency-probe.php';
+$concurrencyOriginal = "<?php\n\n\$value = 1;\n";
+file_put_contents($root . '/' . $concurrencyPath, $concurrencyOriginal);
+$concurrencyVersion = 'sha256:' . hash('sha256', $concurrencyOriginal);
+$concurrentEdit = json_encode([
+    'jsonrpc' => '2.0',
+    'id' => 2,
+    'method' => 'oumv/applyEdit',
+    'params' => [
+        'path' => $concurrencyPath,
+        'replacement' => "<?php\n\n\$value = 2;\n",
+        'expectedVersion' => $concurrencyVersion,
+    ],
+], JSON_UNESCAPED_SLASHES) . "\n";
+$openEditClient = static function () use ($phpBinary, $adapter, $root): array {
+    $proc = proc_open([$phpBinary, $adapter, '--root', $root, '--stdio'], [
+        0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w'],
+    ], $pipes);
+    fwrite($pipes[0], json_encode([
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'oumv/handshake',
+        'params' => ['protocolVersion' => '1.8.0'],
+    ]) . "\n");
+    fflush($pipes[0]);
+    fgets($pipes[1]);
+    return [$proc, $pipes];
+};
+$first = $openEditClient();
+$second = $openEditClient();
+foreach ([$first, $second] as $client) {
+    fwrite($client[1][0], $concurrentEdit);
+    fflush($client[1][0]);
+}
+$firstResponse = json_decode((string) fgets($first[1][1]), true);
+$secondResponse = json_decode((string) fgets($second[1][1]), true);
+foreach ([$first, $second] as $client) {
+    fclose($client[1][0]);
+    fclose($client[1][1]);
+    fclose($client[1][2]);
+    proc_terminate($client[0]);
+    proc_close($client[0]);
+}
+$concurrentCodes = [
+    (int) ($firstResponse['error']['code'] ?? 0),
+    (int) ($secondResponse['error']['code'] ?? 0),
+];
+sort($concurrentCodes);
+check('concurrent OCC edits: one applies, one conflicts', $concurrentCodes === [-32001, 0], implode(',', $concurrentCodes));
+check('concurrent OCC edits leave the winner bytes', str_contains((string) file_get_contents($root . '/' . $concurrencyPath), 'value = 2'));
+
 // P0: mode defaulted to replace, so a symbol edit used to overwrite the file.
 $symbolWithoutMode = rpc('oumv/applyEdit', [
     'path' => $probePath,

@@ -27,7 +27,7 @@ from tokensafe_python.env import is_loopback_host, oumv_deployment_enabled
 # §2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.
 MAX_BODY_BYTES = 8 * 1024 * 1024
 
-from tokensafe_python.adapters._origin import REFUSAL_BODY, OriginPolicy
+from tokensafe_python.adapters._origin import OriginPolicy, refusal_body
 
 
 def expected_auth_token() -> str:
@@ -119,8 +119,9 @@ class WSGIBinding:
 
         # Origin/Host gate before anything else, preflight and health included:
         # a rejected request gets 403 and no CORS headers.
-        if not self.policy.check(raw_origin, environ.get("HTTP_HOST")):
-            return _json_response(start_response, "403 Forbidden", REFUSAL_BODY)
+        refusal = self.policy.refusal_reason(raw_origin, environ.get("HTTP_HOST"))
+        if refusal is not None:
+            return _json_response(start_response, "403 Forbidden", refusal_body(refusal))
         cors = OriginPolicy.cors_headers(origin)
 
         # P0-5: production without a token looks like an unmounted route.

@@ -91,9 +91,18 @@ export function createElysiaPlugin(options: ElysiaAdapterOptions = {}): ElysiaAd
     .ws(rpcPath, {
       beforeHandle({ request, set }) {
         // WebSocket has no CORS: refuse a foreign Origin / rebinding Host before the upgrade.
-        if (!handlers.checkOrigin(request).ok) {
+        const verdict = handlers.checkOrigin(request);
+        if (!verdict.ok) {
           set.status = 403;
-          return { error: 'PERMISSION_DENIED: request Origin or Host is not allowed' };
+          return {
+            jsonrpc: '2.0',
+            id: null,
+            error: {
+              code: -32007,
+              message: 'PERMISSION_DENIED: request Origin or Host is not allowed',
+              data: { reason: verdict.reason },
+            },
+          };
         }
         // §12: a configured token is required on the upgrade too, before the socket opens.
         if (token && !isAuthorizedFetchRequest(request, token)) {

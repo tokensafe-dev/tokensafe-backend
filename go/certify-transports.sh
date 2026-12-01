@@ -120,7 +120,7 @@ prepare_workspace
 start_server
 node "$CERTIFY" --adapter go-stdhttp-sse --framework net/http --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --sse "http://127.0.0.1:$PORT/__oumv/events" \
-  --token "$CERT_TOKEN" --auth \
+  --token "$CERT_TOKEN" --auth --cross-site \
   --discovery-workspace "$WORKSPACE" --discovery-home "$DISCOVERY_HOME" \
   --markers "@$MARKERS" --fixtures "$OUMV/fixtures/conformance-cases.json" \
   --report "$REPORT_DIR/go-stdhttp-sse.json" --min-level 3

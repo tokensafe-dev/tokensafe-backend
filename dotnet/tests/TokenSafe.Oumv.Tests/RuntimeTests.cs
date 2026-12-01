@@ -985,6 +985,63 @@ public sealed class RuntimeTests : IDisposable
             displayName: target);
     }
 
+    [Fact]
+    public async Task ConcurrentEditsWithOneVersionDoNotLoseAnUpdate()
+    {
+        // P0: the OCC read-check-write pair raced; both writers passed and one
+        // update silently disappeared. The mutation gate must serialise them.
+        var path = Write("concurrent.cs", "public class Target { public int Value = 1; }\n");
+        var version = SourceEditor.Version(File.ReadAllBytes(path));
+        const string replacement = "public class Target { public int Value = 2; }\n";
+
+        JsonObject Parameters() => new()
+        {
+            ["path"] = "concurrent.cs",
+            ["replacement"] = replacement,
+            ["expectedVersion"] = version,
+        };
+
+        var responses = await Task.WhenAll(
+            Call("oumv/applyEdit", Parameters()),
+            Call("oumv/applyEdit", Parameters()));
+
+        Assert.Equal(1, responses.Count(r => ErrorCode(r) == OumvErrorCode.ConflictDetected));
+        Assert.Equal(replacement, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public async Task CancelStopsAnInFlightBuild()
+    {
+        var runtime = new OumvRuntime(
+            new OumvOptions { WorkspaceRoot = _workspace, Version = "test", BuildCommand = "sleep 5" },
+            new SourceEditor(_workspace),
+            new EndpointCatalog(new EmptyEndpointDataSource()),
+            NoDbSandbox.Instance,
+            new ServiceCollection().BuildServiceProvider(),
+            _time);
+
+        async Task<JsonNode?> Send(string method, JsonObject parameters) =>
+            await runtime.HandleAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = 1,
+                ["method"] = method,
+                ["params"] = parameters,
+            });
+
+        var handshake = await Send("oumv/handshake", new JsonObject());
+        var sessionId = handshake!["result"]!["sessionId"]!.GetValue<string>();
+
+        var build = Send("oumv/build", new JsonObject { ["sessionId"] = sessionId, ["requestId"] = "op-1" });
+        await Task.Delay(200);
+        var cancel = await Send("oumv/cancel", new JsonObject { ["sessionId"] = sessionId, ["requestId"] = "op-1" });
+        Assert.True(cancel!["result"]!["cancelled"]!.GetValue<bool>());
+
+        var built = await build;
+        Assert.Equal(OumvErrorCode.RuntimeUnavailable, ErrorCode(built));
+        Assert.Equal("cancelled", built!["error"]!["data"]!["reason"]!.GetValue<string>());
+    }
+
     private sealed class StaticEndpointDataSource(params Endpoint[] endpoints) : EndpointDataSource
     {
         public override IReadOnlyList<Endpoint> Endpoints => endpoints;

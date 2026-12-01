@@ -86,6 +86,14 @@ export class Dispatcher {
       }
     }
 
+    // §3 (wire 1.6.0): register the request before dispatch so a concurrent
+    // oumv/cancel can actually reach it. Cancellation itself is never tracked.
+    const requestId = typeof params.requestId === 'string' ? params.requestId.trim() : '';
+    const inFlight =
+      requestId && method !== 'oumv/cancel' && method !== 'oumv/handshake' && method !== 'handshake'
+        ? this.runtime.cancellation.begin(String(params.sessionId ?? ''), requestId)
+        : undefined;
+
     try {
       switch (method) {
         case 'oumv/handshake':
@@ -119,6 +127,8 @@ export class Dispatcher {
         return failure(id, error.code, error.message, error.data);
       }
       return failure(id, ERROR_CODES.INTERNAL_ERROR, `INTERNAL_ERROR: ${error?.message ?? String(error)}`);
+    } finally {
+      if (inFlight) this.runtime.cancellation.end(inFlight);
     }
   }
 }

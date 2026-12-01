@@ -22,7 +22,7 @@ from typing import Any, Dict, Iterable, Optional, Tuple
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.websockets import WebSocketDisconnect
 
-from tokensafe_python.adapters._origin import REFUSAL_BODY, OriginPolicy
+from tokensafe_python.adapters._origin import OriginPolicy, refusal_body
 from tokensafe_python.env import is_loopback_host, oumv_deployment_enabled
 
 # §2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.
@@ -179,9 +179,9 @@ def cors_headers(origin: Optional[str], *, preflight: bool = True) -> Dict[str, 
     return OriginPolicy.cors_headers((origin or "").strip() or None, preflight=preflight)
 
 
-def origin_refusal() -> JSONResponse:
+def origin_refusal(reason: Optional[str] = None) -> JSONResponse:
     """HTTP 403 with no CORS headers: the browser cannot read it, nor preflight past it."""
-    return JSONResponse(content=REFUSAL_BODY, status_code=403)
+    return JSONResponse(content=refusal_body(reason), status_code=403)
 
 
 class HTTPBinding:
@@ -212,6 +212,12 @@ class HTTPBinding:
         """Origin/Host gate: runs before auth on every OUMV endpoint."""
         return self.policy.check(headers.get("origin"), headers.get("host"))
 
+    def refusal(self, headers) -> JSONResponse:
+        """The 403 for a request the gate refuses, with the §2.2 data.reason."""
+        return origin_refusal(
+            self.policy.refusal_reason(headers.get("origin"), headers.get("host"))
+        )
+
     def _with_cors(self, response, headers, *, preflight: bool = False):
         for key, value in cors_headers(self._origin(headers), preflight=preflight).items():
             response.headers[key] = value
@@ -220,7 +226,7 @@ class HTTPBinding:
     async def rpc_response(self, request) -> JSONResponse:
         """POST /rpc: origin gate, authenticate, parse, dispatch, answer (spec §2.2)."""
         if not self.admit(request.headers):
-            return origin_refusal()
+            return self.refusal(request.headers)
         if not oumv_deployment_enabled():
             # P0-5: production without a token looks like an unmounted route.
             return JSONResponse(content={"detail": "Not Found"}, status_code=404)
@@ -293,7 +299,7 @@ class HTTPBinding:
     async def options_response(self, request) -> Response:
         """CORS preflight on the RPC path; 204 with the allowed method/header set."""
         if not self.admit(request.headers):
-            return origin_refusal()
+            return self.refusal(request.headers)
         return Response(status_code=204, headers=cors_headers(self._origin(request.headers)))
 
     async def handle_http(self, request):
@@ -309,7 +315,7 @@ class HTTPBinding:
         client missed while it was disconnected.
         """
         if not self.admit(request.headers):
-            return origin_refusal()
+            return self.refusal(request.headers)
         if not oumv_deployment_enabled():
             return JSONResponse(content={"detail": "Not Found"}, status_code=404)
         # §12: an authenticated binding protects SSE too, not just the RPC POST.
@@ -422,7 +428,7 @@ class HTTPBinding:
     def health_response(self, request, framework: str) -> JSONResponse:
         """GET /__oumv/health behind the same Origin/Host gate."""
         if not self.admit(request.headers):
-            return origin_refusal()
+            return self.refusal(request.headers)
         return self._with_cors(JSONResponse(self.health(framework)), request.headers)
 
     def health(self, framework: str) -> Dict[str, Any]:

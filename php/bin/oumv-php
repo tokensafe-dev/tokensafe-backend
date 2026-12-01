@@ -1420,7 +1420,7 @@ function oumv_backup(Workspace $workspace, SourcePath $source): string
 }
 
 /** @return array{exitCode:int,output:string,durationMs:float} */
-function oumv_proc_run(array|string $command, ?string $cwd = null): array
+function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $cancelMarker = null): array
 {
     $started = microtime(true);
     $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
@@ -1433,8 +1433,16 @@ function oumv_proc_run(array|string $command, ?string $cwd = null): array
     stream_set_blocking($pipes[2], false);
     $open = [1 => $pipes[1], 2 => $pipes[2]];
     $output = '';
+    $cancelled = false;
     $deadline = $started + 30.0;
     while ($open !== [] && microtime(true) < $deadline) {
+        // §3 (wire 1.6.0): a cancel marker written by another worker (FPM has no
+        // shared memory) terminates the child instead of running to completion.
+        if ($cancelMarker !== null && is_file($cancelMarker)) {
+            @proc_terminate($process, 9);
+            $cancelled = true;
+            break;
+        }
         $read = array_values($open);
         $write = null;
         $except = null;
@@ -1474,6 +1482,7 @@ function oumv_proc_run(array|string $command, ?string $cwd = null): array
     return [
         'exitCode' => $exitCode,
         'output' => $output,
+        'cancelled' => $cancelled,
         'durationMs' => round((microtime(true) - $started) * 1000, 3),
     ];
 }
@@ -2473,7 +2482,48 @@ function oumv_require_mode_for_scoped_fields(array $item): void
     }
 }
 
+/**
+ * §4.3 atomicity: serialise the OCC read-check-write pair. Without the lock two
+ * concurrent edits based on the same expectedVersion both pass the check and one
+ * update silently disappears; the batch is covered by the same workspace lock.
+ *
+ * @param resource $handle
+ */
+function oumv_edit_lock(Workspace $workspace): mixed
+{
+    $dir = $workspace->root . '/.tokensafe/locks';
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+        throw new OumvError(-32603, 'INTERNAL_ERROR: cannot create the lock directory ' . $dir);
+    }
+    $handle = @fopen($dir . '/edit.lock', 'c');
+    if ($handle === false) {
+        throw new OumvError(-32603, 'INTERNAL_ERROR: cannot open the edit lock');
+    }
+    if (!@flock($handle, LOCK_EX)) {
+        fclose($handle);
+        throw new OumvError(-32603, 'INTERNAL_ERROR: cannot acquire the edit lock');
+    }
+    return $handle;
+}
+
+/** @param resource $handle */
+function oumv_edit_unlock($handle): void
+{
+    @flock($handle, LOCK_UN);
+    @fclose($handle);
+}
+
 function oumv_apply_edit(Workspace $workspace, array $params, ?string $command = null, ?string $appUrl = null): array
+{
+    $lock = oumv_edit_lock($workspace);
+    try {
+        return oumv_apply_edit_locked($workspace, $params, $command, $appUrl);
+    } finally {
+        oumv_edit_unlock($lock);
+    }
+}
+
+function oumv_apply_edit_locked(Workspace $workspace, array $params, ?string $command = null, ?string $appUrl = null): array
 {
     // Wire 1.5.0: a request carrying `edits` is a multi-file atomic batch.
     $batch = $params['edits'] ?? null;
@@ -3575,7 +3625,15 @@ function oumv_build(Workspace $workspace, array $params, string $template): arra
         }
         $command = oumv_verify_command($template, $file, $workspace, $target);
     }
-    $run = oumv_proc_run(['/bin/sh', '-c', $command], $workspace->root);
+    $sessionId = oumv_str($params, 'sessionId');
+    $requestId = trim(oumv_str($params, 'requestId'));
+    $cancelMarker = $requestId === ''
+        ? null
+        : $workspace->root . '/.tokensafe/cancel/' . sha1($sessionId . "\0" . $requestId) . '.cancel';
+    $run = oumv_proc_run(['/bin/sh', '-c', $command], $workspace->root, $cancelMarker);
+    if (!empty($run['cancelled'])) {
+        throw new OumvError(-32008, 'RUNTIME_UNAVAILABLE: request cancelled', ['reason' => 'cancelled']);
+    }
     $diagnostics = [];
     if (($run['exitCode'] ?? -1) !== 0) {
         $diagnostics[] = [
@@ -4010,7 +4068,8 @@ final class Adapter
     /** §3 idempotency: sessionId:key -> the first final result. */
     private array $idempotency = [];
     /** §3 cooperative cancellation: requestId -> requested flag. */
-    private array $cancellations = [];
+    /** §3 (wire 1.6.0): cross-request cancel markers live here (FPM has no shared memory). */
+    private string $cancelDir = '';
     private string $lastRequestId = '';
 
     /** @param array<string,mixed> $options */
@@ -4030,6 +4089,7 @@ final class Adapter
         $rawPasswordEnv = $options['dbPasswordEnv'] ?? null;
         $this->dbPasswordEnv = is_string($rawPasswordEnv) && $rawPasswordEnv !== '' ? $rawPasswordEnv : null;
         $this->queryDisabled = (bool) ($options['queryDisabled'] ?? false);
+        $this->cancelDir = $workspace->root . '/.tokensafe/cancel';
     }
 
     /** @return array<string,mixed>|null null for a notification */
@@ -4097,12 +4157,19 @@ final class Adapter
             }
 
             $requestId = trim(oumv_str($params, 'requestId'));
-            if ($requestId !== '' && $method !== 'oumv/cancel') {
-                $this->cancellations[$requestId] = false;
+            $cancelPaths = null;
+            if ($requestId !== '' && !in_array($method, ['oumv/cancel', 'oumv/handshake', 'oumv/disconnect'], true)) {
                 $this->lastRequestId = $requestId;
+                $cancelPaths = $this->registerCancel(oumv_str($params, 'sessionId'), $requestId);
             }
 
-            $result = $this->dispatch($method, $params);
+            try {
+                $result = $this->dispatch($method, $params);
+            } finally {
+                if ($cancelPaths !== null) {
+                    $this->finishCancel($cancelPaths);
+                }
+            }
             if ($isNotification) {
                 return null;
             }
@@ -4338,23 +4405,81 @@ final class Adapter
         return $result;
     }
 
-    /** §3 cancel: unknown ids are not an error, they are simply not running. */
+    /** §3 cancel: a pending request is marked and its build is terminated. */
     private function cancel(array $params): array
     {
+        $sessionId = oumv_str($params, 'sessionId');
         $requestId = trim(oumv_str($params, 'requestId'));
         $target = trim(oumv_str($params, 'target'));
         if ($requestId === '' && $target === 'last') {
             $requestId = $this->lastRequestId;
         }
-        $known = $requestId !== '' && array_key_exists($requestId, $this->cancellations);
-        if ($known) {
-            $this->cancellations[$requestId] = true;
+        if ($requestId === '') {
+            throw new OumvError(
+                -32011,
+                'VALIDATION_FAILED: requestId is required (or target="last")',
+                ['reason' => 'request_id_required']
+            );
         }
+        $paths = $this->cancelPaths($sessionId, $requestId);
+        if (is_file($paths['pending'])) {
+            if (!@touch($paths['cancel'])) {
+                throw new OumvError(-32603, 'INTERNAL_ERROR: cannot write the cancellation marker ' . $paths['cancel']);
+            }
+            return ['cancelled' => true, 'requestId' => $requestId, 'reason' => 'cancellation_requested'];
+        }
+        if (is_file($paths['done'])) {
+            return ['cancelled' => false, 'requestId' => $requestId, 'finished' => true, 'reason' => 'finished'];
+        }
+        if ($target === 'last') {
+            return ['cancelled' => false, 'finished' => true, 'reason' => 'not_running'];
+        }
+        return ['cancelled' => false, 'requestId' => $requestId, 'reason' => 'not_running'];
+    }
+
+    /** @return array{pending:string,cancel:string,done:string,last:string} */
+    private function cancelPaths(string $sessionId, string $requestId): array
+    {
+        if (!is_dir($this->cancelDir)) {
+            @mkdir($this->cancelDir, 0700, true);
+        }
+        $hash = sha1($sessionId . "\0" . $requestId);
         return [
-            'cancelled' => $known,
-            'requestId' => $requestId,
-            'reason' => $known ? 'cancellation_requested' : 'not_running',
+            'pending' => $this->cancelDir . '/' . $hash . '.pending',
+            'cancel' => $this->cancelDir . '/' . $hash . '.cancel',
+            'done' => $this->cancelDir . '/' . $hash . '.done',
+            'last' => $this->cancelDir . '/' . sha1($sessionId),
         ];
+    }
+
+    /** @return array{pending:string,cancel:string,done:string,last:string} */
+    private function registerCancel(string $sessionId, string $requestId): array
+    {
+        $paths = $this->cancelPaths($sessionId, $requestId);
+        @unlink($paths['cancel']);
+        @unlink($paths['done']);
+        @file_put_contents($paths['pending'], (string) getmypid());
+        @file_put_contents($paths['last'], $requestId);
+        $this->pruneCancelMarkers();
+        return $paths;
+    }
+
+    /** @param array{pending:string,cancel:string,done:string,last:string} $paths */
+    private function finishCancel(array $paths): void
+    {
+        @unlink($paths['pending']);
+        @unlink($paths['cancel']);
+        @touch($paths['done']);
+    }
+
+    private function pruneCancelMarkers(): void
+    {
+        $cutoff = time() - 60;
+        foreach (glob($this->cancelDir . '/*.{done,cancel}', GLOB_BRACE) ?: [] as $marker) {
+            if (@filemtime($marker) < $cutoff) {
+                @unlink($marker);
+            }
+        }
     }
 }
 

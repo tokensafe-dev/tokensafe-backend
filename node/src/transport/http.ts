@@ -39,7 +39,11 @@ export function guardOrigin(policy: OriginPolicy, req: IncomingMessage, res: Ser
   if (!verdict.ok) {
     res.statusCode = 403;
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(failure(null, ERROR_CODES.PERMISSION_DENIED, refusalMessage(verdict))));
+    res.end(
+      JSON.stringify(
+        failure(null, ERROR_CODES.PERMISSION_DENIED, refusalMessage(verdict), { reason: verdict.reason })
+      )
+    );
     return false;
   }
   for (const [name, value] of Object.entries(corsHeadersFor(verdict))) res.setHeader(name, value);

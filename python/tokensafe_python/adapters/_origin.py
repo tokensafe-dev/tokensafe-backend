@@ -34,15 +34,34 @@ AUTH_TOKEN_ENV = "TOKENSAFE_OUMV_AUTH_TOKEN"
 ALLOW_METHODS = "POST, OPTIONS, GET"
 ALLOW_HEADERS = "Content-Type, Authorization, X-OUMV-Session-Token, Last-Event-ID"
 
+ORIGIN_REASON = "origin_not_allowed"
+HOST_REASON = "host_not_allowed"
+
+# Spec §2.2 (revision v1.21): the refusal is HTTP 403 with the §5.1 envelope and
+# data.reason naming which check failed.
 REFUSAL_BODY = {
     "jsonrpc": "2.0",
     "id": None,
     "error": {
         "code": -32007,
-        "message": "PERMISSION_DENIED: origin or host not allowed",
-        "data": {"reason": "origin_denied"},
+        "message": "PERMISSION_DENIED: request Origin or Host is not allowed",
+        "data": {"reason": ORIGIN_REASON},
     },
 }
+
+
+def refusal_body(reason: Optional[str]) -> Dict[str, object]:
+    """The §2.2 403 envelope for a refused cross-site request."""
+    body = {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {
+            "code": -32007,
+            "message": "PERMISSION_DENIED: request Origin or Host is not allowed",
+            "data": {"reason": reason or ORIGIN_REASON},
+        },
+    }
+    return body
 
 
 def _split(values: Optional[Iterable[str]]) -> Tuple[str, ...]:
@@ -140,13 +159,17 @@ class OriginPolicy:
                 return True
         return False
 
+    def refusal_reason(self, origin: Optional[str], host: Optional[str]) -> Optional[str]:
+        """None when the request may proceed, else the §2.2 `data.reason` token."""
+        if origin is not None and origin.strip() and not self.origin_allowed(origin):
+            return ORIGIN_REASON
+        if not auth_token_configured() and not self.host_allowed(host):
+            return HOST_REASON
+        return None
+
     def check(self, origin: Optional[str], host: Optional[str]) -> bool:
         """True when the request may proceed (rules 1 and 2)."""
-        if origin is not None and origin.strip() and not self.origin_allowed(origin):
-            return False
-        if not auth_token_configured() and not self.host_allowed(host):
-            return False
-        return True
+        return self.refusal_reason(origin, host) is None
 
     @staticmethod
     def cors_headers(origin: Optional[str], *, preflight: bool = False) -> Dict[str, str]:
