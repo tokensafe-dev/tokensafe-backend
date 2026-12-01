@@ -286,7 +286,7 @@ export class OumvRuntime {
 
   constructor(options: OumvRuntimeOptions = {}) {
     this.name = options.name || 'tokensafe-node';
-    this.version = options.version || '0.17.1';
+    this.version = options.version || '0.17.3';
     // Canonical root: `resolveWorkspacePath` realpaths the target, so a symlinked
     // root (macOS /var → /private/var) would otherwise leak `../../..` into every
     // reported `path`/`backupPath`.
