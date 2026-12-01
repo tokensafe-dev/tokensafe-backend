@@ -92,7 +92,10 @@ start_cmd() {
     node) echo "env CHAOS_PORT={port} node $REPO/node/chaos/server.mjs" ;;
     java) echo "java $REPO/java/src/dev/tokensafe/oumv/OumvSpring.java --root $WORK/java --port {port}" ;;
     php) echo "php -S 127.0.0.1:{port} $REPO/php/bin/oumv-php --root $WORK/php" ;;
-    dotnet) echo "$DOTNET run --no-build --project $REPO/dotnet/certapp --urls http://127.0.0.1:{port}" ;;
+    # The chaos app is a throwaway local host, not a deployment: name the dev
+    # tier explicitly, because ASP.NET Core defaults to Production and the
+    # adapter stays fail-closed there without a token (no OUMV route, no handshake).
+    dotnet) echo "env ASPNETCORE_ENVIRONMENT=Development $DOTNET run --no-build --project $REPO/dotnet/certapp --urls http://127.0.0.1:{port}" ;;
   esac
 }
 
