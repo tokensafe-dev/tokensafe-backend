@@ -127,6 +127,25 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+      # A staged publish (an OIDC exchange that fell back to the token) can leave
+      # `latest` pointing at a version whose tarball 404s, so `npm install
+      # tokensafe-backend-node` breaks. Only an installable version may hold the
+      # tag: verify the tarball answers before moving it.
+      - name: Keep npm latest on an installable version
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: node
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TARBALL=$(npm view "tokensafe-backend-node@$VERSION" dist.tarball 2>/dev/null || true)
+          if [ -n "$TARBALL" ] && curl -fsSL -o /dev/null "$TARBALL"; then
+            npm dist-tag add "tokensafe-backend-node@$VERSION" latest
+            npm view tokensafe-backend-node version
+          else
+            echo "tokensafe-backend-node@$VERSION is staged (no tarball yet) — leaving latest alone"
+          fi
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
       # go/ is a nested module, so `go get .../tokensafe-backend/go` only resolves
       # against a `go/vX.Y.Z` tag — a plain `vX.Y.Z` tag is invisible to the proxy
       # (it 404s on sum.golang.org). Keep both tags in sync automatically.
