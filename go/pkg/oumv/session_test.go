@@ -349,6 +349,76 @@ func TestApplyEditCreateMode(t *testing.T) {
 	}
 }
 
+// TestApplyEditScopedFieldsRequireMode pins §4.3: a request carrying symbol,
+// hunks or renameTo must name a mode. Without it the default replace ignored the
+// field and wrote `replacement` as the whole file — P0 for a symbol edit.
+func TestApplyEditScopedFieldsRequireMode(t *testing.T) {
+	workspace := t.TempDir()
+	original := "package main\n\nfunc value() int {\n\treturn 41\n}\n"
+	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte(original), 0o644); err != nil {
+		t.Fatalf("seed workspace: %v", err)
+	}
+	rt := oumv.NewRuntime(oumv.Config{Name: "modes", Version: "1", WorkspaceDir: workspace, Runtime: oumv.DefaultDevelopmentRuntimeConfig()})
+	ctx := context.Background()
+
+	reasonOf := func(err *protocol.OumvError) string {
+		if data, ok := err.Data.(map[string]interface{}); ok {
+			if reason, ok := data["reason"].(string); ok {
+				return reason
+			}
+		}
+		return ""
+	}
+
+	cases := []struct {
+		name   string
+		params *protocol.ApplyEditParams
+		reason string
+	}{
+		{"symbol without mode", &protocol.ApplyEditParams{Path: "main.go", Symbol: "value", Replacement: "package main\n"}, "mode_required_with_symbol"},
+		{"symbol with replace", &protocol.ApplyEditParams{Path: "main.go", Mode: "replace", Symbol: "value", Replacement: "package main\n"}, "mode_required_with_symbol"},
+		{"hunks without mode", &protocol.ApplyEditParams{Path: "main.go", Hunks: []protocol.PatchHunk{{Target: "41", Replacement: "42"}}}, "mode_required_with_hunks"},
+		{"renameTo without mode", &protocol.ApplyEditParams{Path: "main.go", RenameTo: "renamed.go"}, "mode_required_with_rename_to"},
+	}
+	for _, tc := range cases {
+		_, applyErr := rt.ApplyEdit(ctx, tc.params)
+		if applyErr == nil || applyErr.Code != protocol.ErrInvalidParams {
+			t.Fatalf("%s: expected INVALID_PARAMS, got %+v", tc.name, applyErr)
+		}
+		if got := reasonOf(applyErr); got != tc.reason {
+			t.Fatalf("%s: reason = %q, want %q", tc.name, got, tc.reason)
+		}
+	}
+
+	// The preview path answers the same way (it also used to drop `symbol`).
+	_, previewErr := rt.PreviewEdit(ctx, &protocol.PreviewEditParams{Path: "main.go", Symbol: "value", Replacement: "package main\n"})
+	if previewErr == nil || previewErr.Code != protocol.ErrInvalidParams {
+		t.Fatalf("preview: expected INVALID_PARAMS, got %+v", previewErr)
+	}
+	if got := reasonOf(previewErr); got != "mode_required_with_symbol" {
+		t.Fatalf("preview: reason = %q", got)
+	}
+
+	// A batch item cannot smuggle the field past the default either.
+	_, batchErr := rt.ApplyEdit(ctx, &protocol.ApplyEditParams{
+		Edits: []protocol.ApplyEditBatchItem{{Path: "main.go", Symbol: "value", Replacement: "package main\n"}},
+	})
+	if batchErr == nil || batchErr.Code != protocol.ErrInvalidParams {
+		t.Fatalf("batch: expected INVALID_PARAMS, got %+v", batchErr)
+	}
+	if got := reasonOf(batchErr); got != "mode_required_with_symbol" {
+		t.Fatalf("batch: reason = %q", got)
+	}
+
+	after, readErr := os.ReadFile(filepath.Join(workspace, "main.go"))
+	if readErr != nil {
+		t.Fatalf("read back: %v", readErr)
+	}
+	if string(after) != original {
+		t.Fatalf("a refused request modified the file: %q", string(after))
+	}
+}
+
 // TestApplyEditGuardOrderSyntaxBeforeVersion pins §4.3: the syntax pre-flight is
 // guard 3 and the OCC match is guard 5, so a request that violates both must
 // answer SYNTAX_ERROR — in the single-edit path and in every batch item.

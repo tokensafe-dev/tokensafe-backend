@@ -22,6 +22,8 @@ func newRPCHandler(opts transport.HTTPOptions) http.Handler {
 
 func rpcRequest(method, host, origin string) *http.Request {
 	req := httptest.NewRequest(method, "/__oumv/rpc", strings.NewReader(handshakeBody))
+	// Tokenless requests are loopback-only: the network peer, not Host, decides.
+	req.RemoteAddr = "127.0.0.1:12345"
 	req.Header.Set("Content-Type", "application/json")
 	req.Host = host
 	if origin != "" {
@@ -132,6 +134,7 @@ func TestSSERefusesForeignOrigin(t *testing.T) {
 	sse := transport.NewSSEHandler(stubStream{})
 	for _, origin := range []string{"https://evil.example", "null"} {
 		req := httptest.NewRequest(http.MethodGet, "/__oumv/events", nil)
+		req.RemoteAddr = "127.0.0.1:12345"
 		req.Host = "127.0.0.1:8080"
 		req.Header.Set("Origin", origin)
 		rec := serve(sse, req)
@@ -140,6 +143,7 @@ func TestSSERefusesForeignOrigin(t *testing.T) {
 		}
 	}
 	req := httptest.NewRequest(http.MethodGet, "/__oumv/events", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
 	if rec := serve(sse, req); rec.Code != http.StatusForbidden {
 		t.Errorf("SSE Host example.com without token: status = %d, want 403", rec.Code)
 	}
@@ -195,6 +199,7 @@ func TestWSRefusesForeignOriginBeforeUpgrade(t *testing.T) {
 	// Host guard on the upgrade, without a token.
 	ws := transport.NewWSHandler(nil, stubStream{})
 	req := httptest.NewRequest(http.MethodGet, "/__oumv/rpc", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
 	req.Host = "evil.example"
 	if rec := serve(ws, req); rec.Code != http.StatusForbidden {
 		t.Fatalf("WS Host evil.example: status = %d, want 403", rec.Code)

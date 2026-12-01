@@ -54,8 +54,23 @@ else
 fi
 
 echo "== running selftest against a temp copy of testdata/spring-app"
-java -cp "$CLASSPATH" dev.tokensafe.oumv.Selftest \
+# §14.3: the selftest proves an allowlisted command runs and anything else is
+# refused, so one inert command is admitted for the whole child process.
+TOKENSAFE_OUMV_BUILD_ALLOWLIST="echo allowlisted-build" \
+  java -cp "$CLASSPATH" dev.tokensafe.oumv.Selftest \
   "$WORK/app" "$WORK/plain/Probe.java" "$SRC/OumvSpring.java"
+
+echo "== deployment gate: production without a token refuses to start (P0-5)"
+if ( env -u TOKENSAFE_OUMV_AUTH_TOKEN -u OUMV_TOKEN APP_ENV=production \
+      java -cp "$CLASSPATH" dev.tokensafe.oumv.OumvSpring --root "$WORK/app" --stdio </dev/null \
+      >/dev/null 2>"$WORK/gate.err" ); then
+  echo "✗ the sidecar started in production without a token"
+  exit 1
+fi
+case "$(cat "$WORK/gate.err")" in
+  *"refusing to start"*) echo "  ✓ production without a token exits non-zero" ;;
+  *) echo "✗ unexpected refusal output:"; cat "$WORK/gate.err"; exit 1 ;;
+esac
 
 echo
 echo "fixture copy was discarded: $WORK"

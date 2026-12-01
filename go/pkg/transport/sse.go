@@ -80,6 +80,10 @@ func NewSSEHandler(stream EventStream, opts ...SSEOptions) http.Handler {
 			opt.Auth.Refuse(w)
 			return
 		}
+		if !opt.Auth.PeerAllowed(r) {
+			RefusePeer(w)
+			return
+		}
 		flusher, ok := w.(http.Flusher)
 		if !ok {
 			http.Error(w, "streaming unsupported", http.StatusInternalServerError)

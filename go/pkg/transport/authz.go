@@ -3,6 +3,7 @@ package transport
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"net"
 	"net/http"
 	"strings"
 
@@ -53,6 +54,40 @@ func (a *Authorizer) Authorized(r *http.Request) bool {
 	}
 	provided := Credential(r)
 	return len(provided) > 0 && subtle.ConstantTimeCompare([]byte(provided), []byte(a.Token)) == 1
+}
+
+// IsLoopbackRemote reports whether the TCP peer is a loopback address. The Host
+// header is client-controlled (a reverse proxy forwards its upstream name), so a
+// tokenless deployment must also prove the *network* peer is local.
+func IsLoopbackRemote(r *http.Request) bool {
+	host := strings.TrimSpace(r.RemoteAddr)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// PeerAllowed reports whether the transport may serve this request. A configured
+// token authenticates remote peers; without one, only loopback is accepted (a
+// tokenless public bind — or a reverse proxy in front of it — is refused).
+func (a *Authorizer) PeerAllowed(r *http.Request) bool {
+	if a != nil && a.Token != "" {
+		return true
+	}
+	return IsLoopbackRemote(r)
+}
+
+// RefusePeer writes the tokenless non-loopback refusal: HTTP 403 with -32007.
+func RefusePeer(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(protocol.NewErrorResponse(nil,
+		protocol.NewPermissionDeniedError("PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token")))
 }
 
 // Refuse writes the §12 refusal — HTTP 401 with the -32007 envelope — before any

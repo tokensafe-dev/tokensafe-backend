@@ -9,6 +9,7 @@ import { createHttpHandler } from '../transport/http.js';
 import { createSseHandler } from '../transport/sse.js';
 import { withDetectedSandbox } from '../sandbox-detect.js';
 import { attachWebSocket, type WsAttachment } from '../transport/ws.js';
+import { oumvDeploymentAllowed } from '../env.js';
 
 export interface ExpressAdapterOptions extends OumvRuntimeOptions {
   /** Reuse an existing runtime (created before routes when tracing must wrap them). */
@@ -79,6 +80,18 @@ export function mountTokensafe(app: Express, options: ExpressAdapterOptions = {}
       workspaceDir: options.workspaceDir ?? process.cwd(),
       handler: (app as unknown) as ExpressAdapterOptions['handler'],
     });
+
+  // P0-5: a production deployment without a token mounts nothing (the app keeps
+  // its own 404); a configured token enables the authenticated surface.
+  if (!oumvDeploymentAllowed(options.authToken ?? runtime.authToken ?? '')) {
+    return {
+      runtime,
+      attachWebSocket: () => ({ close: async () => {} }),
+      dispose: async () => {
+        await runtime.dispose();
+      },
+    };
+  }
 
   for (const route of collectExpressRoutes(app)) {
     runtime.registerRoute(route.method, route.path, route.handlerName);

@@ -48,6 +48,7 @@ export const runtimeUnavailable = (message: string) => new OumvError(ERROR_CODES
 export const resourceNotFound = (message: string) => new OumvError(ERROR_CODES.RESOURCE_NOT_FOUND, message);
 export const validationFailed = (message: string, data?: Record<string, unknown>) =>
   new OumvError(ERROR_CODES.VALIDATION_FAILED, message, data);
-export const invalidParams = (message: string) => new OumvError(ERROR_CODES.INVALID_PARAMS, message);
+export const invalidParams = (message: string, data?: Record<string, unknown>) =>
+  new OumvError(ERROR_CODES.INVALID_PARAMS, message, data);
 export const unsupported = (message: string, data?: Record<string, unknown>) =>
   new OumvError(ERROR_CODES.UNSUPPORTED_CAPABILITY, message, data);

@@ -262,6 +262,9 @@ func (a *App) Simulate(method, path string, body interface{}, headers ...map[str
 	}
 
 	req := httptest.NewRequest(strings.ToUpper(method), path, bodyReader)
+	// In-process verify dispatch is a loopback caller by construction: without a
+	// token the transport only serves the local peer.
+	req.RemoteAddr = "127.0.0.1:0"
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

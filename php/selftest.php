@@ -293,6 +293,28 @@ check('applyEdit broken code is -32002', errorCode(rpc('oumv/applyEdit', ['path'
 check('applyEdit broken code wrote no bytes', readProbe($probePath) === $probeOriginal);
 check('applyEdit unknown mode is -32006', errorCode(rpc('oumv/applyEdit', ['path' => $probePath, 'replacement' => "<?php\n", 'expectedVersion' => occ($probeOriginal), 'mode' => 'splice'])) === -32006);
 
+// §14.3 build allowlist (selftest.sh exports one inert command for this child).
+$unlistedBuild = rpc('oumv/build', ['command' => 'echo not-listed']);
+check('build outside the allowlist is -32003', errorCode($unlistedBuild) === -32003, (string) errorCode($unlistedBuild));
+check('build outside the allowlist reason is build_command_not_allowed', (errorData($unlistedBuild)['reason'] ?? '') === 'build_command_not_allowed');
+$failingBuild = result(rpc('oumv/build', ['command' => 'false']));
+check('baseline failing build reports failed', ($failingBuild['status'] ?? '') === 'failed');
+$allowedBuild = result(rpc('oumv/build', ['command' => 'echo allowlisted-build']));
+check('allowlisted build runs', ($allowedBuild['status'] ?? '') === 'passed');
+
+// P0: mode defaulted to replace, so a symbol edit used to overwrite the file.
+$symbolWithoutMode = rpc('oumv/applyEdit', [
+    'path' => $probePath,
+    'symbol' => 'value',
+    'replacement' => "<?php\n\n\$value = 99;\n",
+    'expectedVersion' => occ($probeOriginal),
+]);
+check('applyEdit symbol without mode is -32602', errorCode($symbolWithoutMode) === -32602, (string) errorCode($symbolWithoutMode));
+check('applyEdit symbol without mode reason is mode_required_with_symbol', (errorData($symbolWithoutMode)['reason'] ?? '') === 'mode_required_with_symbol');
+check('applyEdit symbol without mode wrote no bytes', readProbe($probePath) === $probeOriginal);
+check('applyEdit symbol with mode=replace is -32602', errorCode(rpc('oumv/applyEdit', ['path' => $probePath, 'mode' => 'replace', 'symbol' => 'value', 'replacement' => "<?php\n", 'expectedVersion' => occ($probeOriginal)])) === -32602);
+check('previewEdit symbol without mode is -32602', errorCode(rpc('oumv/previewEdit', ['path' => $probePath, 'symbol' => 'value', 'replacement' => "<?php\n", 'expectedVersion' => occ($probeOriginal)])) === -32602);
+
 // --- applyEdit: patch ------------------------------------------------------
 
 writeProbe('conformance/patch-unique.php', "<?php\n\n\$status = 'draft';\n");

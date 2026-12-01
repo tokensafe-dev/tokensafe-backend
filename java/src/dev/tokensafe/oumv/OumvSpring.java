@@ -120,6 +120,13 @@ public final class OumvSpring {
             System.out.println(NAME + " " + VERSION + " (OUMV " + PROTOCOL_VERSION + ")");
             return;
         }
+        if (!Options.deploymentEnabled(options)) {
+            System.err.println(
+                    "oumv-java-spring: refusing to start in a production/staging environment without "
+                            + "TOKENSAFE_OUMV_AUTH_TOKEN (set the token, or APP_ENV=development for a local run)");
+            System.exit(2);
+            return;
+        }
 
         Engine engine;
         try {
@@ -311,6 +318,13 @@ public final class OumvSpring {
         String verifyFile;
         long verifyTimeoutMs = 120_000L;
         /**
+         * §14.3 commands a client may request through {@code params.command}
+         * (comma-separated; {@code TOKENSAFE_OUMV_BUILD_ALLOWLIST} when the flag is
+         * absent). The configured verify command always runs; a client-named command
+         * must be listed here, in the env, or in .tokensafe/oumv.json build.allowlist.
+         */
+        String buildAllowlist;
+        /**
          * Base URL of the running application (e.g. {@code http://127.0.0.1:8080}).
          * With it, {@code verify} dispatches endpoint targets over HTTP and every
          * real response becomes an L4 trace; without it the sidecar runs only the
@@ -458,11 +472,43 @@ public final class OumvSpring {
             if (o.token == null) {
                 o.token = envToken(System.getenv());
             }
+            if (o.buildAllowlist == null) {
+                o.buildAllowlist = System.getenv("TOKENSAFE_OUMV_BUILD_ALLOWLIST");
+            }
             return o;
         }
 
         /** Session-token variables read, in order, when {@code --token} is absent. */
         static final List<String> TOKEN_ENV = List.of("TOKENSAFE_OUMV_AUTH_TOKEN", "OUMV_TOKEN");
+
+        /**
+         * P0-5: a sidecar in a production/staging tier starts only with a session
+         * token; {@code TOKENSAFE_OUMV_ENABLED=false} disables every tier.
+         */
+        static boolean deploymentEnabled(Options options) {
+            String flag = System.getenv("TOKENSAFE_OUMV_ENABLED");
+            if (flag != null) {
+                String value = flag.trim().toLowerCase(Locale.ROOT);
+                if (value.equals("0") || value.equals("false") || value.equals("no") || value.equals("off")) {
+                    return false;
+                }
+            }
+            boolean productionLike = false;
+            for (String name : List.of("APP_ENV", "ENVIRONMENT", "SPRING_PROFILES_ACTIVE")) {
+                String value = System.getenv(name);
+                if (value == null) {
+                    continue;
+                }
+                for (String part : value.split(",")) {
+                    String tier = part.trim().toLowerCase(Locale.ROOT);
+                    if (tier.equals("production") || tier.equals("prod")
+                            || tier.equals("staging") || tier.equals("stage")) {
+                        productionLike = true;
+                    }
+                }
+            }
+            return !productionLike || (options.token != null && !options.token.trim().isEmpty());
+        }
 
         static String envToken(Map<String, String> env) {
             for (String name : TOKEN_ENV) {
@@ -3107,6 +3153,36 @@ public final class OumvSpring {
         static final Set<String> MODES = new LinkedHashSet<>(
                 Arrays.asList("replace", "create", "symbol", "delete", "rename", "patch"));
 
+        /**
+         * §4.3: `mode` is mandatory whenever `symbol`, `hunks` or `renameTo` is present.
+         * Without it the request defaults to replace, which ignores the field and writes
+         * `replacement` as the WHOLE file — a symbol edit used to truncate the target.
+         */
+        static void requireModeForScopedFields(Map<?, ?> item) throws RpcException {
+            String rawMode = item.get("mode") instanceof String ? ((String) item.get("mode")).trim() : "";
+            if (!rawMode.isEmpty() && !"replace".equalsIgnoreCase(rawMode)) {
+                return;
+            }
+            Object symbol = item.get("symbol");
+            if (symbol instanceof String && !((String) symbol).trim().isEmpty()) {
+                throw RpcException.invalidParams("mode_required_with_symbol",
+                        "mode is required when symbol is present; send mode='symbol' "
+                                + "(replace would ignore it and overwrite the whole file)");
+            }
+            Object hunks = item.get("hunks");
+            if (hunks instanceof List && !((List<?>) hunks).isEmpty()) {
+                throw RpcException.invalidParams("mode_required_with_hunks",
+                        "mode is required when hunks is present; send mode='patch' "
+                                + "(replace would ignore it and overwrite the whole file)");
+            }
+            Object renameTo = item.get("renameTo");
+            if (renameTo instanceof String && !((String) renameTo).trim().isEmpty()) {
+                throw RpcException.invalidParams("mode_required_with_rename_to",
+                        "mode is required when renameTo is present; send mode='rename' "
+                                + "(replace would ignore it and overwrite the whole file)");
+            }
+        }
+
         Map<String, Object> applyEdit(Map<String, Object> params) throws RpcException {
             // Wire 1.7.0: `verify` is the same object as oumv/verify. It is decoded
             // before any byte is written (a malformed one is a request error, never a
@@ -3134,6 +3210,7 @@ public final class OumvSpring {
             if (mode.isEmpty()) {
                 mode = "replace";
             }
+            requireModeForScopedFields(params);
             String replacement = firstNonBlank(str(params, "replacement"), str(params, "source"));
             String expectedVersion = str(params, "expectedVersion");
             Map<String, Object> result;
@@ -3346,6 +3423,7 @@ public final class OumvSpring {
             if (mode.isEmpty()) {
                 mode = "replace";
             }
+            requireModeForScopedFields(item);
             if (!mode.equals("replace") && !mode.equals("create") && !mode.equals("patch")) {
                 throw RpcException.unsupported("unknown_mode",
                         "applyEdit batch mode " + mode + " (only replace/create/patch are atomic)");
@@ -3461,6 +3539,7 @@ public final class OumvSpring {
             if (mode.isEmpty()) {
                 mode = "replace";
             }
+            requireModeForScopedFields(item);
             String replacement = firstNonBlank(str(item, "replacement"), str(item, "source"));
             String expectedVersion = str(item, "expectedVersion");
             Path file = ws.resolve(path);
@@ -3737,8 +3816,42 @@ public final class OumvSpring {
 
         // ---- build (wire 1.6.0, §14.3): run a command, return structured diagnostics
 
+        /** §14.3 allowlist: options/env plus .tokensafe/oumv.json build.allowlist. */
+        boolean buildCommandAllowed(String command) {
+            List<String> allowed = new ArrayList<>(List.of("true", "false"));
+            if (opts.buildAllowlist != null) {
+                for (String entry : opts.buildAllowlist.split(",")) {
+                    allowed.add(entry.trim());
+                }
+            }
+            try {
+                String raw = Files.readString(ws.root.resolve(".tokensafe").resolve("oumv.json"));
+                Object parsed = Json.parse(raw);
+                if (parsed instanceof Map<?, ?>) {
+                    Object build = ((Map<?, ?>) parsed).get("build");
+                    if (build instanceof Map<?, ?>) {
+                        Object list = ((Map<?, ?>) build).get("allowlist");
+                        if (list instanceof List<?>) {
+                            for (Object entry : (List<?>) list) {
+                                allowed.add(String.valueOf(entry).trim());
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // No policy file (or an unreadable one): the configured entries stand.
+            }
+            return allowed.contains(command.trim());
+        }
+
         Map<String, Object> build(Map<String, Object> params) throws RpcException {
-            String command = str(params, "command", "").trim();
+            String requested = str(params, "command", "").trim();
+            if (!requested.isEmpty() && !buildCommandAllowed(requested)) {
+                throw RpcException.security("build_command_not_allowed",
+                        "build command is not in the configured allowlist "
+                                + "(set TOKENSAFE_OUMV_BUILD_ALLOWLIST or .tokensafe/oumv.json build.allowlist)");
+            }
+            String command = requested;
             String target = str(params, "target", "").trim();
             if (command.isEmpty()) {
                 Path file;

@@ -10,12 +10,14 @@ import {
   invalidParams,
   permissionDenied,
   resourceNotFound,
+  securityViolation,
   syntaxError,
   targetNotFound,
   validationFailed,
   unsupported,
 } from './errors.js';
 import { resolveWorkspacePath, splitSourceTarget } from './paths.js';
+import { buildCommandAllowed } from './env.js';
 import { SessionRegistry } from './sessions.js';
 import type { BrowserBridge, BrowserSnapshot } from './browser/types.js';
 
@@ -107,6 +109,8 @@ export interface OumvRuntimeOptions {
   sandbox?: VerifySandboxHook;
   /** §14.3 default build command (wire 1.6.0). */
   buildCommand?: string;
+  /** §14.3 commands a client may request by `params.command` (see src/env.ts). */
+  buildAllowlist?: string[];
   /** §14.2 workspace policy: `query: false` turns oumv/query into -32007 (reason query_disabled). */
   permissions?: { query?: boolean };
   /** Browser origins accepted besides loopback (exact match; also `OUMV_ALLOWED_ORIGINS`). */
@@ -209,6 +213,8 @@ export class OumvRuntime {
   private readonly sandbox?: VerifySandboxHook;
   /** §14.3 default build command; `params.command` overrides per call. */
   buildCommand?: string;
+  /** §14.3 client-supplied commands the host allowlists (env/policy also apply). */
+  private readonly buildAllowlist: string[];
   /** §3 idempotency replay map (wire 1.6.0). */
   private readonly idempotency: Map<string, Record<string, unknown>>;
   private handler?: http.RequestListener;
@@ -235,8 +241,10 @@ export class OumvRuntime {
     this.allowedOrigins = [...(options.allowedOrigins ?? [])];
     this.allowedHosts = [...(options.allowedHosts ?? [])];
     this.sandbox = options.sandbox;
-    // §14.3 configured build command; a params.command override is honoured per call.
+    // §14.3 configured build command; a params.command override is honoured per call
+    // only when it is allowlisted.
     this.buildCommand = options.buildCommand;
+    this.buildAllowlist = [...(options.buildAllowlist ?? [])];
     // §3 idempotency (wire 1.6.0): session-scoped key -> first final result.
     this.idempotency = new Map<string, Record<string, unknown>>();
     this.sessions = new SessionRegistry(options.sessionTtlSeconds ?? 3600);
@@ -884,6 +892,7 @@ export class OumvRuntime {
     if (!rel) throw invalidParams('INVALID_PARAMS: path is required');
     const resolved = resolveWorkspacePath(rel, this.workspaceDir);
     const mode = String(item?.mode ?? 'replace').toLowerCase();
+    assertModeForScopedFields(item);
     if (!['replace', 'create', 'patch', 'symbol', 'delete', 'rename'].includes(mode)) {
       throw unsupported(`UNSUPPORTED_CAPABILITY: unknown preview mode ${JSON.stringify(mode)}`);
     }
@@ -1030,7 +1039,8 @@ export class OumvRuntime {
   /** §14.3 run the build/test command and return structured diagnostics. */
   async build(params: Record<string, any> = {}): Promise<Record<string, unknown>> {
     const { execFile } = await import('node:child_process');
-    const command = String(params.command ?? this.buildCommand ?? '').trim();
+    const requested = String(params.command ?? '').trim();
+    const command = requested || String(this.buildCommand ?? '').trim();
     if (!command) {
       return {
         status: 'skipped',
@@ -1038,6 +1048,15 @@ export class OumvRuntime {
         diagnostics: [],
         skipReason: 'no build command is configured for this runtime (set buildCommand or pass command)',
       };
+    }
+    // §14.3: a client-supplied command is executable code. The host's own default
+    // runs as configured; anything the client names must be on the allowlist.
+    if (requested && !buildCommandAllowed(requested, this.workspaceDir, this.buildAllowlist)) {
+      throw securityViolation(
+        'SECURITY_VIOLATION: build command is not in the configured allowlist ' +
+          '(set TOKENSAFE_OUMV_BUILD_ALLOWLIST or .tokensafe/oumv.json build.allowlist)',
+        { reason: 'build_command_not_allowed', command: requested }
+      );
     }
     const [argv0, ...argvRest] = command.split(/\s+/);
     const timeoutMs = Math.max(1000, Math.min(Number(params.timeoutMs) || 120000, 600000));
@@ -1163,6 +1182,7 @@ export class OumvRuntime {
         }
         seen.add(resolved);
         const mode = String(item?.mode ?? 'replace').toLowerCase();
+        assertModeForScopedFields(item);
         if (!['replace', 'create', 'patch'].includes(mode)) {
           throw unsupported(
             `UNSUPPORTED_CAPABILITY: applyEdit batch mode ${JSON.stringify(mode)} (only replace/create/patch are atomic)`
@@ -1369,6 +1389,7 @@ export class OumvRuntime {
     }
 
     const mode = String(params.mode ?? 'replace').toLowerCase();
+    assertModeForScopedFields(params);
     if (!['replace', 'create', 'symbol', 'delete', 'rename', 'patch'].includes(mode)) {
       throw unsupported(`UNSUPPORTED_CAPABILITY: unknown applyEdit mode ${JSON.stringify(mode)}`);
     }
@@ -1987,6 +2008,35 @@ export function checkSyntax(filePath: string, source: string): { status: 'passed
     throw syntaxError(`SYNTAX_ERROR: pre-flight parse failed: ${error.message}`);
   }
   return { status: 'passed', tool: '@babel/parser' };
+}
+
+const MODE_REQUIRED_FIELDS: Array<{ field: string; mode: string; reason: string }> = [
+  { field: 'symbol', mode: 'symbol', reason: 'mode_required_with_symbol' },
+  { field: 'hunks', mode: 'patch', reason: 'mode_required_with_hunks' },
+  { field: 'renameTo', mode: 'rename', reason: 'mode_required_with_rename_to' },
+];
+
+/**
+ * §4.3: `mode` is mandatory whenever `symbol`, `hunks` or `renameTo` is present.
+ * Without it the request defaults to `replace`; a symbol edit then wrote the
+ * snippet as the WHOLE file, silently truncating every other declaration.
+ */
+function assertModeForScopedFields(item: Record<string, any> | undefined): void {
+  const raw =
+    item?.mode === undefined || item?.mode === null ? '' : String(item.mode).trim().toLowerCase();
+  if (raw !== '' && raw !== 'replace') return;
+  for (const { field, mode, reason } of MODE_REQUIRED_FIELDS) {
+    const value = item?.[field];
+    const present = Array.isArray(value)
+      ? value.length > 0
+      : typeof value === 'string' && value.trim() !== '';
+    if (present) {
+      throw invalidParams(
+        `INVALID_PARAMS: mode is required when ${field} is present; send mode='${mode}' (replace would ignore the field and overwrite the whole file)`,
+        { reason }
+      );
+    }
+  }
 }
 
 /** Best-effort symbol slice: declaration start to its matching brace. */

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { OumvRuntime } from '../runtime.js';
-import { guardOrigin, isAuthorized, originPolicyFor } from './http.js';
+import { guardOrigin, isAuthorized, isLoopbackRequest, originPolicyFor } from './http.js';
 
 export interface SseOptions {
   runtime: OumvRuntime;
@@ -39,6 +39,18 @@ export function createSseHandler(options: SseOptions) {
       res.statusCode = 401;
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32007, message: 'PERMISSION_DENIED' } }));
+      return true;
+    }
+    if (!token && !isLoopbackRequest(req)) {
+      res.statusCode = 403;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32007, message: 'PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token' },
+        })
+      );
       return true;
     }
 

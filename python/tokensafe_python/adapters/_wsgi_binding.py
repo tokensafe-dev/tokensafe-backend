@@ -22,6 +22,7 @@ import time
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
 
 from tokensafe_python.core.runtime import OUMVRuntime
+from tokensafe_python.env import is_loopback_host, oumv_deployment_enabled
 
 # §2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.
 MAX_BODY_BYTES = 8 * 1024 * 1024
@@ -122,6 +123,10 @@ class WSGIBinding:
             return _json_response(start_response, "403 Forbidden", REFUSAL_BODY)
         cors = OriginPolicy.cors_headers(origin)
 
+        # P0-5: production without a token looks like an unmounted route.
+        if not oumv_deployment_enabled():
+            return _json_response(start_response, "404 Not Found", {"detail": "Not Found"})
+
         if path == self.health_path:
             if method != "GET":
                 return _json_response(start_response, "405 Method Not Allowed", {"error": "method_not_allowed"}, cors)
@@ -155,6 +160,17 @@ class WSGIBinding:
                 {"jsonrpc": "2.0", "id": None,
                  "error": {"code": -32007, "message": "PERMISSION_DENIED: invalid OUMV auth token",
                            "data": {"reason": "policy_denied"}}},
+                cors,
+            )
+        # A token authenticates a remote peer; without one the WSGI server's client
+        # address must be loopback (Host is spoofable behind a reverse proxy).
+        if not expected_auth_token() and not is_loopback_host(environ.get("REMOTE_ADDR")):
+            return _json_response(
+                start_response,
+                "403 Forbidden",
+                {"jsonrpc": "2.0", "id": None,
+                 "error": {"code": -32007,
+                           "message": "PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token"}},
                 cors,
             )
 

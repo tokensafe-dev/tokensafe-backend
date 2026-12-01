@@ -17,6 +17,7 @@ func resetEnv(t *testing.T) {
 		"TOKENSAFE_OUMV_ALLOWED_HOSTS", "OUMV_ALLOWED_ORIGINS", "OUMV_ALLOWED_HOSTS",
 		"TOKENSAFE_OUMV_OBSERVE", "TOKENSAFE_OUMV_UNDERSTAND",
 		"TOKENSAFE_OUMV_MUTATE", "TOKENSAFE_OUMV_VERIFY",
+		"TOKENSAFE_OUMV_AUTOMOUNT",
 	}
 	for _, k := range keys {
 		_ = os.Unsetenv(k)
@@ -86,9 +87,43 @@ func TestDefaultLifecycleByEnvironment(t *testing.T) {
 	}
 }
 
+// TestAutoMountMarkerEnablesADevLaunch pins the launcher contract: the marker that
+// `tokensafe run-backend` exports names a development tier, but it never overrides
+// an explicit production value.
+func TestAutoMountMarkerEnablesADevLaunch(t *testing.T) {
+	resetEnv(t)
+	_ = os.Setenv("TOKENSAFE_OUMV_AUTOMOUNT", "1")
+	if got := oumv.DetectEnvironment(); got != oumv.EnvDevelopment {
+		t.Fatalf("AUTOMOUNT marker: environment = %q, want development", got)
+	}
+	cfg, err := oumv.ResolveRuntimeConfig(nil)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if !cfg.Enabled {
+		t.Fatal("AUTOMOUNT marker did not enable the runtime")
+	}
+
+	resetEnv(t)
+	_ = os.Setenv("APP_ENV", "production")
+	_ = os.Setenv("TOKENSAFE_OUMV_AUTOMOUNT", "1")
+	if got := oumv.DetectEnvironment(); got != oumv.EnvProduction {
+		t.Fatalf("explicit production with the marker: environment = %q, want production", got)
+	}
+	cfg, err = oumv.ResolveRuntimeConfig(nil)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if cfg.Enabled {
+		t.Fatal("the AUTOMOUNT marker must not enable a production tier without a token")
+	}
+}
+
 func TestExplicitOverrideToggles(t *testing.T) {
 	resetEnv(t)
-	// In production, explicitly enabling OUMV on loopback
+	// In production, TOKENSAFE_OUMV_ENABLED=true alone must not expose an
+	// unauthenticated surface: the token is the only credential that makes a
+	// non-development deployment safe to mount.
 	_ = os.Setenv("APP_ENV", "production")
 	_ = os.Setenv("TOKENSAFE_OUMV_ENABLED", "true")
 	_ = os.Setenv("TOKENSAFE_OUMV_HOST", "127.0.0.1")
@@ -97,8 +132,17 @@ func TestExplicitOverrideToggles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to resolve: %v", err)
 	}
+	if cfg.Enabled {
+		t.Fatal("expected OUMV to stay disabled in production without TOKENSAFE_OUMV_AUTH_TOKEN")
+	}
+
+	_ = os.Setenv("TOKENSAFE_OUMV_AUTH_TOKEN", "test-session-token")
+	cfg, err = oumv.ResolveRuntimeConfig(nil)
+	if err != nil {
+		t.Fatalf("failed to resolve with a token: %v", err)
+	}
 	if !cfg.Enabled {
-		t.Fatal("expected OUMV to be enabled via explicit TOKENSAFE_OUMV_ENABLED=true")
+		t.Fatal("expected OUMV to be enabled in production once an auth token is configured")
 	}
 
 	// In production, Mutate must be disabled even if OUMV is enabled, unless explicitly set

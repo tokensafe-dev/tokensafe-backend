@@ -226,6 +226,88 @@ public sealed class RuntimeTests : IDisposable
         Assert.Equal(OumvErrorCode.ValidationFailed, ErrorCode(missing));
     }
 
+    [Theory]
+    [InlineData("Production", null, null, false)]
+    [InlineData("Production", "session-secret", null, true)]
+    [InlineData("Staging", null, null, false)]
+    [InlineData("Development", null, null, true)]
+    [InlineData("Development", null, "false", false)]
+    public void Deployment_gate_requires_a_token_outside_development(
+        string environment, string? token, string? enabledFlag, bool enabled)
+    {
+        // P0-5: production/staging without a token mounts nothing; the token is the
+        // one credential that makes a non-development deployment safe.
+        Assert.Equal(enabled, OumvDeploymentGate.Enabled(environment, token, enabledFlag));
+    }
+
+    [Fact]
+    public async Task Build_refuses_a_command_outside_the_allowlist()
+    {
+        Write("build_target.txt", "x");
+
+        var refused = await Call("oumv/build", new JsonObject { ["command"] = "sh -c echo pwned" });
+        Assert.Equal(OumvErrorCode.SecurityViolation, ErrorCode(refused));
+        Assert.Equal("build_command_not_allowed",
+            refused!["error"]!["data"]!["reason"]!.GetValue<string>());
+
+        // The side-effect-free baseline still reports a failed build honestly.
+        var baseline = await Call("oumv/build", new JsonObject { ["command"] = "false" });
+        Assert.Equal("failed", baseline!["result"]!["status"]!.GetValue<string>());
+
+        // The workspace policy admits exactly the configured command.
+        Directory.CreateDirectory(Path.Combine(_workspace, ".tokensafe"));
+        File.WriteAllText(
+            Path.Combine(_workspace, ".tokensafe", "oumv.json"),
+            "{\"build\":{\"allowlist\":[\"echo allowed\"]}}");
+        var allowed = await Call("oumv/build", new JsonObject { ["command"] = "echo allowed" });
+        Assert.Equal("passed", allowed!["result"]!["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Scoped_edit_without_mode_is_refused_before_writing()
+    {
+        // P0: mode defaulted to replace, so a symbol edit wrote the fragment as the file.
+        var path = Write("symbol_target.cs", "public static class Value { public static int Number() => 41; }\n");
+        var before = File.ReadAllText(path);
+        foreach (var mode in new string?[] { null, "replace" })
+        {
+            var parameters = new JsonObject
+            {
+                ["path"] = "symbol_target.cs",
+                ["symbol"] = "Number",
+                ["replacement"] = "public static class Value { public static int Number() => 42; }\n",
+                ["expectedVersion"] = SourceEditor.Version(File.ReadAllBytes(path)),
+            };
+            if (mode is not null) parameters["mode"] = mode;
+            var response = await Call("oumv/applyEdit", parameters);
+            Assert.Equal(OumvErrorCode.InvalidParams, ErrorCode(response));
+            Assert.Equal("mode_required_with_symbol", response!["error"]!["data"]!["reason"]!.GetValue<string>());
+        }
+
+        var preview = await Call("oumv/previewEdit", new JsonObject
+        {
+            ["path"] = "symbol_target.cs",
+            ["symbol"] = "Number",
+            ["replacement"] = "public static class Value { }\n",
+        });
+        Assert.Equal(OumvErrorCode.InvalidParams, ErrorCode(preview));
+
+        var batch = await Call("oumv/applyEdit", new JsonObject
+        {
+            ["edits"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["path"] = "symbol_target.cs",
+                    ["symbol"] = "Number",
+                    ["replacement"] = "public static class Value { }\n",
+                },
+            },
+        });
+        Assert.Equal(OumvErrorCode.InvalidParams, ErrorCode(batch));
+        Assert.Equal(before, File.ReadAllText(path));
+    }
+
     [Fact]
     public async Task ApplyEdit_replays_the_first_result_for_the_same_idempotency_key()
     {

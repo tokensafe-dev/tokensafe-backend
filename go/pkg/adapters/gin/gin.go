@@ -2,6 +2,8 @@ package gin
 
 import (
 	"database/sql"
+	"fmt"
+	"os"
 	"reflect"
 	stdruntime "runtime"
 	"strings"
@@ -127,10 +129,27 @@ func Mount(r *gin.Engine, rt *oumv.Runtime, opts ...Options) {
 
 // AutoMount creates a development runtime rooted at the current working directory
 // and mounts it on the engine — the one-call integration used by `tokensafe inject`
-// and by generated projects. Production still fails closed: the resolved runtime
-// config disables the transport outside development.
+// and by generated projects.
+//
+// The config goes through ResolveRuntimeConfig, so a production/staging tier
+// without TOKENSAFE_OUMV_AUTH_TOKEN stays disabled (no route is mounted), and
+// TOKENSAFE_OUMV_ENABLED / TOKENSAFE_OUMV_READ_ONLY are honoured. Outside
+// development the defaults fail closed; pass a token to expose the runtime.
 func AutoMount(r *gin.Engine, opts ...Options) *oumv.Runtime {
-	rt := oumv.NewRuntime(oumv.Config{Runtime: oumv.DefaultDevelopmentRuntimeConfig()})
+	cfg, err := oumv.ResolveRuntimeConfig(oumv.DefaultDevelopmentRuntimeConfig())
+	if err != nil {
+		// Fail closed: a config that cannot satisfy the security rules mounts nothing.
+		cfg = oumv.RuntimeConfig{}
+	}
+	rt := oumv.NewRuntime(oumv.Config{Runtime: &cfg})
+	if !rt.IsEnabled() || !rt.Config().Transport.Enabled {
+		// A silent 404 is the worst failure mode for a zero-config dev mount: say
+		// which switch is missing instead of looking like a routing bug.
+		fmt.Fprintf(os.Stderr,
+			"tokensafe: OUMV not mounted (environment=%q, no auth token); run through `tokensafe run-backend`, "+
+				"set TOKENSAFE_OUMV_AUTOMOUNT=1 or APP_ENV=development for a local run, "+
+				"or TOKENSAFE_OUMV_AUTH_TOKEN in production\n", cfg.Environment)
+	}
 	Mount(r, rt, opts...)
 	return rt
 }

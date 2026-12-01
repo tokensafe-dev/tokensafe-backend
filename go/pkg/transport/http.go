@@ -93,6 +93,11 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if authz := NewAuthorizer(h.opts.AuthToken, h.opts.AuthenticationRequired); !authz.Authorized(r) {
 		authz.Refuse(w)
 		return
+	} else if !authz.PeerAllowed(r) {
+		// A token authenticates remote peers; without one the network peer itself
+		// must be loopback — Host is spoofable behind a reverse proxy.
+		RefusePeer(w)
+		return
 	}
 
 	// §2.2: the body must be JSON; anything else is a transport failure (415).

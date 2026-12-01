@@ -5,6 +5,7 @@ import { createHttpHandler } from '../transport/http.js';
 import { createSseHandler } from '../transport/sse.js';
 import { withDetectedSandbox } from '../sandbox-detect.js';
 import { attachWebSocket, type WsAttachment } from '../transport/ws.js';
+import { oumvDeploymentAllowed } from '../env.js';
 
 export interface FastifyAdapterOptions extends OumvRuntimeOptions {
   /** Reuse an existing runtime (one instance per app, mounted before/after routes). */
@@ -36,6 +37,17 @@ export async function registerTokensafe(
       ...withDetectedSandbox(fastify, options),
       workspaceDir: options.workspaceDir ?? process.cwd(),
     });
+
+  // P0-5: production without a token mounts nothing.
+  if (!oumvDeploymentAllowed(options.authToken ?? runtime.authToken ?? '')) {
+    return {
+      runtime,
+      attachWebSocket: () => ({ close: async () => {} }),
+      dispose: async () => {
+        await runtime.dispose();
+      },
+    };
+  }
 
   const eventsPath = runtime.transportPath.replace(/\/rpc$/, '/events');
   fastify.addHook('onRoute', (route) => {

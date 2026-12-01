@@ -2,7 +2,7 @@ import type { Server as HttpServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { OumvRuntime } from '../runtime.js';
-import { isAuthorized, originPolicyFor } from './http.js';
+import { isAuthorized, isLoopbackRequest, originPolicyFor } from './http.js';
 import { bindWsSession } from './ws-core.js';
 
 export interface WsOptions {
@@ -40,6 +40,11 @@ export function attachWebSocket(server: HttpServer, options: WsOptions): WsAttac
     }
     if (!isAuthorized(req, token, Boolean(options.requireAuth))) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    if (!token && !isLoopbackRequest(req)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
       socket.destroy();
       return;
     }

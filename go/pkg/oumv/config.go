@@ -29,6 +29,17 @@ func DetectEnvironment() Environment {
 		raw = os.Getenv("GO_ENV")
 	}
 
+	// `tokensafe run-backend` (and the Python autoload wrapper) set this marker on
+	// the process it launches; it is the launcher's declaration that this is a
+	// local dev server. Only an unset tier is affected — an explicit production
+	// value always wins, and a remote deployment cannot set our environment.
+	if strings.TrimSpace(raw) == "" {
+		switch strings.ToLower(strings.TrimSpace(os.Getenv("TOKENSAFE_OUMV_AUTOMOUNT"))) {
+		case "1", "true", "yes", "on":
+			return EnvDevelopment
+		}
+	}
+
 	normalized := strings.ToLower(strings.TrimSpace(raw))
 	switch normalized {
 	case "development", "dev", "local":
@@ -91,6 +102,12 @@ type RuntimeConfig struct {
 	// BuildCommand is the §14.3 default build/test command (shell-split, run in
 	// the workspace root). Empty = oumv/build answers `skipped` with a reason.
 	BuildCommand string `json:"buildCommand,omitempty"`
+	// BuildAllowlist holds the only client-supplied `oumv/build` commands this
+	// runtime will execute (§14.3). A command not on the list is refused with
+	// -32003; the configured BuildCommand itself is host-owned and always runs.
+	// Sources: this field, TOKENSAFE_OUMV_BUILD_ALLOWLIST, and
+	// <workspace>/.tokensafe/oumv.json {"build":{"allowlist":[...]}}.
+	BuildAllowlist []string `json:"buildAllowlist,omitempty"`
 	// Permissions is the §14.2 workspace-policy layer (nil = everything allowed).
 	Permissions *PermissionsConfig `json:"permissions,omitempty"`
 }
@@ -311,6 +328,20 @@ func ResolveRuntimeConfig(base *RuntimeConfig) (RuntimeConfig, error) {
 		return cfg, err
 	}
 
+	// A production/staging tier never exposes an unauthenticated OUMV surface,
+	// even when a stray AutoMount or TOKENSAFE_OUMV_ENABLED=true asks for it:
+	// the session token is the only credential that makes a non-development
+	// deployment safe to mount (spec §12).
+	if (cfg.Environment == EnvProduction || cfg.Environment == EnvStaging) &&
+		strings.TrimSpace(cfg.Security.AuthToken) == "" {
+		cfg.Enabled = false
+		cfg.Transport.Enabled = false
+		cfg.Capabilities = CapabilitiesConfig{}
+	}
+
+	// §14.3: the client-supplied build command must be explicitly allowlisted.
+	cfg.BuildAllowlist = append(cfg.BuildAllowlist, envList("TOKENSAFE_OUMV_BUILD_ALLOWLIST")...)
+
 	return cfg, nil
 }
 
@@ -395,6 +426,10 @@ func DefaultDevelopmentRuntimeConfig() *RuntimeConfig {
 		cfg.Capabilities.Mutate = false
 		cfg.Capabilities.Verify = false
 	}
+	// §14.3: this config bypasses ResolveRuntimeConfig, so the build allowlist
+	// environment is applied here too (AutoMount resolves it, but callers that
+	// build the config themselves must get the same policy).
+	cfg.BuildAllowlist = append(cfg.BuildAllowlist, envList("TOKENSAFE_OUMV_BUILD_ALLOWLIST")...)
 	return cfg
 }
 

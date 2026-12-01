@@ -1336,6 +1336,9 @@ func (r *Runtime) applyEditBatch(ctx context.Context, params *protocol.ApplyEdit
 		if mode == "" {
 			mode = "replace"
 		}
+		if modeErr := requireModeForScopedFields(item.Mode, item.Symbol, item.RenameTo, len(item.Hunks)); modeErr != nil {
+			return nil, annotate(modeErr)
+		}
 		switch mode {
 		case "replace", "create", "patch":
 		default:
@@ -1557,6 +1560,39 @@ func isPackageClauseError(err error) bool {
 	return strings.Contains(err.Error(), "expected 'package'")
 }
 
+// requireModeForScopedFields enforces §4.3: `mode` is mandatory whenever
+// `symbol`, `hunks` or `renameTo` is present. Without it the request defaults to
+// replace, which ignores the field and writes `replacement` as the WHOLE file —
+// a symbol edit used to truncate every other declaration in the target.
+func requireModeForScopedFields(mode, symbol, renameTo string, hunks int) *protocol.OumvError {
+	trimmed := strings.ToLower(strings.TrimSpace(mode))
+	if trimmed != "" && trimmed != "replace" {
+		return nil
+	}
+	fields := []struct {
+		name    string
+		mode    string
+		reason  string
+		present bool
+	}{
+		{"symbol", "symbol", "mode_required_with_symbol", strings.TrimSpace(symbol) != ""},
+		{"hunks", "patch", "mode_required_with_hunks", hunks > 0},
+		{"renameTo", "rename", "mode_required_with_rename_to", strings.TrimSpace(renameTo) != ""},
+	}
+	for _, field := range fields {
+		if !field.present {
+			continue
+		}
+		return &protocol.OumvError{
+			Code: protocol.ErrInvalidParams,
+			Message: "INVALID_PARAMS: mode is required when " + field.name + " is present; send mode='" +
+				field.mode + "' (replace would ignore the field and overwrite the whole file)",
+			Data: map[string]interface{}{"reason": field.reason},
+		}
+	}
+	return nil
+}
+
 func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParams) (*protocol.ApplyEditResult, *protocol.OumvError) {
 	if !r.config.Capabilities.Mutate {
 		return nil, protocol.NewPermissionDeniedError("mutate capability is disabled by policy")
@@ -1570,6 +1606,9 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 	mode := strings.ToLower(strings.TrimSpace(params.Mode))
 	if mode == "" {
 		mode = "replace"
+	}
+	if modeErr := requireModeForScopedFields(params.Mode, params.Symbol, params.RenameTo, len(params.Hunks)); modeErr != nil {
+		return nil, modeErr
 	}
 	switch mode {
 	case "replace", "create", "symbol", "delete", "rename", "patch":

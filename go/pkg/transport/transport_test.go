@@ -25,8 +25,8 @@ func setupTestDispatcher() *transport.Dispatcher {
 		Version: "1.0.0",
 		Handler: mux,
 		Runtime: &oumv.RuntimeConfig{
-			Enabled:      true,
-			Environment:  oumv.EnvDevelopment,
+			Enabled:     true,
+			Environment: oumv.EnvDevelopment,
 			Capabilities: oumv.CapabilitiesConfig{
 				Observe:    true,
 				Understand: true,
@@ -97,6 +97,7 @@ func TestHTTPHandler(t *testing.T) {
 
 	body := []byte(`{"jsonrpc":"2.0","id":42,"method":"oumv/handshake"}`)
 	req := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:12345"
 	req.Header.Set("Content-Type", "application/json")
 	req.Host = "localhost:8080" // the DNS-rebinding guard requires a loopback Host
 	rec := httptest.NewRecorder()
@@ -135,5 +136,41 @@ func TestStdioServer(t *testing.T) {
 
 	if resp.Error != nil {
 		t.Fatalf("stdio request failed: %v", resp.Error)
+	}
+}
+
+// TestTokenlessNonLoopbackPeerIsRefused pins the §12 network-peer rule: the Host
+// header is spoofable behind a reverse proxy, so without a token the transport
+// must refuse a non-loopback TCP peer — and a configured token lifts that limit.
+func TestTokenlessNonLoopbackPeerIsRefused(t *testing.T) {
+	body := []byte(`{"jsonrpc":"2.0","id":1,"method":"oumv/handshake","params":{}}`)
+	post := func(handler http.Handler, remote, host, token string) int {
+		req := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(body))
+		req.RemoteAddr = remote
+		req.Host = host
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("X-OUMV-Session-Token", token)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	open := transport.NewHTTPHandler(setupTestDispatcher(), transport.HTTPOptions{})
+	if got := post(open, "203.0.113.9:4444", "127.0.0.1:8080", ""); got != http.StatusForbidden {
+		t.Fatalf("tokenless non-loopback peer: status = %d, want 403", got)
+	}
+	if got := post(open, "127.0.0.1:4444", "127.0.0.1:8080", ""); got != http.StatusOK {
+		t.Fatalf("tokenless loopback peer: status = %d, want 200", got)
+	}
+
+	// A token authenticates the remote peer; without it the same request is 401.
+	authed := transport.NewHTTPHandler(setupTestDispatcher(), transport.HTTPOptions{AuthToken: "secret"})
+	if got := post(authed, "203.0.113.9:4444", "127.0.0.1:8080", ""); got != http.StatusUnauthorized {
+		t.Fatalf("remote peer without token: status = %d, want 401", got)
+	}
+	if got := post(authed, "203.0.113.9:4444", "127.0.0.1:8080", "secret"); got != http.StatusOK {
+		t.Fatalf("remote peer with token: status = %d, want 200", got)
 	}
 }

@@ -174,6 +174,14 @@ public sealed class OumvOptions
     public string? BuildCommand { get; set; }
 
     /// <summary>
+    /// §14.3 commands a client may request through <c>params.command</c>. The host's
+    /// own <see cref="BuildCommand"/> always runs; anything the client names must be
+    /// listed here (or in TOKENSAFE_OUMV_BUILD_ALLOWLIST / .tokensafe/oumv.json
+    /// build.allowlist), otherwise it is refused with -32003.
+    /// </summary>
+    public IList<string> BuildAllowlist { get; set; } = new List<string>();
+
+    /// <summary>
     /// Set false to mount the transports but refuse mutations. Since revision v1.11
     /// this is the legacy spelling of <see cref="ReadOnly"/>: the mutating methods are
     /// not registered at all, so they answer -32601 instead of a policy refusal.

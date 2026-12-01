@@ -48,6 +48,9 @@ func TestSSEDisconnectsASlowConsumer(t *testing.T) {
 	})
 	writer := &slowWriter{header: http.Header{}, block: make(chan struct{})}
 	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "/__oumv/events", nil)
+	if err == nil {
+		request.RemoteAddr = "127.0.0.1:12345"
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

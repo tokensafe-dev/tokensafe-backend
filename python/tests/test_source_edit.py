@@ -144,6 +144,53 @@ async def test_missing_expected_version_returns_32011(occ_app):
 
 
 @pytest.mark.asyncio
+async def test_scoped_edit_without_mode_is_refused(occ_app):
+    """P0: mode defaulted to replace, so a symbol edit wrote the fragment as the file."""
+    app, root = occ_app
+    original = (root / "service.py").read_text(encoding="utf-8")
+    version = _sha256_of(root / "service.py")
+    for extra in ({}, {"mode": "replace"}):
+        body = await _rpc(app, "oumv/applyEdit", {
+            "path": "service.py",
+            "symbol": "compute",
+            "replacement": "def compute():\n    return 2\n",
+            "expectedVersion": version,
+            **extra,
+        })
+        err = body["error"]
+        assert err["code"] == -32602
+        assert err["data"]["reason"] == "mode_required_with_symbol"
+    # hunks and renameTo are ignored by replace for the same reason.
+    body = await _rpc(app, "oumv/applyEdit", {
+        "path": "service.py",
+        "hunks": [{"target": "return 1", "replacement": "return 2"}],
+        "expectedVersion": version,
+    })
+    assert body["error"]["data"]["reason"] == "mode_required_with_hunks"
+    body = await _rpc(app, "oumv/applyEdit", {
+        "path": "service.py",
+        "renameTo": "renamed.py",
+        "expectedVersion": version,
+    })
+    assert body["error"]["data"]["reason"] == "mode_required_with_rename_to"
+    assert (root / "service.py").read_text(encoding="utf-8") == original
+
+
+@pytest.mark.asyncio
+async def test_preview_scoped_edit_without_mode_is_refused(occ_app):
+    app, root = occ_app
+    body = await _rpc(app, "oumv/previewEdit", {
+        "path": "service.py",
+        "symbol": "compute",
+        "replacement": "def compute():\n    return 2\n",
+        "expectedVersion": _sha256_of(root / "service.py"),
+    })
+    err = body["error"]
+    assert err["code"] == -32602
+    assert err["data"]["reason"] == "mode_required_with_symbol"
+
+
+@pytest.mark.asyncio
 async def test_uncheckable_extension_reports_skipped(occ_app):
     app, root = occ_app
     body = await _rpc(app, "oumv/applyEdit", {
