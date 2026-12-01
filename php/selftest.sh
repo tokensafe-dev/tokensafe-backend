@@ -12,7 +12,10 @@
 #   3. Symfony #[Route] attribute discovery and L2/L3 resolution — selftest.php
 #      in scan mode;
 #   4. the HTTP binding (POST /__oumv/rpc, batch, OPTIONS, 405, 415, 401/200 with
-#      a token) through PHP's built-in server.
+#      a token) through PHP's built-in server;
+#   5. the cross-site guard: foreign / `null` Origin refused (POST + preflight),
+#      loopback and allowlisted origins reflected, DNS-rebound Host refused
+#      without a token and accepted with one.
 
 set -euo pipefail
 
@@ -68,7 +71,9 @@ PORT=$(( 18400 + (RANDOM % 400) ))
 TOKEN_PORT=$(( PORT + 1 ))
 BASE="http://127.0.0.1:${PORT}/__oumv/rpc"
 
-"$PHP" -S "127.0.0.1:${PORT}" "$ADAPTER" --root "$TMP/laravel" >"$TMP/http.log" 2>&1 &
+# The allowlists come from the environment here, which also proves the env path.
+OUMV_ALLOWED_ORIGINS="https://allowed.example.test" OUMV_ALLOWED_HOSTS="dev.example.test" \
+  "$PHP" -S "127.0.0.1:${PORT}" "$ADAPTER" --root "$TMP/laravel" >"$TMP/http.log" 2>&1 &
 SERVER_PIDS+=("$!")
 "$PHP" -S "127.0.0.1:${TOKEN_PORT}" "$ADAPTER" --root "$TMP/laravel" --token selftest-token >"$TMP/http-token.log" 2>&1 &
 SERVER_PIDS+=("$!")
@@ -125,6 +130,55 @@ http_check "token server accepts a bearer token" "200" \
      -H 'Authorization: Bearer selftest-token' -d "$RPC_BODY")"
 http_check "token server accepts X-OUMV-Session-Token" "200" \
   "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$TOKEN_BASE" -H 'Content-Type: application/json' \
+     -H 'X-OUMV-Session-Token: selftest-token' -d "$RPC_BODY")"
+
+# --- cross-site guard (Origin / Host / CORS) ---------------------------------
+status_of() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+acao_of() {
+  curl -s -o /dev/null -D - "$@" | tr -d '\r' \
+    | awk -F': ' 'tolower($1)=="access-control-allow-origin"{print $2}'
+}
+vary_of() {
+  curl -s -o /dev/null -D - "$@" | tr -d '\r' | awk -F': ' 'tolower($1)=="vary"{print $2}'
+}
+post_args=(-X POST "$BASE" -H 'Content-Type: application/json' -d "$RPC_BODY")
+preflight_args=(-X OPTIONS "$BASE" -H 'Access-Control-Request-Method: POST')
+
+http_check "foreign Origin POST is 403" "403" "$(status_of "${post_args[@]}" -H 'Origin: https://evil.example')"
+http_check "foreign Origin POST has no CORS header" "" "$(acao_of "${post_args[@]}" -H 'Origin: https://evil.example')"
+http_check "foreign Origin preflight is 403" "403" "$(status_of "${preflight_args[@]}" -H 'Origin: https://evil.example')"
+http_check "foreign Origin preflight has no CORS header" "" "$(acao_of "${preflight_args[@]}" -H 'Origin: https://evil.example')"
+http_check "foreign Origin refusal reason is origin_not_allowed" "origin_not_allowed" \
+  "$(curl -sS "${post_args[@]}" -H 'Origin: https://evil.example' \
+     | "$PHP" -r '$d=json_decode(stream_get_contents(STDIN),true); echo $d["error"]["data"]["reason"] ?? "missing";')"
+http_check "Origin: null is 403" "403" "$(status_of "${post_args[@]}" -H 'Origin: null')"
+http_check "Origin localhost.evil.example is 403" "403" "$(status_of "${post_args[@]}" -H 'Origin: http://localhost.evil.example')"
+for origin in "http://localhost:5173" "http://127.0.0.1:3000" "https://app.localhost" "http://[::1]:8080"; do
+  http_check "loopback Origin $origin POST is 200" "200" "$(status_of "${post_args[@]}" -H "Origin: $origin")"
+  http_check "loopback Origin $origin is reflected" "$origin" "$(acao_of "${post_args[@]}" -H "Origin: $origin")"
+done
+http_check "loopback Origin preflight is 204" "204" "$(status_of "${preflight_args[@]}" -H 'Origin: http://localhost:5173')"
+http_check "loopback preflight reflects the origin" "http://localhost:5173" \
+  "$(acao_of "${preflight_args[@]}" -H 'Origin: http://localhost:5173')"
+http_check "loopback preflight sends Vary: Origin" "Origin" "$(vary_of "${preflight_args[@]}" -H 'Origin: http://localhost:5173')"
+http_check "no-Origin POST is 200" "200" "$(status_of "${post_args[@]}")"
+http_check "no-Origin POST has no CORS header" "" "$(acao_of "${post_args[@]}")"
+http_check "allowlisted Origin (env) POST is 200" "200" "$(status_of "${post_args[@]}" -H 'Origin: https://allowed.example.test')"
+http_check "allowlisted Origin is reflected" "https://allowed.example.test" \
+  "$(acao_of "${post_args[@]}" -H 'Origin: https://allowed.example.test')"
+http_check "Host: evil.example without a token is 403" "403" "$(status_of "${post_args[@]}" -H 'Host: evil.example')"
+http_check "Host refusal reason is host_not_allowed" "host_not_allowed" \
+  "$(curl -sS "${post_args[@]}" -H 'Host: evil.example' \
+     | "$PHP" -r '$d=json_decode(stream_get_contents(STDIN),true); echo $d["error"]["data"]["reason"] ?? "missing";')"
+http_check "Host: evil.example on /__oumv/health is 403" "403" \
+  "$(status_of "http://127.0.0.1:${PORT}/__oumv/health" -H 'Host: evil.example')"
+http_check "allowlisted Host (env) is 200" "200" "$(status_of "${post_args[@]}" -H "Host: dev.example.test:${PORT}")"
+http_check "Host: localhost is 200" "200" "$(status_of "${post_args[@]}" -H "Host: localhost:${PORT}")"
+http_check "Host: evil.example with a token is 200" "200" \
+  "$(status_of -X POST "$TOKEN_BASE" -H 'Content-Type: application/json' -H 'Host: evil.example' \
+     -H 'X-OUMV-Session-Token: selftest-token' -d "$RPC_BODY")"
+http_check "foreign Origin is 403 even with a token" "403" \
+  "$(status_of -X POST "$TOKEN_BASE" -H 'Content-Type: application/json' -H 'Origin: https://evil.example' \
      -H 'X-OUMV-Session-Token: selftest-token' -d "$RPC_BODY")"
 
 if [ "$http_failures" -ne 0 ]; then

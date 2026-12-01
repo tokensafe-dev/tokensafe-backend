@@ -77,6 +77,14 @@ Edits are OCC-checked, syntax-checked before the first write, and keep a copy of
 previous bytes under `.tokensafe/backups/`. Set `EnableMutations = false` to mount a
 read-only adapter.
 
+Cross-site guard (RPC, `OPTIONS` preflight, SSE and WS): an `Origin` must be loopback
+(`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`; http/https, any port) or listed in
+`OumvOptions.AllowedOrigins` / `OUMV_ALLOWED_ORIGINS`; `Origin: null` is refused. Without
+`AuthToken` the `Host` name must be loopback or listed in `OumvOptions.AllowedHosts` /
+`OUMV_ALLOWED_HOSTS` (DNS rebinding guard). A refusal is `403` + `-32007`
+(`reason: origin_not_allowed` / `host_not_allowed`) with no CORS headers; an accepted
+origin is reflected in `Access-Control-Allow-Origin` with `Vary: Origin`, never `*`.
+
 ## Certification
 
 ```bash

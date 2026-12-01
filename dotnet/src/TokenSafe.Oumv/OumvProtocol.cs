@@ -137,6 +137,20 @@ public sealed class OumvOptions
     public string? AuthToken { get; set; }
 
     /// <summary>
+    /// Browser origins accepted besides loopback (exact match), merged with the
+    /// comma-separated <c>OUMV_ALLOWED_ORIGINS</c> environment variable. Any other
+    /// <c>Origin</c> (and the literal <c>null</c>) is refused with 403 on every binding.
+    /// </summary>
+    public IList<string> AllowedOrigins { get; set; } = new List<string>();
+
+    /// <summary>
+    /// <c>Host</c> names a tokenless runtime answers besides loopback (DNS rebinding
+    /// guard), merged with the comma-separated <c>OUMV_ALLOWED_HOSTS</c> environment
+    /// variable. Ignored when <see cref="AuthToken"/> is set.
+    /// </summary>
+    public IList<string> AllowedHosts { get; set; } = new List<string>();
+
+    /// <summary>
     /// §14.3 default build/test command (run in the workspace root). Empty keeps
     /// `oumv/build` an honest `skipped` with a reason instead of a guessed verdict.
     /// </summary>

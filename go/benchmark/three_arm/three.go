@@ -201,6 +201,7 @@ func runOUMVArm(app *tokensafe_go.TokenSafeApp) ([]Turn, float64, error) {
 		start := time.Now()
 		req := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(reqBody))
 		req.Header.Set("Content-Type", "application/json")
+		req.Host = "127.0.0.1" // in-process call; the DNS-rebinding guard requires a loopback Host
 		rec := httptest.NewRecorder()
 		app.ServeHTTP(rec, req)
 		elapsed := float64(time.Since(start).Microseconds()) / 1000.0

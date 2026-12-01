@@ -131,11 +131,190 @@ public final class Selftest {
             }
         }
 
+        // HTTP binding: Origin allowlist, DNS-rebinding Host guard and reflected CORS.
+        runHttpCrossSite(adapter, root);
+
         System.out.println();
         System.out.println(failures == 0
                 ? "selftest PASSED (" + checks + " checks)"
                 : "selftest FAILED (" + failures + " of " + checks + " checks failed)");
         System.exit(failures == 0 ? 0 : 1);
+    }
+
+    static final String ALLOWED_ORIGIN = "https://allowed.example.test";
+    static final String SELFTEST_TOKEN = "selftest-token";
+    static final String HANDSHAKE_BODY =
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"oumv/handshake\",\"params\":{\"protocolVersion\":\"1.8.0\"}}";
+
+    /** One raw HTTP/1.1 exchange (status, lower-cased headers, body). */
+    record HttpReply(int status, Map<String, String> headers, String body) {
+        String header(String name) {
+            return headers.get(name.toLowerCase(java.util.Locale.ROOT));
+        }
+    }
+
+    /**
+     * Raw socket client: java.net.http refuses to set {@code Host}, and the DNS
+     * rebinding case needs exactly that header.
+     */
+    static HttpReply rawHttp(int port, String method, String path, String host, String origin,
+                             String token, String body) throws IOException {
+        try (java.net.Socket socket = new java.net.Socket("127.0.0.1", port)) {
+            socket.setSoTimeout(30_000);
+            byte[] payload = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
+            StringBuilder request = new StringBuilder();
+            request.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
+            request.append("Host: ").append(host).append("\r\n");
+            if (origin != null) {
+                request.append("Origin: ").append(origin).append("\r\n");
+            }
+            if (token != null) {
+                request.append("X-OUMV-Session-Token: ").append(token).append("\r\n");
+            }
+            if ("OPTIONS".equals(method)) {
+                request.append("Access-Control-Request-Method: POST\r\n");
+                request.append("Access-Control-Request-Headers: content-type\r\n");
+            }
+            if (body != null) {
+                request.append("Content-Type: application/json\r\n");
+            }
+            request.append("Content-Length: ").append(payload.length).append("\r\n");
+            request.append("Connection: close\r\n\r\n");
+            java.io.OutputStream out = socket.getOutputStream();
+            out.write(request.toString().getBytes(StandardCharsets.UTF_8));
+            out.write(payload);
+            out.flush();
+            String raw = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            int split = raw.indexOf("\r\n\r\n");
+            String head = split < 0 ? raw : raw.substring(0, split);
+            String rest = split < 0 ? "" : raw.substring(split + 4);
+            String[] lines = head.split("\r\n");
+            int status = Integer.parseInt(lines[0].split(" ")[1]);
+            Map<String, String> headers = new java.util.HashMap<>();
+            for (int i = 1; i < lines.length; i++) {
+                int colon = lines[i].indexOf(':');
+                if (colon > 0) {
+                    String key = lines[i].substring(0, colon).trim().toLowerCase(java.util.Locale.ROOT);
+                    String value = lines[i].substring(colon + 1).trim();
+                    headers.merge(key, value, (a, b) -> a + ", " + b);
+                }
+            }
+            return new HttpReply(status, headers, rest);
+        }
+    }
+
+    static int freePort() throws IOException {
+        try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
+            return socket.getLocalPort();
+        }
+    }
+
+    static Process startHttp(Path adapter, Path root, int port, String... extra) throws Exception {
+        List<String> argv = new java.util.ArrayList<>(List.of("java", adapter.toString(),
+                "--root", root.toString(), "--port", String.valueOf(port), "--no-descriptor"));
+        argv.addAll(List.of(extra));
+        ProcessBuilder builder = new ProcessBuilder(argv);
+        builder.environment().remove("OUMV_ALLOWED_ORIGINS");
+        builder.environment().remove("OUMV_ALLOWED_HOSTS");
+        builder.redirectErrorStream(true);
+        builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+        Process process = builder.start();
+        long deadline = System.currentTimeMillis() + 60_000;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                if (rawHttp(port, "GET", "/__oumv/health", "127.0.0.1:" + port, null, null, null).status() == 200) {
+                    return process;
+                }
+            } catch (IOException notYet) {
+                // the single-file launcher is still compiling
+            }
+            if (!process.isAlive()) {
+                break;
+            }
+            Thread.sleep(200);
+        }
+        process.destroyForcibly();
+        throw new IllegalStateException("HTTP sidecar on port " + port + " did not start");
+    }
+
+    static void runHttpCrossSite(Path adapter, Path root) throws Exception {
+        System.out.println();
+        System.out.println("---- HTTP cross-site guard (Origin / Host / CORS)");
+        int port = freePort();
+        Process open = startHttp(adapter, root, port,
+                "--allowed-origins", ALLOWED_ORIGIN, "--allowed-hosts", "dev.example.test");
+        try {
+            String host = "127.0.0.1:" + port;
+            String rpc = "/__oumv/rpc";
+
+            HttpReply foreign = rawHttp(port, "POST", rpc, host, "https://evil.example", null, HANDSHAKE_BODY);
+            checkEquals(foreign.status(), 403, "foreign Origin POST is 403");
+            checkEquals(foreign.header("Access-Control-Allow-Origin"), null, "foreign Origin POST carries no CORS header");
+            check(foreign.body().contains("origin_not_allowed"), "foreign Origin refusal reason is origin_not_allowed");
+
+            HttpReply foreignPreflight = rawHttp(port, "OPTIONS", rpc, host, "https://evil.example", null, null);
+            checkEquals(foreignPreflight.status(), 403, "foreign Origin preflight is 403");
+            checkEquals(foreignPreflight.header("Access-Control-Allow-Origin"), null,
+                    "foreign Origin preflight carries no CORS header");
+
+            HttpReply nullOrigin = rawHttp(port, "POST", rpc, host, "null", null, HANDSHAKE_BODY);
+            checkEquals(nullOrigin.status(), 403, "Origin: null is 403");
+
+            HttpReply lookalike = rawHttp(port, "POST", rpc, host, "http://localhost.evil.example", null, HANDSHAKE_BODY);
+            checkEquals(lookalike.status(), 403, "Origin localhost.evil.example is 403");
+
+            for (String origin : List.of("http://localhost:5173", "http://127.0.0.1:3000",
+                    "https://app.localhost", "http://[::1]:8080")) {
+                HttpReply loop = rawHttp(port, "POST", rpc, host, origin, null, HANDSHAKE_BODY);
+                checkEquals(loop.status(), 200, "loopback Origin " + origin + " POST is 200");
+                checkEquals(loop.header("Access-Control-Allow-Origin"), origin, "loopback Origin " + origin + " is reflected");
+            }
+            HttpReply loopPreflight = rawHttp(port, "OPTIONS", rpc, host, "http://localhost:5173", null, null);
+            checkEquals(loopPreflight.status(), 204, "loopback Origin preflight is 204");
+            checkEquals(loopPreflight.header("Access-Control-Allow-Origin"), "http://localhost:5173",
+                    "loopback preflight reflects the origin");
+            checkEquals(loopPreflight.header("Vary"), "Origin", "loopback preflight sends Vary: Origin");
+
+            HttpReply noOrigin = rawHttp(port, "POST", rpc, host, null, null, HANDSHAKE_BODY);
+            checkEquals(noOrigin.status(), 200, "no-Origin POST is 200");
+            checkEquals(noOrigin.header("Access-Control-Allow-Origin"), null, "no-Origin POST has no CORS header");
+
+            HttpReply allowed = rawHttp(port, "POST", rpc, host, ALLOWED_ORIGIN, null, HANDSHAKE_BODY);
+            checkEquals(allowed.status(), 200, "allowlisted Origin POST is 200");
+            checkEquals(allowed.header("Access-Control-Allow-Origin"), ALLOWED_ORIGIN, "allowlisted Origin is reflected");
+            HttpReply allowedPreflight = rawHttp(port, "OPTIONS", rpc, host, ALLOWED_ORIGIN, null, null);
+            checkEquals(allowedPreflight.status(), 204, "allowlisted Origin preflight is 204");
+
+            HttpReply rebound = rawHttp(port, "POST", rpc, "evil.example", null, null, HANDSHAKE_BODY);
+            checkEquals(rebound.status(), 403, "Host: evil.example without a token is 403");
+            check(rebound.body().contains("host_not_allowed"), "Host refusal reason is host_not_allowed");
+            HttpReply reboundHealth = rawHttp(port, "GET", "/__oumv/health", "evil.example", null, null, null);
+            checkEquals(reboundHealth.status(), 403, "Host: evil.example on /__oumv/health is 403");
+            HttpReply allowedHost = rawHttp(port, "POST", rpc, "dev.example.test:" + port, null, null, HANDSHAKE_BODY);
+            checkEquals(allowedHost.status(), 200, "allowlisted Host is 200");
+            HttpReply localhostHost = rawHttp(port, "POST", rpc, "localhost:" + port, null, null, HANDSHAKE_BODY);
+            checkEquals(localhostHost.status(), 200, "Host: localhost is 200");
+        } finally {
+            open.destroy();
+            open.waitFor();
+        }
+
+        int tokenPort = freePort();
+        Process guarded = startHttp(adapter, root, tokenPort, "--token", SELFTEST_TOKEN);
+        try {
+            HttpReply withToken = rawHttp(tokenPort, "POST", "/__oumv/rpc", "evil.example", null,
+                    SELFTEST_TOKEN, HANDSHAKE_BODY);
+            checkEquals(withToken.status(), 200, "Host: evil.example with a token is 200");
+            HttpReply missingToken = rawHttp(tokenPort, "POST", "/__oumv/rpc", "evil.example", null,
+                    null, HANDSHAKE_BODY);
+            checkEquals(missingToken.status(), 401, "token sidecar still answers 401 without the token");
+            HttpReply foreignWithToken = rawHttp(tokenPort, "POST", "/__oumv/rpc", "127.0.0.1:" + tokenPort,
+                    "https://evil.example", SELFTEST_TOKEN, HANDSHAKE_BODY);
+            checkEquals(foreignWithToken.status(), 403, "foreign Origin is 403 even with a token");
+        } finally {
+            guarded.destroy();
+            guarded.waitFor();
+        }
     }
 
     static void run(Client client, Path root) throws Exception {
@@ -161,11 +340,15 @@ public final class Selftest {
         check("json".equals(l0.get("format")), "observe L0 format is json");
         checkEquals(deep(l0, "data", "framework"), "spring", "observe L0 framework=spring");
         int activeRoutes = ((Number) deep(l0, "data", "activeRoutes")).intValue();
-        checkEquals(activeRoutes, 17, "observe L0 activeRoutes is the scanned route count (17)");
+        // 18 = 17 application routes + POST /__oumv_sandbox_probe (SandboxProbeController,
+        // added to the fixture for the verify-sandbox-rolls-back certification case).
+        checkEquals(activeRoutes, 18, "observe L0 activeRoutes is the scanned route count (18)");
 
         Map<String, Object> l1 = result(client.call("oumv/observe", OumvSpring.map("level", "L1")), "observe L1");
         Object routes = deep(l1, "data", "routes");
-        check(routes instanceof List && ((List<?>) routes).size() == 17, "observe L1 returns 17 routes");
+        check(routes instanceof List && ((List<?>) routes).size() == 18, "observe L1 returns 18 routes");
+        check(hasRoute((List<?>) routes, "POST", "/__oumv_sandbox_probe", "SandboxProbeController#probe"),
+                "observe L1 lists the sandbox probe route POST /__oumv_sandbox_probe");
         check(routes instanceof List && ((List<?>) routes).size() == ((List<?>) deep(l1, "data", "endpoints")).size(),
                 "observe L1 routes and endpoints arrays agree");
         check(hasRoute((List<?>) routes, "GET", "/api/products/{id}", "ProductController#get"),

@@ -109,6 +109,10 @@ export interface OumvRuntimeOptions {
   buildCommand?: string;
   /** §14.2 workspace policy: `query: false` turns oumv/query into -32007 (reason query_disabled). */
   permissions?: { query?: boolean };
+  /** Browser origins accepted besides loopback (exact match; also `OUMV_ALLOWED_ORIGINS`). */
+  allowedOrigins?: string[];
+  /** Host names accepted besides loopback when no token is set (also `OUMV_ALLOWED_HOSTS`). */
+  allowedHosts?: string[];
 }
 
 export interface VerifyScope {
@@ -188,6 +192,9 @@ export class OumvRuntime {
   readonly maxBodyBytes: number;
   readonly sessions: SessionRegistry;
   authToken: string;
+  /** Cross-site guard allowlists every binding merges with its own options and env. */
+  readonly allowedOrigins: string[];
+  readonly allowedHosts: string[];
 
   private readonly routes = new Map<string, RouteInfo>();
   private readonly traces: TraceEntry[] = [];
@@ -225,6 +232,8 @@ export class OumvRuntime {
     this.transportPath = options.transportPath || '/__oumv/rpc';
     this.maxBodyBytes = options.maxBodyBytes ?? 8 * 1024 * 1024;
     this.authToken = options.authToken || process.env.TOKENSAFE_OUMV_AUTH_TOKEN || '';
+    this.allowedOrigins = [...(options.allowedOrigins ?? [])];
+    this.allowedHosts = [...(options.allowedHosts ?? [])];
     this.sandbox = options.sandbox;
     // §14.3 configured build command; a params.command override is honoured per call.
     this.buildCommand = options.buildCommand;

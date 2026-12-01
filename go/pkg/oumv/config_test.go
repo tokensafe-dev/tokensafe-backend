@@ -14,6 +14,7 @@ func resetEnv(t *testing.T) {
 		"TOKENSAFE_OUMV_ENABLED", "TOKENSAFE_OUMV_TRANSPORT_ENABLED",
 		"TOKENSAFE_OUMV_HOST", "TOKENSAFE_OUMV_PORT", "TOKENSAFE_OUMV_PATH",
 		"TOKENSAFE_OUMV_AUTH_TOKEN", "TOKENSAFE_OUMV_ALLOWED_ORIGINS",
+		"TOKENSAFE_OUMV_ALLOWED_HOSTS", "OUMV_ALLOWED_ORIGINS", "OUMV_ALLOWED_HOSTS",
 		"TOKENSAFE_OUMV_OBSERVE", "TOKENSAFE_OUMV_UNDERSTAND",
 		"TOKENSAFE_OUMV_MUTATE", "TOKENSAFE_OUMV_VERIFY",
 	}
@@ -179,5 +180,23 @@ func TestSecurityValidationFailClosed(t *testing.T) {
 	}
 	if !cfgProd.Capabilities.Mutate {
 		t.Fatal("expected mutate capability to be enabled")
+	}
+}
+
+func TestAllowedOriginsAndHostsFromEnv(t *testing.T) {
+	resetEnv(t)
+	defer resetEnv(t)
+	_ = os.Setenv("APP_ENV", "development")
+	_ = os.Setenv("OUMV_ALLOWED_ORIGINS", "https://ide.example.com, https://b.example.com")
+	_ = os.Setenv("OUMV_ALLOWED_HOSTS", "devbox.lan,")
+	cfg, err := oumv.ResolveRuntimeConfig(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Security.AllowedOrigins) != 2 || cfg.Security.AllowedOrigins[1] != "https://b.example.com" {
+		t.Fatalf("AllowedOrigins = %v", cfg.Security.AllowedOrigins)
+	}
+	if len(cfg.Security.AllowedHosts) != 1 || cfg.Security.AllowedHosts[0] != "devbox.lan" {
+		t.Fatalf("AllowedHosts = %v", cfg.Security.AllowedHosts)
 	}
 }

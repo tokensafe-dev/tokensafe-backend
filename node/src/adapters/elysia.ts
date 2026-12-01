@@ -57,6 +57,8 @@ export function createElysiaPlugin(options: ElysiaAdapterOptions = {}): ElysiaAd
     runtime,
     authToken: options.authToken,
     maxBodyBytes: options.maxBodyBytes,
+    allowedOrigins: options.allowedOrigins,
+    allowedHosts: options.allowedHosts,
   });
 
   // One binding per socket: the session/broadcast contract is shared with the Node
@@ -72,11 +74,16 @@ export function createElysiaPlugin(options: ElysiaAdapterOptions = {}): ElysiaAd
   };
 
   const plugin = new Elysia({ name: 'tokensafe-oumv' })
-    .options(rpcPath, () => handlers.OPTIONS())
+    .options(rpcPath, ({ request }) => handlers.OPTIONS(request))
     .post(rpcPath, ({ request }) => handlers.POST(request))
     .get(eventsPath, ({ request }) => handlers.GET(request))
     .ws(rpcPath, {
       beforeHandle({ request, set }) {
+        // WebSocket has no CORS: refuse a foreign Origin / rebinding Host before the upgrade.
+        if (!handlers.checkOrigin(request).ok) {
+          set.status = 403;
+          return { error: 'PERMISSION_DENIED: request Origin or Host is not allowed' };
+        }
         // §12: a configured token is required on the upgrade too, before the socket opens.
         if (token && !isAuthorizedFetchRequest(request, token)) {
           set.status = 401;

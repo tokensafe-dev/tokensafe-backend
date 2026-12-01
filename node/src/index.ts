@@ -28,6 +28,8 @@ export type { FetchHandlerOptions, FetchHandlers } from './transport/fetch.js';
 export { bindWsSession } from './transport/ws-core.js';
 export type { WsSessionBinding } from './transport/ws-core.js';
 export { createSseHandler } from './transport/sse.js';
+export { createOriginPolicy, isLoopbackHostname, corsHeadersFor } from './transport/origin.js';
+export type { OriginPolicy, OriginPolicyOptions, OriginVerdict } from './transport/origin.js';
 export { attachWebSocket } from './transport/ws.js';
 export { attachStdio } from './transport/stdio.js';
 export type { StdioAttachment, StdioOptions } from './transport/stdio.js';

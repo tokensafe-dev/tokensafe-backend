@@ -31,6 +31,7 @@ func cleanEnv(t *testing.T) {
 func rpcPost(body []byte) *http.Request {
 	req := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	req.Host = "127.0.0.1:8080" // the DNS-rebinding guard requires a loopback Host
 	return req
 }
 

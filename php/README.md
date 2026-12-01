@@ -104,14 +104,23 @@ from the docroot.
 | `--root <dir>` | workspace to scan (default: current directory) |
 | `--stdio` | serve newline-delimited JSON-RPC on stdin/stdout |
 | `--token <token>` | require `X-OUMV-Session-Token` or `Authorization: Bearer` |
+| `--allowed-origins <list>` | comma-separated browser origins accepted besides loopback, exact match |
+| `--allowed-hosts <list>` | comma-separated `Host` names a tokenless sidecar answers besides loopback |
 | `--verify-cmd <cmd>` | command run by `oumv/verify`; placeholders `{file}` `{rel}` `{path}` `{root}` `{target}` (default: `<php binary> -l {file}`) |
 | `--read-only` | refuse `oumv/applyEdit` with `-32007` |
 | `--register` | write the spec §9.2 registry on handshake (HTTP mode) |
 | `--print-descriptor` | print the discovery descriptor and exit |
 | `--verbose`, `--help` | diagnostics / usage |
 
-Env overrides for HTTP mode: `OUMV_ROOT`, `OUMV_TOKEN`, `OUMV_VERIFY_CMD`,
-`OUMV_READ_ONLY=1`, `OUMV_REGISTER=1`.
+Env overrides for HTTP mode: `OUMV_ROOT`, `OUMV_TOKEN`, `OUMV_ALLOWED_ORIGINS`,
+`OUMV_ALLOWED_HOSTS`, `OUMV_VERIFY_CMD`, `OUMV_READ_ONLY=1`, `OUMV_REGISTER=1`.
+
+Cross-site guard (every HTTP endpoint, `OPTIONS` included): an `Origin` must be loopback
+(`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`; http/https, any port) or listed in
+`--allowed-origins`; `Origin: null` is refused. Without a token the `Host` name must be
+loopback or listed in `--allowed-hosts` (DNS rebinding guard). A refusal is `403` with
+`-32007` (`reason: origin_not_allowed` / `host_not_allowed`) and no CORS headers; an
+accepted origin is reflected in `Access-Control-Allow-Origin` with `Vary: Origin`, never `*`.
 
 ## What is scanned
 

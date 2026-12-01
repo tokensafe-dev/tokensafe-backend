@@ -98,6 +98,7 @@ func Mount(r *gin.Engine, rt *oumv.Runtime, opts ...Options) {
 		AuthToken:              rt.Config().Security.AuthToken,
 		AuthenticationRequired: rt.Config().Security.AuthenticationRequired,
 		AllowedOrigins:         rt.Config().Security.AllowedOrigins,
+		AllowedHosts:           rt.Config().Security.AllowedHosts,
 		Disabled:               false,
 	}
 	handler := transport.NewHTTPHandler(dispatcher, httpOpts)
@@ -106,8 +107,8 @@ func Mount(r *gin.Engine, rt *oumv.Runtime, opts ...Options) {
 	eventsPath := strings.TrimSuffix(rpcPath, "/rpc") + "/events"
 	// §12: one authorizer for every binding, so SSE/WS cannot be the unguarded door.
 	authorizer := transport.NewAuthorizer(rt.Config().Security.AuthToken, rt.Config().Security.AuthenticationRequired)
-	r.GET(eventsPath, gin.WrapH(transport.NewSSEHandler(rt, transport.SSEOptions{Auth: authorizer})))
-	r.GET(rpcPath, gin.WrapH(transport.NewWSHandler(dispatcherForWS, rt, transport.WSOptions{Auth: authorizer})))
+	r.GET(eventsPath, gin.WrapH(transport.NewSSEHandler(rt, transport.SSEOptions{Auth: authorizer, Origin: httpOpts.OriginPolicy()})))
+	r.GET(rpcPath, gin.WrapH(transport.NewWSHandler(dispatcherForWS, rt, transport.WSOptions{Auth: authorizer, Origin: httpOpts.OriginPolicy()})))
 	// POST/OPTIONS only: GET on this path is the WebSocket upgrade.
 	r.POST(rpcPath, gin.WrapH(handler))
 	r.OPTIONS(rpcPath, gin.WrapH(handler))

@@ -74,7 +74,8 @@ def test_health_and_introspected_routes():
 
 def test_options_answers_cors_preflight():
     app = _app()
-    mount_tokensafe_starlette(app, auto_discover=False)
+    # A non-loopback browser origin must be allowlisted explicitly.
+    mount_tokensafe_starlette(app, auto_discover=False, allowed_origins=["https://app.example"])
 
     response = TestClient(app).options(
         "/__oumv/rpc", headers={"Origin": "https://app.example"}
@@ -84,6 +85,7 @@ def test_options_answers_cors_preflight():
     assert "POST" in response.headers["access-control-allow-methods"]
     assert "X-OUMV-Session-Token" in response.headers["access-control-allow-headers"]
     assert response.headers["access-control-allow-origin"] == "https://app.example"
+    assert response.headers["vary"] == "Origin"
 
 
 def test_websocket_route_is_not_registered_as_http():

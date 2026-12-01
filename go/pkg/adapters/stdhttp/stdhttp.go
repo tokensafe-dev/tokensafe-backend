@@ -97,6 +97,7 @@ func (m *ServeMux) Mount(rpcPath string) {
 		AuthToken:              m.runtime.Config().Security.AuthToken,
 		AuthenticationRequired: m.runtime.Config().Security.AuthenticationRequired,
 		AllowedOrigins:         m.runtime.Config().Security.AllowedOrigins,
+		AllowedHosts:           m.runtime.Config().Security.AllowedHosts,
 		Disabled:               false,
 	}
 	// POST/OPTIONS for JSON-RPC; GET on the same path is the WebSocket upgrade.
@@ -105,8 +106,8 @@ func (m *ServeMux) Mount(rpcPath string) {
 	eventsPath := strings.TrimSuffix(rpcPath, "/rpc") + "/events"
 	// §12: one authorizer for every binding, so SSE/WS cannot be the unguarded door.
 	authorizer := transport.NewAuthorizer(m.runtime.Config().Security.AuthToken, m.runtime.Config().Security.AuthenticationRequired)
-	m.ServeMux.Handle("GET "+eventsPath, transport.NewSSEHandler(m.runtime, transport.SSEOptions{Auth: authorizer}))
-	m.ServeMux.Handle("GET "+rpcPath, transport.NewWSHandler(transport.NewDispatcher(m.runtime), m.runtime, transport.WSOptions{Auth: authorizer}))
+	m.ServeMux.Handle("GET "+eventsPath, transport.NewSSEHandler(m.runtime, transport.SSEOptions{Auth: authorizer, Origin: httpOpts.OriginPolicy()}))
+	m.ServeMux.Handle("GET "+rpcPath, transport.NewWSHandler(transport.NewDispatcher(m.runtime), m.runtime, transport.WSOptions{Auth: authorizer, Origin: httpOpts.OriginPolicy()}))
 	// Wire the mux for in-memory oumv/verify (no extra configuration needed).
 	m.runtime.SetHandler(m)
 	// Advertise exactly the transports mounted above (spec §2.3/§2.4).

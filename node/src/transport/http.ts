@@ -2,12 +2,47 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ERROR_CODES } from '../errors.js';
 import type { OumvRuntime } from '../runtime.js';
 import { Dispatcher, dispatchAll, failure, parsePayload, validateParsed, type JsonRpcRequest } from './dispatcher.js';
+import { corsHeadersFor, createOriginPolicy, refusalMessage, type OriginPolicy } from './origin.js';
 
 export interface HttpHandlerOptions {
   runtime: OumvRuntime;
   authToken?: string;
   requireAuth?: boolean;
   maxBodyBytes?: number;
+  /** Origins accepted besides loopback (also `OUMV_ALLOWED_ORIGINS`). */
+  allowedOrigins?: string[];
+  /** Host names accepted besides loopback when no token is set (also `OUMV_ALLOWED_HOSTS`). */
+  allowedHosts?: string[];
+}
+
+/** Builds the shared origin/host policy for a Node binding from its options and runtime. */
+export function originPolicyFor(
+  runtime: OumvRuntime,
+  options: { allowedOrigins?: string[]; allowedHosts?: string[] },
+  token: string
+): OriginPolicy {
+  return createOriginPolicy({
+    allowedOrigins: [...(options.allowedOrigins ?? []), ...runtime.allowedOrigins],
+    allowedHosts: [...(options.allowedHosts ?? []), ...runtime.allowedHosts],
+    token,
+  });
+}
+
+/**
+ * Applies the origin/host policy to a Node request. A refused request is answered
+ * 403 with no CORS headers and `false` is returned; an accepted one gets the
+ * reflected CORS headers (only when it carried an Origin).
+ */
+export function guardOrigin(policy: OriginPolicy, req: IncomingMessage, res: ServerResponse): boolean {
+  const verdict = policy.check(req.headers.origin, req.headers.host);
+  if (!verdict.ok) {
+    res.statusCode = 403;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(failure(null, ERROR_CODES.PERMISSION_DENIED, refusalMessage(verdict))));
+    return false;
+  }
+  for (const [name, value] of Object.entries(corsHeadersFor(verdict))) res.setHeader(name, value);
+  return true;
 }
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1', 'localhost']);
@@ -36,15 +71,16 @@ export function createHttpHandler(options: HttpHandlerOptions) {
   const dispatcher = new Dispatcher(runtime);
   const token = options.authToken ?? runtime.authToken ?? '';
   const maxBodyBytes = options.maxBodyBytes ?? runtime.maxBodyBytes;
+  const policy = originPolicyFor(runtime, options, token);
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
     // Express strips the mount prefix from req.url; originalUrl keeps it.
     const pathname = String((req as any).originalUrl ?? req.url ?? '').split('?')[0];
     if (pathname !== runtime.transportPath) return false;
 
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-OUMV-Session-Token');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    // Cross-site guard first: a foreign Origin (or a rebinding Host) never reaches
+    // the preflight, the auth check or the dispatcher.
+    if (!guardOrigin(policy, req, res)) return true;
 
     if (req.method === 'OPTIONS') {
       res.statusCode = 204;

@@ -26,6 +26,10 @@ type SSEOptions struct {
 	// WriteTimeout bounds one write to a slow consumer (§2.3): a client that stops
 	// reading is disconnected instead of pinning the goroutine forever. Default 10s.
 	WriteTimeout time.Duration
+	// Origin is the shared cross-site guard (Origin + Host checks). The zero value
+	// is the safe default: loopback origins/hosts only. An enabled Auth marks the
+	// token as configured, which skips the Host check.
+	Origin OriginPolicy
 }
 
 // NewSSEHandler implements the optional SSE binding from spec §2.3:
@@ -42,6 +46,7 @@ func NewSSEHandler(stream EventStream, opts ...SSEOptions) http.Handler {
 	opt := SSEOptions{Heartbeat: 15 * time.Second, Poll: 300 * time.Millisecond, WriteTimeout: 10 * time.Second}
 	if len(opts) > 0 {
 		opt.Auth = opts[0].Auth
+		opt.Origin = opts[0].Origin
 		if opts[0].Heartbeat > 0 {
 			opt.Heartbeat = opts[0].Heartbeat
 		}
@@ -53,10 +58,23 @@ func NewSSEHandler(stream EventStream, opts ...SSEOptions) http.Handler {
 		}
 	}
 
+	policy := opt.Origin
+	if opt.Auth.Enabled() {
+		policy.TokenConfigured = true
+	}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "SSE requires GET", http.StatusMethodNotAllowed)
 			return
+		}
+		decision, ok := policy.Guard(w, r)
+		if !ok {
+			return
+		}
+		w.Header().Add("Vary", "Origin")
+		if decision.AllowOrigin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", decision.AllowOrigin)
 		}
 		if opt.Auth != nil && !opt.Auth.Authorized(r) {
 			opt.Auth.Refuse(w)

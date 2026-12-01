@@ -2,13 +2,15 @@ import type { Server as HttpServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { OumvRuntime } from '../runtime.js';
-import { isAuthorized } from './http.js';
+import { isAuthorized, originPolicyFor } from './http.js';
 import { bindWsSession } from './ws-core.js';
 
 export interface WsOptions {
   runtime: OumvRuntime;
   authToken?: string;
   requireAuth?: boolean;
+  allowedOrigins?: string[];
+  allowedHosts?: string[];
 }
 
 export interface WsAttachment {
@@ -24,10 +26,18 @@ export function attachWebSocket(server: HttpServer, options: WsOptions): WsAttac
   const runtime = options.runtime;
   const token = options.authToken ?? runtime.authToken ?? '';
   const wss = new WebSocketServer({ noServer: true });
+  const policy = originPolicyFor(runtime, options, token);
 
   const onUpgrade = (req: any, socket: Duplex, head: Buffer) => {
     const pathname = String(req.url || '').split('?')[0];
     if (pathname !== runtime.transportPath) return; // another listener may own it
+    // WebSocket has no CORS: the Origin/Host check is the only cross-site guard,
+    // so it runs before the 101 is ever written.
+    if (!policy.check(req.headers?.origin, req.headers?.host).ok) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
     if (!isAuthorized(req, token, Boolean(options.requireAuth))) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n');
       socket.destroy();

@@ -4285,6 +4285,141 @@ final class Adapter
 // Transports
 // ---------------------------------------------------------------------------
 
+/**
+ * Comma-separated allowlist (`--allowed-origins` / `OUMV_ALLOWED_ORIGINS`, ...).
+ *
+ * @return list<string>
+ */
+function oumv_cross_site_list(mixed $raw): array
+{
+    if (!is_string($raw) || $raw === '') {
+        return [];
+    }
+    $out = [];
+    foreach (explode(',', $raw) as $part) {
+        $entry = rtrim(trim($part), '/');
+        if ($entry !== '') {
+            $out[] = $entry;
+        }
+    }
+    return $out;
+}
+
+/** Loopback names: localhost, *.localhost, 127.0.0.0/8, ::1 (bracketed or not). */
+function oumv_is_loopback_name(string $host): bool
+{
+    $h = strtolower(trim($host));
+    if (str_starts_with($h, '[') && str_ends_with($h, ']')) {
+        $h = substr($h, 1, -1);
+    }
+    if ($h === 'localhost' || str_ends_with($h, '.localhost')) {
+        return true;
+    }
+    if ($h === '::1' || $h === '0:0:0:0:0:0:0:1' || $h === '::ffff:127.0.0.1') {
+        return true;
+    }
+    if (preg_match('/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/', $h, $m) !== 1) {
+        return false;
+    }
+    foreach ([1, 2, 3, 4] as $g) {
+        if ((int) $m[$g] > 255) {
+            return false;
+        }
+    }
+    return (int) $m[1] === 127;
+}
+
+/** The name part of a Host header: `[::1]:8080` -> `::1`, `a.test:80` -> `a.test`. */
+function oumv_host_header_name(string $hostHeader): string
+{
+    $h = trim($hostHeader);
+    if (str_starts_with($h, '[')) {
+        $close = strpos($h, ']');
+        return $close === false ? $h : substr($h, 1, $close - 1);
+    }
+    if (substr_count($h, ':') === 1) {
+        return substr($h, 0, (int) strpos($h, ':'));
+    }
+    return $h;
+}
+
+/** Host header (DNS rebinding guard): loopback, or listed in the host allowlist. */
+function oumv_host_header_allowed(string $hostHeader, array $options): bool
+{
+    $name = oumv_host_header_name($hostHeader);
+    if (oumv_is_loopback_name($name)) {
+        return true;
+    }
+    foreach (oumv_cross_site_list($options['allowedHosts'] ?? null) as $allowed) {
+        if (strcasecmp($allowed, trim($hostHeader)) === 0 || strcasecmp($allowed, $name) === 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Origin: exact allowlist match, or an http(s) origin whose host is loopback. `null` never. */
+function oumv_origin_allowed(string $origin, array $options): bool
+{
+    if ($origin === '' || strtolower($origin) === 'null') {
+        return false;
+    }
+    if (in_array($origin, oumv_cross_site_list($options['allowedOrigins'] ?? null), true)) {
+        return true;
+    }
+    if (preg_match('#^https?://[A-Za-z0-9.\-:\[\]]+$#i', $origin) !== 1) {
+        return false;
+    }
+    $parts = parse_url($origin);
+    if (!is_array($parts) || !isset($parts['host']) || isset($parts['user']) || isset($parts['pass'])
+        || isset($parts['path']) || isset($parts['query']) || isset($parts['fragment'])) {
+        return false;
+    }
+    return oumv_is_loopback_name((string) $parts['host']);
+}
+
+/**
+ * Cross-site guard shared by every HTTP endpoint (preflight included): a refused
+ * Origin or (tokenless) Host answers 403 with no CORS headers; an accepted Origin is
+ * reflected with `Vary: Origin`, never `*`.
+ *
+ * @return array{ok:bool,status:int,error:?OumvError}
+ */
+function oumv_http_cross_site(array $options): array
+{
+    $hasOrigin = array_key_exists('HTTP_ORIGIN', $_SERVER);
+    $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
+    if ($hasOrigin && !oumv_origin_allowed($origin, $options)) {
+        return [
+            'ok' => false,
+            'status' => 403,
+            'error' => new OumvError(
+                -32007,
+                'PERMISSION_DENIED: cross-origin request refused (Origin is not loopback or allowlisted)',
+                ['reason' => 'origin_not_allowed']
+            ),
+        ];
+    }
+    $token = isset($options['token']) && is_string($options['token']) ? $options['token'] : '';
+    $hostHeader = (string) ($_SERVER['HTTP_HOST'] ?? '');
+    if ($token === '' && $hostHeader !== '' && !oumv_host_header_allowed($hostHeader, $options)) {
+        return [
+            'ok' => false,
+            'status' => 403,
+            'error' => new OumvError(
+                -32007,
+                'PERMISSION_DENIED: Host is not loopback or allowlisted (DNS rebinding guard)',
+                ['reason' => 'host_not_allowed']
+            ),
+        ];
+    }
+    if ($hasOrigin) {
+        header('Access-Control-Allow-Origin: ' . $origin);
+        header('Vary: Origin');
+    }
+    return ['ok' => true, 'status' => 200, 'error' => null];
+}
+
 /** @return array{ok:bool,status:int,error:?OumvError} */
 function oumv_http_authorize(array $options): array
 {
@@ -4306,18 +4441,16 @@ function oumv_http_authorize(array $options): array
         }
     }
     $httpHost = (string) ($_SERVER['HTTP_HOST'] ?? '');
-    if ($httpHost !== '') {
-        $parsedHost = parse_url('http://' . $httpHost, PHP_URL_HOST);
-        if (is_string($parsedHost) && $parsedHost !== '') {
-            $hosts[] = $parsedHost;
-        }
-    }
-    $loopbackNames = ['127.0.0.1', '::1', '::ffff:127.0.0.1', 'localhost', '[::1]'];
-    $loopback = $hosts !== [];
+    $loopback = $hosts !== [] || $httpHost !== '';
     foreach ($hosts as $host) {
-        if (!in_array(strtolower($host), $loopbackNames, true)) {
+        if (!oumv_is_loopback_name($host)) {
             $loopback = false;
         }
+    }
+    // The Host header is judged by the same rule as the cross-site guard, so an
+    // allowlisted dev name (--allowed-hosts) is not refused a second time here.
+    if ($httpHost !== '' && !oumv_host_header_allowed($httpHost, $options)) {
+        $loopback = false;
     }
 
     if ($expected !== '') {
@@ -4360,9 +4493,14 @@ function oumv_serve_http(Adapter $adapter, array $options): void
     $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
     $path = (string) (parse_url($uri, PHP_URL_PATH) ?: '/');
 
+    $crossSite = oumv_http_cross_site($options);
+    if (!$crossSite['ok']) {
+        oumv_http_respond($crossSite['status'], oumv_error_envelope(null, $crossSite['error'] ?? new OumvError(-32007, 'PERMISSION_DENIED')));
+        return;
+    }
+
     if ($method === 'OPTIONS') {
         header('Allow: POST, OPTIONS');
-        header('Access-Control-Allow-Origin: *');
         header('Access-Control-Allow-Methods: POST, OPTIONS');
         header('Access-Control-Allow-Headers: Content-Type, X-OUMV-Session-Token, Authorization');
         http_response_code(204);
@@ -4508,6 +4646,10 @@ Options:
   --root <dir>           workspace root to scan (default: the current directory)
   --stdio                serve newline-delimited JSON-RPC on stdin/stdout
   --token <token>        require X-OUMV-Session-Token / Authorization: Bearer on HTTP
+  --allowed-origins <l>  comma-separated browser origins accepted besides loopback
+                         (env OUMV_ALLOWED_ORIGINS)
+  --allowed-hosts <l>    comma-separated Host names a tokenless sidecar answers besides
+                         loopback (env OUMV_ALLOWED_HOSTS)
   --verify-cmd <cmd>     command oumv/verify runs; {file} {rel} {root} {target} are substituted
                          (default: "<php binary> -l {file}")
   --app-url <base>       running application base URL (e.g. http://127.0.0.1:8000):
@@ -4535,6 +4677,8 @@ function oumv_parse_cli(array $argv): array
         'root' => getcwd() ?: '.',
         'stdio' => false,
         'token' => null,
+        'allowedOrigins' => null,
+        'allowedHosts' => null,
         'verifyCmd' => null,
         'appUrl' => null,
         'readOnly' => false,
@@ -4557,6 +4701,12 @@ function oumv_parse_cli(array $argv): array
                 break;
             case '--token':
                 $options['token'] = $argv[++$i] ?? null;
+                break;
+            case '--allowed-origins':
+                $options['allowedOrigins'] = $argv[++$i] ?? null;
+                break;
+            case '--allowed-hosts':
+                $options['allowedHosts'] = $argv[++$i] ?? null;
                 break;
             case '--verify-cmd':
                 $options['verifyCmd'] = $argv[++$i] ?? null;
@@ -4622,7 +4772,8 @@ function oumv_parse_cli(array $argv): array
  * script, so `php -S 127.0.0.1:8787 bin/oumv-php --root <dir>` would lose the
  * flags. The server process's own command line still carries them: recover the
  * trailing `--flag value` tail with `ps`. Environment variables (OUMV_ROOT,
- * OUMV_TOKEN, OUMV_VERIFY_CMD, OUMV_READ_ONLY, OUMV_REGISTER) take precedence
+ * OUMV_TOKEN, OUMV_ALLOWED_ORIGINS, OUMV_ALLOWED_HOSTS, OUMV_VERIFY_CMD,
+ * OUMV_READ_ONLY, OUMV_REGISTER) take precedence
  * and avoid the extra process entirely.
  *
  * @return list<string>
@@ -4673,6 +4824,13 @@ function oumv_env_argv(): array
     if (is_string($envToken) && $envToken !== '') {
         $recovered[] = '--token';
         $recovered[] = $envToken;
+    }
+    foreach (['OUMV_ALLOWED_ORIGINS' => '--allowed-origins', 'OUMV_ALLOWED_HOSTS' => '--allowed-hosts'] as $name => $flag) {
+        $value = getenv($name);
+        if (is_string($value) && $value !== '') {
+            $recovered[] = $flag;
+            $recovered[] = $value;
+        }
     }
     $envVerify = getenv('OUMV_VERIFY_CMD');
     if (is_string($envVerify) && $envVerify !== '') {

@@ -12,7 +12,7 @@ chain and URL resolution.
 from __future__ import annotations
 
 import json
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from tokensafe_python.adapters._http_binding import (
     register_declared_operations,
@@ -76,6 +76,8 @@ class TokenSafeDjango:
         project_root: Optional[str] = None,
         permissions: Optional[Dict[str, Any]] = None,
         read_only: bool = False,
+        allowed_origins: Optional[Iterable[str]] = None,
+        allowed_hosts: Optional[Iterable[str]] = None,
     ):
         self.application = application
         self.rpc_path = rpc_path
@@ -90,7 +92,12 @@ class TokenSafeDjango:
             # WSGI cannot express a server-push channel: claim HTTP only.
             transports=["http"],
         )
-        self._binding = WSGIBinding(self.runtime, rpc_path=rpc_path)
+        self._binding = WSGIBinding(
+            self.runtime,
+            rpc_path=rpc_path,
+            allowed_origins=allowed_origins,
+            allowed_hosts=allowed_hosts,
+        )
         self._introspect_urls()
         register_declared_operations(self.runtime)
         executor = make_wsgi_action_executor(self._dispatch, sandbox_run)

@@ -51,6 +51,7 @@ func TestSSEDisconnectsASlowConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	request.Host = "127.0.0.1:8080" // the DNS-rebinding guard requires a loopback Host
 
 	done := make(chan struct{})
 	go func() {

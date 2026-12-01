@@ -26,11 +26,14 @@ function rpc(handlers, body, headers = {}) {
 }
 
 describe('fetch binding (spec §2.2)', () => {
-  it('answers the CORS preflight with 204 and the OUMV headers', () => {
+  it('answers a loopback CORS preflight with 204 and the reflected origin, never *', () => {
     const handlers = createFetchHandlers({ runtime: runtime() });
-    const res = handlers.OPTIONS();
+    const res = handlers.OPTIONS(
+      new Request('http://127.0.0.1/__oumv/rpc', { method: 'OPTIONS', headers: { origin: 'http://localhost:5173' } })
+    );
     expect(res.status).toBe(204);
-    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(res.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
+    expect(res.headers.get('vary')).toBe('Origin');
     expect(res.headers.get('access-control-allow-headers')).toContain('X-OUMV-Session-Token');
   });
 
@@ -78,6 +81,67 @@ describe('fetch binding (spec §2.2)', () => {
     expect(((await denied.json()) as any).error.code).toBe(-32007);
     const allowed = await rpc(handlers, handshake, { 'x-oumv-session-token': 'sekret' });
     expect(allowed.status).toBe(200);
+  });
+});
+
+describe('fetch binding cross-site guard', () => {
+  const req = (method: string, headers: Record<string, string>, path = '/__oumv/rpc') =>
+    new Request(`http://127.0.0.1${path}`, {
+      method,
+      headers: method === 'POST' ? { 'content-type': 'application/json', ...headers } : headers,
+      ...(method === 'POST' ? { body: JSON.stringify(handshake) } : {}),
+    });
+
+  it('refuses a foreign origin on POST, OPTIONS and SSE with 403 and no CORS headers', async () => {
+    const handlers = createFetchHandlers({ runtime: runtime() });
+    const evil = { origin: 'https://evil.example' };
+    for (const res of [
+      await handlers.POST(req('POST', evil)),
+      handlers.OPTIONS(req('OPTIONS', evil)),
+      handlers.GET(req('GET', evil, '/__oumv/events')),
+    ]) {
+      expect(res.status).toBe(403);
+      expect(res.headers.get('access-control-allow-origin')).toBeNull();
+    }
+  });
+
+  it('refuses the opaque null origin', async () => {
+    const handlers = createFetchHandlers({ runtime: runtime() });
+    expect((await handlers.POST(req('POST', { origin: 'null' }))).status).toBe(403);
+  });
+
+  it('accepts loopback and no-Origin requests', async () => {
+    const handlers = createFetchHandlers({ runtime: runtime() });
+    const loopback = await handlers.POST(req('POST', { origin: 'https://[::1]:8443' }));
+    expect(loopback.status).toBe(200);
+    expect(loopback.headers.get('access-control-allow-origin')).toBe('https://[::1]:8443');
+    const none = await handlers.POST(req('POST', {}));
+    expect(none.status).toBe(200);
+    expect(none.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  it('keeps an explicit cors origin working as an allowlist entry', async () => {
+    const handlers = createFetchHandlers({ runtime: runtime(), cors: 'https://app.example.dev' });
+    const ok = await handlers.POST(req('POST', { origin: 'https://app.example.dev' }));
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('access-control-allow-origin')).toBe('https://app.example.dev');
+    expect((await handlers.POST(req('POST', { origin: 'https://other.example.dev' }))).status).toBe(403);
+  });
+
+  it('accepts allowedOrigins, but never reflects origins with cors: false', async () => {
+    const handlers = createFetchHandlers({ runtime: runtime(), cors: false, allowedOrigins: ['https://ide.example'] });
+    const ok = await handlers.POST(req('POST', { origin: 'https://ide.example' }));
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('access-control-allow-origin')).toBeNull();
+    expect((await handlers.POST(req('POST', { origin: 'https://evil.example' }))).status).toBe(403);
+  });
+
+  it('refuses a rebinding Host without a token and accepts it with one', async () => {
+    const open = createFetchHandlers({ runtime: runtime() });
+    expect((await open.POST(req('POST', { host: 'evil.example' }))).status).toBe(403);
+    const tokened = createFetchHandlers({ runtime: runtime({ authToken: 'sekret' }) });
+    const res = await tokened.POST(req('POST', { host: 'evil.example', 'x-oumv-session-token': 'sekret' }));
+    expect(res.status).toBe(200);
   });
 });
 

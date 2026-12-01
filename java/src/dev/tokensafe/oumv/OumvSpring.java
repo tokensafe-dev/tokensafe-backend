@@ -153,6 +153,137 @@ public final class OumvSpring {
         }
     }
 
+    // ------------------------------------------------------------ cross-site
+
+    /**
+     * Browser cross-site policy for every HTTP endpoint (the shared OUMV contract):
+     * <ul>
+     *   <li>an {@code Origin}, when present, must be loopback ({@code localhost},
+     *       {@code *.localhost}, {@code 127.0.0.0/8}, {@code [::1]}; http/https, any port)
+     *       or exactly match the allowlist; the literal {@code null} is refused;</li>
+     *   <li>without a token the {@code Host} name must be loopback or allowlisted, so a
+     *       DNS-rebound name cannot reach the tokenless sidecar;</li>
+     *   <li>CORS reflects the accepted origin only, never {@code *}.</li>
+     * </ul>
+     */
+    static final class CrossSiteGuard {
+        private static final Pattern IPV4 = Pattern.compile("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})");
+
+        final List<String> allowedOrigins;
+        final List<String> allowedHosts;
+
+        CrossSiteGuard(List<String> allowedOrigins, List<String> allowedHosts) {
+            this.allowedOrigins = allowedOrigins;
+            this.allowedHosts = allowedHosts;
+        }
+
+        static List<String> splitList(String raw) {
+            List<String> out = new ArrayList<>();
+            if (raw == null) {
+                return out;
+            }
+            for (String part : raw.split(",")) {
+                String trimmed = part.trim();
+                while (trimmed.endsWith("/")) {
+                    trimmed = trimmed.substring(0, trimmed.length() - 1);
+                }
+                if (!trimmed.isEmpty()) {
+                    out.add(trimmed);
+                }
+            }
+            return out;
+        }
+
+        /** Null when the request may proceed, otherwise the refusal reason. */
+        String refusal(String origin, String hostHeader, boolean tokenConfigured) {
+            if (origin != null && !originAllowed(origin.trim())) {
+                return "origin_not_allowed";
+            }
+            if (!tokenConfigured && hostHeader != null && !hostAllowed(hostHeader.trim())) {
+                return "host_not_allowed";
+            }
+            return null;
+        }
+
+        boolean originAllowed(String origin) {
+            if (origin.isEmpty() || "null".equalsIgnoreCase(origin)) {
+                return false;
+            }
+            if (allowedOrigins.contains(origin)) {
+                return true;
+            }
+            URI uri;
+            try {
+                uri = new URI(origin);
+            } catch (java.net.URISyntaxException err) {
+                return false;
+            }
+            String scheme = uri.getScheme();
+            if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
+                return false;
+            }
+            String path = uri.getRawPath();
+            if (uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
+                    || (path != null && !path.isEmpty())) {
+                return false;
+            }
+            return isLoopbackName(uri.getHost());
+        }
+
+        boolean hostAllowed(String hostHeader) {
+            String name = hostName(hostHeader);
+            if (isLoopbackName(name)) {
+                return true;
+            }
+            for (String allowed : allowedHosts) {
+                if (allowed.equalsIgnoreCase(hostHeader) || allowed.equalsIgnoreCase(name)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** The name part of a Host header: {@code [::1]:8080 -> ::1}, {@code a.test:80 -> a.test}. */
+        static String hostName(String hostHeader) {
+            String h = hostHeader.trim();
+            if (h.startsWith("[")) {
+                int close = h.indexOf(']');
+                return close < 0 ? h : h.substring(1, close);
+            }
+            int colon = h.indexOf(':');
+            if (colon >= 0 && colon == h.lastIndexOf(':')) {
+                return h.substring(0, colon);
+            }
+            return h;
+        }
+
+        static boolean isLoopbackName(String host) {
+            if (host == null) {
+                return false;
+            }
+            String h = host.trim().toLowerCase(Locale.ROOT);
+            if (h.startsWith("[") && h.endsWith("]")) {
+                h = h.substring(1, h.length() - 1);
+            }
+            if (h.equals("localhost") || h.endsWith(".localhost")) {
+                return true;
+            }
+            if (h.equals("::1") || h.equals("0:0:0:0:0:0:0:1")) {
+                return true;
+            }
+            Matcher m = IPV4.matcher(h);
+            if (!m.matches()) {
+                return false;
+            }
+            for (int g = 1; g <= 4; g++) {
+                if (Integer.parseInt(m.group(g)) > 255) {
+                    return false;
+                }
+            }
+            return Integer.parseInt(m.group(1)) == 127;
+        }
+    }
+
     // --------------------------------------------------------------- options
 
     static final class Options {
@@ -166,6 +297,16 @@ public final class OumvSpring {
         String host = "127.0.0.1";
         int port = 7331;
         String token;
+        /**
+         * Extra browser origins accepted besides loopback (exact match, comma-separated);
+         * {@code --allowed-origins}, falling back to {@code OUMV_ALLOWED_ORIGINS}.
+         */
+        String allowedOrigins;
+        /**
+         * Extra Host names a tokenless sidecar answers besides loopback (DNS rebinding
+         * guard); {@code --allowed-hosts}, falling back to {@code OUMV_ALLOWED_HOSTS}.
+         */
+        String allowedHosts;
         String verifyCmd = "javac {file}";
         String verifyFile;
         long verifyTimeoutMs = 120_000L;
@@ -200,6 +341,10 @@ public final class OumvSpring {
                 "  --port <n>                HTTP port for /__oumv/rpc (default 7331; 0 = ephemeral)",
                 "  --host <addr>             HTTP bind address (default 127.0.0.1)",
                 "  --token <token>           require X-OUMV-Session-Token / Bearer on HTTP",
+                "  --allowed-origins <list>  comma-separated browser origins accepted besides",
+                "                            loopback (env OUMV_ALLOWED_ORIGINS)",
+                "  --allowed-hosts <list>    comma-separated Host names a tokenless sidecar",
+                "                            answers besides loopback (env OUMV_ALLOWED_HOSTS)",
                 "  --verify-cmd <cmd>        verification command, {file} placeholder",
                 "                            (default: javac {file})",
                 "  --verify-file <path>      file the verification command compiles",
@@ -248,6 +393,12 @@ public final class OumvSpring {
                     case "--token":
                         o.token = requireValue(args, ++i, arg);
                         break;
+                    case "--allowed-origins":
+                        o.allowedOrigins = requireValue(args, ++i, arg);
+                        break;
+                    case "--allowed-hosts":
+                        o.allowedHosts = requireValue(args, ++i, arg);
+                        break;
                     case "--verify-cmd":
                         o.verifyCmd = requireValue(args, ++i, arg);
                         break;
@@ -293,6 +444,13 @@ public final class OumvSpring {
                     default:
                         throw new IllegalArgumentException("unknown argument " + arg);
                 }
+            }
+            // An explicit flag wins over the environment (same names as every adapter).
+            if (o.allowedOrigins == null) {
+                o.allowedOrigins = System.getenv("OUMV_ALLOWED_ORIGINS");
+            }
+            if (o.allowedHosts == null) {
+                o.allowedHosts = System.getenv("OUMV_ALLOWED_HOSTS");
             }
             return o;
         }
@@ -2094,6 +2252,8 @@ public final class OumvSpring {
 
     static final class Engine {
         final Options opts;
+        /** Origin / Host / CORS policy shared by every HTTP endpoint. */
+        final CrossSiteGuard crossSite;
         final Workspace ws;
         final Sessions sessions = new Sessions(DEFAULT_SESSION_TTL_SECONDS);
         final Instant startedAt = Instant.now();
@@ -2166,6 +2326,9 @@ public final class OumvSpring {
 
         Engine(Options options) throws IOException {
             this.opts = options;
+            this.crossSite = new CrossSiteGuard(
+                    CrossSiteGuard.splitList(options.allowedOrigins),
+                    CrossSiteGuard.splitList(options.allowedHosts));
             this.ws = new Workspace(options.root);
         }
 
@@ -5029,11 +5192,15 @@ public final class OumvSpring {
                             .getBytes(StandardCharsets.UTF_8));
                     return;
                 }
+                // Cross-site guard before anything else, preflight included: a refused
+                // Origin/Host gets a 403 with no CORS headers at all.
+                if (!admitCrossSite(exchange)) {
+                    return;
+                }
                 String httpMethod = exchange.getRequestMethod();
                 if ("OPTIONS".equalsIgnoreCase(httpMethod)) {
                     Headers headers = exchange.getResponseHeaders();
                     headers.set("Allow", "POST, OPTIONS");
-                    headers.set("Access-Control-Allow-Origin", "*");
                     headers.set("Access-Control-Allow-Headers", "Content-Type, X-OUMV-Session-Token, Authorization");
                     headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
                     exchange.sendResponseHeaders(204, -1);
@@ -5092,7 +5259,34 @@ public final class OumvSpring {
             return h.equals("localhost") || h.equals("127.0.0.1") || h.equals("::1") || h.equals("0:0:0:0:0:0:0:1");
         }
 
-        boolean authorized(HttpExchange exchange) {            String provided = exchange.getRequestHeaders().getFirst("X-OUMV-Session-Token");
+        /**
+         * Applies {@link CrossSiteGuard} to one exchange. Returns false after answering
+         * 403 (no CORS headers); on success reflects an accepted Origin with
+         * {@code Vary: Origin} - never {@code *}.
+         */
+        boolean admitCrossSite(HttpExchange exchange) throws IOException {
+            Headers request = exchange.getRequestHeaders();
+            String origin = request.getFirst("Origin");
+            boolean tokenConfigured = opts.token != null && !opts.token.isEmpty();
+            String reason = crossSite.refusal(origin, request.getFirst("Host"), tokenConfigured);
+            if (reason != null) {
+                String message = "origin_not_allowed".equals(reason)
+                        ? "PERMISSION_DENIED: cross-origin request refused (Origin is not loopback or allowlisted)"
+                        : "PERMISSION_DENIED: Host is not loopback or allowlisted (DNS rebinding guard)";
+                send(exchange, 403, Json.stringify(errorResponse(null, -32007, message, map("reason", reason)))
+                        .getBytes(StandardCharsets.UTF_8));
+                return false;
+            }
+            if (origin != null) {
+                Headers response = exchange.getResponseHeaders();
+                response.set("Access-Control-Allow-Origin", origin.trim());
+                response.add("Vary", "Origin");
+            }
+            return true;
+        }
+
+        boolean authorized(HttpExchange exchange) {
+            String provided = exchange.getRequestHeaders().getFirst("X-OUMV-Session-Token");
             if (provided == null) {
                 String authorization = exchange.getRequestHeaders().getFirst("Authorization");
                 if (authorization != null && authorization.toLowerCase(Locale.ROOT).startsWith("bearer ")) {
@@ -5107,6 +5301,9 @@ public final class OumvSpring {
         }
 
         void handleHttpHealth(HttpExchange exchange) throws IOException {
+            if (!admitCrossSite(exchange)) {
+                return;
+            }
             if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
                 send(exchange, 405, Json.stringify(errorResponse(null, -32600,
                         "INVALID_REQUEST: health is GET-only", map("reason", "method_not_allowed")))

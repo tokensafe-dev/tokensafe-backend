@@ -52,8 +52,10 @@ export async function registerTokensafe(
     (fastify as any).routing(req, res);
   });
 
-  const httpHandler = createHttpHandler({ runtime, authToken: options.authToken, requireAuth: options.requireAuth });
-  const sseHandler = createSseHandler({ runtime, authToken: options.authToken, requireAuth: options.requireAuth });
+  // Cross-site guard allowlists also apply when a pre-built runtime is reused.
+  const guardOptions = { allowedOrigins: options.allowedOrigins, allowedHosts: options.allowedHosts };
+  const httpHandler = createHttpHandler({ runtime, authToken: options.authToken, requireAuth: options.requireAuth, ...guardOptions });
+  const sseHandler = createSseHandler({ runtime, authToken: options.authToken, requireAuth: options.requireAuth, ...guardOptions });
 
   // Keep the raw bytes: Fastify's JSON parser answers 400 for malformed JSON,
   // while §2.2 wants 200 + -32700, and it enforces its own 1 MiB limit before
@@ -113,6 +115,7 @@ export async function registerTokensafe(
         runtime,
         authToken: options.authToken,
         requireAuth: options.requireAuth,
+        ...guardOptions,
       });
       runtime.setTransports(['http', 'sse', 'ws']);
       return attachment;

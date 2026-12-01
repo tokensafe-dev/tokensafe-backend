@@ -155,11 +155,13 @@ public sealed class OumvMiddleware
 {
     private readonly RequestDelegate _next;
     private readonly OumvRuntime _runtime;
+    private readonly OumvCrossSiteGuard _crossSite;
 
     public OumvMiddleware(RequestDelegate next, OumvRuntime runtime)
     {
         _next = next;
         _runtime = runtime;
+        _crossSite = new OumvCrossSiteGuard(runtime.Options);
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -174,6 +176,29 @@ public sealed class OumvMiddleware
         // is refused outright.
         if (isRpc || isEvents)
         {
+            // Cross-site guard first, on every binding (RPC, preflight, SSE, WS): a
+            // foreign/`null` Origin or a DNS-rebound Host gets 403 with no CORS headers.
+            var refusal = _crossSite.Check(context.Request, !string.IsNullOrEmpty(options.AuthToken));
+            if (refusal is not null)
+            {
+                await RefuseAsync(context, StatusCodes.Status403Forbidden,
+                    refusal == OumvCrossSiteGuard.OriginNotAllowed
+                        ? "PERMISSION_DENIED: cross-origin request refused (Origin is not loopback or allowlisted)"
+                        : "PERMISSION_DENIED: Host is not loopback or allowlisted (DNS rebinding guard)",
+                    refusal);
+                return;
+            }
+            OumvCrossSiteGuard.ApplyCors(context);
+            if (HttpMethods.IsOptions(context.Request.Method))
+            {
+                // CORS preflight carries no credential, so it is answered before the token check.
+                context.Response.Headers.Allow = isRpc ? "POST, OPTIONS" : "GET, OPTIONS";
+                context.Response.Headers["Access-Control-Allow-Methods"] = isRpc ? "POST, OPTIONS" : "GET, OPTIONS";
+                context.Response.Headers["Access-Control-Allow-Headers"] =
+                    "Content-Type, X-OUMV-Session-Token, Authorization, Last-Event-ID";
+                context.Response.StatusCode = StatusCodes.Status204NoContent;
+                return;
+            }
             if (!IsAuthorized(context))
             {
                 await RefuseAsync(context, StatusCodes.Status401Unauthorized,

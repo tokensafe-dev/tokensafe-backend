@@ -98,6 +98,7 @@ func TestHTTPHandler(t *testing.T) {
 	body := []byte(`{"jsonrpc":"2.0","id":42,"method":"oumv/handshake"}`)
 	req := httptest.NewRequest(http.MethodPost, "/__oumv/rpc", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	req.Host = "localhost:8080" // the DNS-rebinding guard requires a loopback Host
 	rec := httptest.NewRecorder()
 
 	h.ServeHTTP(rec, req)

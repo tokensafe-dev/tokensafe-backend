@@ -9,7 +9,7 @@ module adds only the Starlette-specific route introspection and the lifespan
 wrapper that replaces the deprecated startup/shutdown events.
 """
 
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Iterable, Optional
 
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
@@ -50,6 +50,8 @@ class TokenSafeStarlette:
         project_root: Optional[str] = None,
         permissions: Optional[Dict[str, Any]] = None,
         read_only: bool = False,
+        allowed_origins: Optional[Iterable[str]] = None,
+        allowed_hosts: Optional[Iterable[str]] = None,
     ):
         self.app = app
         self.rpc_path = rpc_path
@@ -65,7 +67,12 @@ class TokenSafeStarlette:
             permissions=permissions,
             read_only=read_only,
         )
-        self._binding = HTTPBinding(self.runtime, rpc_path=rpc_path)
+        self._binding = HTTPBinding(
+            self.runtime,
+            rpc_path=rpc_path,
+            allowed_origins=allowed_origins,
+            allowed_hosts=allowed_hosts,
+        )
         # SSE heartbeat cadence; tests shrink it to milliseconds.
         self.sse_heartbeat_seconds = self._binding.sse_heartbeat_seconds
 
@@ -134,7 +141,7 @@ class TokenSafeStarlette:
 
     async def _health(self, request):
         # Starlette routes return a Response directly (no implicit JSON encoding).
-        return JSONResponse(self._binding.health("starlette"))
+        return self._binding.health_response(request, "starlette")
 
     def _register_lifecycle_hooks(self):
         """Registers the runtime on startup/shutdown without the deprecated ``on_event``.
@@ -187,6 +194,8 @@ def mount_tokensafe_starlette(
     project_root: Optional[str] = None,
     permissions: Optional[Dict[str, Any]] = None,
     read_only: bool = False,
+    allowed_origins: Optional[Iterable[str]] = None,
+    allowed_hosts: Optional[Iterable[str]] = None,
 ) -> TokenSafeStarlette:
     """Explicit Starlette entry point (kept for callers that pin the host).
 
@@ -206,4 +215,6 @@ def mount_tokensafe_starlette(
         project_root=project_root,
         permissions=permissions,
         read_only=read_only,
+        allowed_origins=allowed_origins,
+        allowed_hosts=allowed_hosts,
     )

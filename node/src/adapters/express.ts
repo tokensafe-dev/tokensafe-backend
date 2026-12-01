@@ -85,8 +85,10 @@ export function mountTokensafe(app: Express, options: ExpressAdapterOptions = {}
   }
   runtime.setHandler(app as any);
 
-  const httpHandler = createHttpHandler({ runtime, authToken: options.authToken, requireAuth: options.requireAuth });
-  const sseHandler = createSseHandler({ runtime, authToken: options.authToken, requireAuth: options.requireAuth });
+  // Cross-site guard allowlists also apply when a pre-built runtime is reused.
+  const guardOptions = { allowedOrigins: options.allowedOrigins, allowedHosts: options.allowedHosts };
+  const httpHandler = createHttpHandler({ runtime, authToken: options.authToken, requireAuth: options.requireAuth, ...guardOptions });
+  const sseHandler = createSseHandler({ runtime, authToken: options.authToken, requireAuth: options.requireAuth, ...guardOptions });
 
   // Express matches by prefix: guard inside each handler on the exact path.
   app.use(runtime.transportPath, (req, res, next) => {
@@ -145,7 +147,7 @@ export function mountTokensafe(app: Express, options: ExpressAdapterOptions = {}
   return {
     runtime,
     attachWebSocket: (server: Server) => {
-      const attachment = attachWebSocket(server, { runtime, authToken: options.authToken, requireAuth: options.requireAuth });
+      const attachment = attachWebSocket(server, { runtime, authToken: options.authToken, requireAuth: options.requireAuth, ...guardOptions });
       runtime.setTransports(['http', 'sse', 'ws']);
       return attachment;
     },

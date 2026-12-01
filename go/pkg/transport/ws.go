@@ -28,6 +28,10 @@ type WSOptions struct {
 	// Auth, when enabled, refuses the upgrade with 401 before a socket exists
 	// (§12: an authenticated binding protects WS too).
 	Auth *Authorizer
+	// Origin is the shared cross-site guard (Origin + Host checks), applied before
+	// the 101. The zero value is the safe default: loopback origins/hosts only. An
+	// enabled Auth marks the token as configured, which skips the Host check.
+	Origin OriginPolicy
 }
 
 // NewWSHandler implements the optional WebSocket binding from spec §2.4:
@@ -40,16 +44,22 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 	if len(opts) > 0 {
 		opt = opts[0]
 	}
+	policy := opt.Origin
+	if opt.Auth.Enabled() {
+		policy.TokenConfigured = true
+	}
 	upgrader := websocket.Upgrader{
 		ReadBufferSize:  4096,
 		WriteBufferSize: 4096,
-		// The transport sits behind the same auth as HTTP; browsers on the dev
-		// loopback are the intended client, so origin checks are delegated to the
-		// HTTP layer's auth token.
-		CheckOrigin: func(r *http.Request) bool { return true },
+		// WebSocket has no CORS: the shared policy is enforced before Upgrade (so a
+		// refusal is a plain 403) and again here as defense in depth.
+		CheckOrigin: func(r *http.Request) bool { return policy.Check(r).Allowed },
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := policy.Guard(w, r); !ok {
+			return
+		}
 		if opt.Auth != nil && !opt.Auth.Authorized(r) {
 			opt.Auth.Refuse(w)
 			return

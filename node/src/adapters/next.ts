@@ -131,8 +131,11 @@ export function createNextRouteHandlers(options: NextAdapterOptions = {}): NextR
     runtime,
     authToken: options.authToken,
     maxBodyBytes: options.maxBodyBytes,
-    // Next Route Handlers are same-origin; the Node/Express binding owns CORS there.
+    // Next Route Handlers are same-origin: no CORS headers, but the shared
+    // origin/host guard still refuses foreign pages and rebinding hosts.
     cors: false,
+    allowedOrigins: options.allowedOrigins,
+    allowedHosts: options.allowedHosts,
   });
 
   for (const route of scanAppRouterRoutes(resolveAppDir(workspaceDir, options.appDir))) {
@@ -147,7 +150,13 @@ export function createNextRouteHandlers(options: NextAdapterOptions = {}): NextR
     // bundle, so this must be a process-global lookup, not a module singleton.
     const broker = getOrCreateBridgeBroker(workspaceDir, runtime);
     runtime.setBrowserBridge(broker);
-    bridge = createNextBridgeHandlers({ workspaceDir, broker, runtime });
+    bridge = createNextBridgeHandlers({
+      workspaceDir,
+      broker,
+      runtime,
+      allowedOrigins: options.allowedOrigins,
+      allowedHosts: options.allowedHosts,
+    });
   }
 
   if (options.publicUrl && options.descriptor !== false) {

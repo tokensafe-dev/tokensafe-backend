@@ -19,17 +19,14 @@ import inspect
 import json
 import os
 import time
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
 
 from tokensafe_python.core.runtime import OUMVRuntime
 
 # §2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.
 MAX_BODY_BYTES = 8 * 1024 * 1024
 
-CORS_HEADERS = {
-    "Access-Control-Allow-Methods": "POST, OPTIONS, GET",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-OUMV-Session-Token",
-}
+from tokensafe_python.adapters._origin import REFUSAL_BODY, OriginPolicy
 
 
 def expected_auth_token() -> str:
@@ -59,7 +56,6 @@ def _json_response(
     extra_headers: Optional[Dict[str, str]] = None,
 ) -> List[bytes]:
     headers = {"Content-Type": "application/json"}
-    headers.update(CORS_HEADERS)
     headers.update(extra_headers or {})
     if payload is None:
         start_response(status, [(key, value) for key, value in headers.items()])
@@ -83,10 +79,19 @@ def _read_body(environ: Dict[str, Any]) -> bytes:
 class WSGIBinding:
     """Routes the OUMV endpoints of a WSGI application to the runtime."""
 
-    def __init__(self, runtime: OUMVRuntime, *, rpc_path: str = "/__oumv/rpc"):
+    def __init__(
+        self,
+        runtime: OUMVRuntime,
+        *,
+        rpc_path: str = "/__oumv/rpc",
+        allowed_origins: Optional[Iterable[str]] = None,
+        allowed_hosts: Optional[Iterable[str]] = None,
+    ):
         self.runtime = runtime
         self.rpc_path = rpc_path
         self.health_path = "/__oumv/health"
+        # Origin/Host gate (cross-site + DNS rebinding), shared with the ASGI binding.
+        self.policy = OriginPolicy(allowed_origins, allowed_hosts)
 
     # -- routing helpers -------------------------------------------------
 
@@ -108,8 +113,14 @@ class WSGIBinding:
     def handle(self, environ: Dict[str, Any], start_response: Callable[..., Any]) -> List[bytes]:
         method = (environ.get("REQUEST_METHOD") or "GET").upper()
         path = environ.get("PATH_INFO") or ""
-        origin = environ.get("HTTP_ORIGIN") or "*"
-        cors = {"Access-Control-Allow-Origin": origin}
+        raw_origin = environ.get("HTTP_ORIGIN")
+        origin = (raw_origin or "").strip() or None
+
+        # Origin/Host gate before anything else, preflight and health included:
+        # a rejected request gets 403 and no CORS headers.
+        if not self.policy.check(raw_origin, environ.get("HTTP_HOST")):
+            return _json_response(start_response, "403 Forbidden", REFUSAL_BODY)
+        cors = OriginPolicy.cors_headers(origin)
 
         if path == self.health_path:
             if method != "GET":
@@ -118,7 +129,9 @@ class WSGIBinding:
 
         if method == "OPTIONS":
             # §2.2 preflight: the binding answers it even without a credential.
-            return _json_response(start_response, "204 No Content", None, cors)
+            return _json_response(
+                start_response, "204 No Content", None, OriginPolicy.cors_headers(origin, preflight=True)
+            )
 
         if method != "POST":
             return _json_response(

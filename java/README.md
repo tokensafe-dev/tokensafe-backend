@@ -60,6 +60,8 @@ java java/src/dev/tokensafe/oumv/OumvSpring.java --root testdata/spring-app --sc
 | `--stdio` / `--port <n>` | transport selection (`--port 0` = ephemeral) |
 | `--host <addr>` | HTTP bind address (default `127.0.0.1`) |
 | `--token <s>` | require `X-OUMV-Session-Token` or `Authorization: Bearer` |
+| `--allowed-origins <list>` | comma-separated browser origins accepted besides loopback, exact match (env `OUMV_ALLOWED_ORIGINS`) |
+| `--allowed-hosts <list>` | comma-separated `Host` names a tokenless sidecar answers besides loopback (env `OUMV_ALLOWED_HOSTS`) |
 | `--verify-cmd <cmd>` | verification command with a `{file}` placeholder (default `javac {file}`) |
 | `--verify-file <path>` | file the verification command runs on (overrides target resolution) |
 | `--verify-timeout-ms <n>` | verification timeout (default 120000) |
@@ -83,6 +85,12 @@ curl -s http://127.0.0.1:7331/__oumv/rpc \
   `413` above 8 MiB, `401` (with `-32007`) when `--token` is set and the token is
   wrong or missing.
 * `OPTIONS` answers `204` with `Allow: POST, OPTIONS`.
+* Cross-site guard (every endpoint, preflight included): an `Origin` must be loopback
+  (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`; http/https, any port) or listed in
+  `--allowed-origins`; `Origin: null` is refused. Without `--token` the `Host` name must be
+  loopback or listed in `--allowed-hosts` (DNS rebinding guard). A refusal is `403` with
+  `-32007` (`reason: origin_not_allowed` / `host_not_allowed`) and no CORS headers; an
+  accepted origin is reflected in `Access-Control-Allow-Origin` with `Vary: Origin` — never `*`.
 * `GET /__oumv/health` is a liveness probe (routes, levels, transports).
 * **No SSE and no WebSocket**: they are not mounted and not advertised.
 

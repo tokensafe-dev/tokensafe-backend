@@ -4,9 +4,10 @@ The FastAPI and Starlette adapters differ in one place only: how their routes ar
 declared and introspected (``APIRoute`` objects versus duck-typed Starlette
 ``Route`` objects). Everything the wire protocol actually sees — JSON-RPC over
 POST, the §2.3 SSE stream with ``Last-Event-ID`` replay, the §2.4 WebSocket
-session loop, §12 authentication, CORS preflight and the health probe — is one
-implementation living here, so ``python-fastapi`` and ``python-starlette`` can
-never drift into two different transports.
+session loop, §12 authentication, the Origin/Host gate (``_origin``), CORS
+preflight and the health probe — is one implementation living here, so
+``python-fastapi`` and ``python-starlette`` can never drift into two different
+transports.
 
 Private to the package: adapters import from it, applications do not.
 """
@@ -16,10 +17,12 @@ import contextlib
 import json as _json
 import os
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterable, Optional, Tuple
 
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.websockets import WebSocketDisconnect
+
+from tokensafe_python.adapters._origin import REFUSAL_BODY, OriginPolicy
 
 # §2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.
 MAX_BODY_BYTES = 8 * 1024 * 1024
@@ -170,12 +173,14 @@ def auth_refusal() -> JSONResponse:
     )
 
 
-def cors_headers(origin: str) -> Dict[str, str]:
-    return {
-        "Access-Control-Allow-Origin": origin or "*",
-        "Access-Control-Allow-Methods": "POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-OUMV-Session-Token",
-    }
+def cors_headers(origin: Optional[str], *, preflight: bool = True) -> Dict[str, str]:
+    """CORS for an accepted request: the origin is reflected, never ``*``."""
+    return OriginPolicy.cors_headers((origin or "").strip() or None, preflight=preflight)
+
+
+def origin_refusal() -> JSONResponse:
+    """HTTP 403 with no CORS headers: the browser cannot read it, nor preflight past it."""
+    return JSONResponse(content=REFUSAL_BODY, status_code=403)
 
 
 class HTTPBinding:
@@ -187,15 +192,38 @@ class HTTPBinding:
         *,
         rpc_path: str = "/__oumv/rpc",
         sse_heartbeat_seconds: Optional[float] = None,
+        allowed_origins: Optional[Iterable[str]] = None,
+        allowed_hosts: Optional[Iterable[str]] = None,
     ):
         self.runtime = runtime
         self.rpc_path = rpc_path
+        # Origin/Host gate (cross-site + DNS rebinding) shared by every binding.
+        self.policy = OriginPolicy(allowed_origins, allowed_hosts)
         if sse_heartbeat_seconds is None:
             sse_heartbeat_seconds = float(os.environ.get("TOKENSAFE_OUMV_SSE_HEARTBEAT", "15"))
         self.sse_heartbeat_seconds = float(sse_heartbeat_seconds)
 
+    def _origin(self, headers) -> Optional[str]:
+        origin = (headers.get("origin") or "").strip()
+        return origin or None
+
+    def admit(self, headers) -> bool:
+        """Origin/Host gate: runs before auth on every OUMV endpoint."""
+        return self.policy.check(headers.get("origin"), headers.get("host"))
+
+    def _with_cors(self, response, headers, *, preflight: bool = False):
+        for key, value in cors_headers(self._origin(headers), preflight=preflight).items():
+            response.headers[key] = value
+        return response
+
     async def rpc_response(self, request) -> JSONResponse:
-        """POST /rpc: authenticate, parse, dispatch, answer (spec §2.2)."""
+        """POST /rpc: origin gate, authenticate, parse, dispatch, answer (spec §2.2)."""
+        if not self.admit(request.headers):
+            return origin_refusal()
+        response = await self._rpc_response(request)
+        return self._with_cors(response, request.headers)
+
+    async def _rpc_response(self, request) -> JSONResponse:
         if not is_authorized(request.headers):
             return auth_refusal()
         content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
@@ -235,8 +263,9 @@ class HTTPBinding:
 
     async def options_response(self, request) -> Response:
         """CORS preflight on the RPC path; 204 with the allowed method/header set."""
-        origin = (request.headers.get("origin") or "").strip()
-        return Response(status_code=204, headers=cors_headers(origin))
+        if not self.admit(request.headers):
+            return origin_refusal()
+        return Response(status_code=204, headers=cors_headers(self._origin(request.headers)))
 
     async def handle_http(self, request):
         """One endpoint for the RPC path: OPTIONS is preflight, everything else POST."""
@@ -250,9 +279,11 @@ class HTTPBinding:
         Every event carries a monotonic `id`; `Last-Event-ID` replays what the
         client missed while it was disconnected.
         """
+        if not self.admit(request.headers):
+            return origin_refusal()
         # §12: an authenticated binding protects SSE too, not just the RPC POST.
         if not is_authorized(request.headers):
-            return auth_refusal()
+            return self._with_cors(auth_refusal(), request.headers)
         last_id = 0
         raw_last = (request.headers.get("last-event-id") or "").strip()
         if raw_last.isdigit():
@@ -276,7 +307,9 @@ class HTTPBinding:
                     next_heartbeat = now + heartbeat_every
                 await asyncio.sleep(0.2)
 
-        return StreamingResponse(event_stream(), media_type="text/event-stream")
+        return self._with_cors(
+            StreamingResponse(event_stream(), media_type="text/event-stream"), request.headers
+        )
 
     async def serve_websocket(self, websocket) -> None:
         """JSON-RPC over WebSocket (spec §2.4) plus server notifications.
@@ -287,7 +320,9 @@ class HTTPBinding:
         """
         # §12: refuse the upgrade itself; a rejected WebSocket close before
         # accept answers HTTP 403, which is the spec's non-dispatch refusal.
-        if not is_authorized(websocket.headers):
+        # WebSocket has no CORS, so the Origin/Host gate is the only cross-site
+        # protection here.
+        if not self.admit(websocket.headers) or not is_authorized(websocket.headers):
             await websocket.close(code=1008)
             return
         await websocket.accept()
@@ -341,6 +376,12 @@ class HTTPBinding:
             forwarder.cancel()
             unsubscribe()
             self.runtime.sessions.delete(state["session"])
+
+    def health_response(self, request, framework: str) -> JSONResponse:
+        """GET /__oumv/health behind the same Origin/Host gate."""
+        if not self.admit(request.headers):
+            return origin_refusal()
+        return self._with_cors(JSONResponse(self.health(framework)), request.headers)
 
     def health(self, framework: str) -> Dict[str, Any]:
         return {

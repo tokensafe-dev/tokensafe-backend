@@ -15,7 +15,19 @@ type HTTPOptions struct {
 	AuthToken              string
 	AuthenticationRequired bool
 	AllowedOrigins         []string
-	Disabled               bool
+	// AllowedHosts extends the loopback Host allowlist (DNS-rebinding guard) when
+	// no token is configured, e.g. a LAN name or a dev proxy hostname.
+	AllowedHosts []string
+	Disabled     bool
+}
+
+// OriginPolicy derives the shared cross-site guard from these options.
+func (o HTTPOptions) OriginPolicy() OriginPolicy {
+	return OriginPolicy{
+		AllowedOrigins:  o.AllowedOrigins,
+		AllowedHosts:    o.AllowedHosts,
+		TokenConfigured: NewAuthorizer(o.AuthToken, o.AuthenticationRequired).Enabled(),
+	}
 }
 
 // MaxBodyBytes is the §2.2 body ceiling: a larger body is refused with HTTP 413
@@ -52,40 +64,16 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	origin := r.Header.Get("Origin")
-
-	// 1. CORS Origin validation
-	if len(h.opts.AllowedOrigins) > 0 {
-		allowed := false
-		for _, o := range h.opts.AllowedOrigins {
-			if o == "*" || (origin != "" && (o == origin || strings.EqualFold(o, origin))) {
-				allowed = true
-				break
-			}
-		}
-
-		if origin != "" && !allowed {
-			http.Error(w, "Forbidden origin", http.StatusForbidden)
-			return
-		}
-
-		if allowed && origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-		}
-	} else if h.opts.AuthenticationRequired || strings.TrimSpace(h.opts.AuthToken) != "" {
-		// When authentication is required and no explicit allowed origins are set,
-		// do not emit wildcard CORS. If Origin is present, reject cross-origin unless explicitly allowed.
-		if origin != "" {
-			http.Error(w, "Cross-origin requests forbidden without explicit allowed origins", http.StatusForbidden)
-			return
-		}
-	} else {
-		// Local unauthenticated development fallback
-		if origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-		} else {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-		}
+	// 1. Origin / Host (DNS rebinding) guard, shared with SSE and WS. A refused
+	// request gets a bare 403 with no CORS headers; an accepted Origin is
+	// reflected (never `*`).
+	decision, ok := h.opts.OriginPolicy().Guard(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Add("Vary", "Origin")
+	if decision.AllowOrigin != "" {
+		w.Header().Set("Access-Control-Allow-Origin", decision.AllowOrigin)
 	}
 
 	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")

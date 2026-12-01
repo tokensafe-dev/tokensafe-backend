@@ -85,6 +85,7 @@ func Mount(r chi.Router, rt *oumv.Runtime, opts ...Options) error {
 		AuthToken:              rt.Config().Security.AuthToken,
 		AuthenticationRequired: rt.Config().Security.AuthenticationRequired,
 		AllowedOrigins:         rt.Config().Security.AllowedOrigins,
+		AllowedHosts:           rt.Config().Security.AllowedHosts,
 		Disabled:               false,
 	}
 	// POST/OPTIONS for JSON-RPC; GET on the same path is the WebSocket upgrade.
@@ -93,8 +94,8 @@ func Mount(r chi.Router, rt *oumv.Runtime, opts ...Options) error {
 	eventsPath := strings.TrimSuffix(rpcPath, "/rpc") + "/events"
 	// §12: one authorizer for every binding, so SSE/WS cannot be the unguarded door.
 	authorizer := transport.NewAuthorizer(rt.Config().Security.AuthToken, rt.Config().Security.AuthenticationRequired)
-	sseHandler := transport.NewSSEHandler(rt, transport.SSEOptions{Auth: authorizer})
-	wsHandler := transport.NewWSHandler(transport.NewDispatcher(rt), rt, transport.WSOptions{Auth: authorizer})
+	sseHandler := transport.NewSSEHandler(rt, transport.SSEOptions{Auth: authorizer, Origin: httpOpts.OriginPolicy()})
+	wsHandler := transport.NewWSHandler(transport.NewDispatcher(rt), rt, transport.WSOptions{Auth: authorizer, Origin: httpOpts.OriginPolicy()})
 	r.Get(eventsPath, func(w http.ResponseWriter, req *http.Request) {
 		sseHandler.ServeHTTP(w, req)
 	})

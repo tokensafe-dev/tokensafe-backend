@@ -214,7 +214,9 @@ $l0data = $l0['data'] ?? [];
 check('L0 carries the required pulse fields', isset($l0data['status'], $l0data['uptimeSeconds'], $l0data['activeRoutes'], $l0data['errorCount1m'], $l0data['framework']));
 check('L0 detects the laravel framework', ($l0data['framework'] ?? '') === 'laravel', (string) ($l0data['framework'] ?? ''));
 $routeCount = (int) ($l0data['activeRoutes'] ?? 0);
-check('L0 counts 26 detected routes', $routeCount === 26, (string) $routeCount);
+// 27 = 26 routes/*.php routes + POST /__oumv_sandbox_probe, the closure registered in
+// bootstrap/app.php's `then` hook for the verify-sandbox-rolls-back certification case.
+check('L0 counts 27 detected routes', $routeCount === 27, (string) $routeCount);
 
 $l1 = result(rpc('oumv/observe', ['level' => 'L1']));
 $routes = $l1['data']['routes'] ?? [];
@@ -222,7 +224,8 @@ $byKey = [];
 foreach ($routes as $route) {
     $byKey[$route['method'] . ' ' . $route['path']] = $route['handlerName'];
 }
-check('L1 exposes 26 routes', count($routes) === 26, (string) count($routes));
+check('L1 exposes 27 routes', count($routes) === 27, (string) count($routes));
+check('L1 lists the bootstrap sandbox probe POST /__oumv_sandbox_probe', ($byKey['POST /__oumv_sandbox_probe'] ?? '') === '{closure}');
 check('L1 resolves the group prefix /admin/stats', ($byKey['GET /admin/stats'] ?? '') === 'UserController#stats');
 check('L1 resolves controller-group strings /admin/profile', ($byKey['GET /admin/profile'] ?? '') === 'UserController#profile');
 check('L1 expands apiResource /orders', ($byKey['GET /orders'] ?? '') === 'OrderController#index' && ($byKey['DELETE /orders/{order}'] ?? '') === 'OrderController#destroy');
@@ -465,7 +468,8 @@ foreach (($l1After['data']['routes'] ?? []) as $route) {
 }
 check('array-form group prefix is applied', ($after['GET /v2/users'] ?? '') === 'UserController#index', json_encode(array_keys($after)));
 check('resource only() filters the actions', isset($after['GET /widgets'], $after['GET /widgets/{widget}']) && !isset($after['GET /widgets/create']) && !isset($after['DELETE /widgets/{widget}']));
-check('catalog invalidates after a mutation', ($l1After['data']['total'] ?? 0) === 29, (string) ($l1After['data']['total'] ?? 0));
+// 27 baseline + 3 routes from the created route file.
+check('catalog invalidates after a mutation', ($l1After['data']['total'] ?? 0) === 30, (string) ($l1After['data']['total'] ?? 0));
 
 // --- verify ---------------------------------------------------------------
 

@@ -2,6 +2,7 @@ import type http from 'node:http';
 import { ERROR_CODES } from '../errors.js';
 import type { OumvRuntime } from '../runtime.js';
 import { Dispatcher, dispatchAll, failure, parsePayload, type JsonRpcRequest } from './dispatcher.js';
+import { checkFetchRequest, corsHeadersFor, createOriginPolicy, refusalMessage, type OriginVerdict } from './origin.js';
 
 /**
  * Web `Request`/`Response` binding for runtimes whose host speaks fetch
@@ -13,16 +14,27 @@ export interface FetchHandlerOptions {
   runtime: OumvRuntime;
   authToken?: string;
   maxBodyBytes?: number;
-  /** `Access-Control-Allow-Origin` value; false disables CORS headers (default '*'). */
-  cors?: string | false;
+  /**
+   * Extra allowed origin(s), merged into `allowedOrigins`; `false` never emits CORS
+   * headers (same-origin hosts such as Next Route Handlers). The default reflects
+   * an accepted origin (loopback or allowlisted) and is never `*`; a `'*'` entry is
+   * ignored. Foreign origins are refused with 403 in every mode.
+   */
+  cors?: string | string[] | false;
+  /** Origins accepted besides loopback (also `OUMV_ALLOWED_ORIGINS`). */
+  allowedOrigins?: string[];
+  /** Host names accepted besides loopback when no token is set (also `OUMV_ALLOWED_HOSTS`). */
+  allowedHosts?: string[];
 }
 
 export interface FetchHandlers {
   /** JSON-RPC over POST (spec §2.2); `OPTIONS` answers the CORS preflight. */
   POST: (request: Request) => Promise<Response>;
-  OPTIONS: () => Response;
+  OPTIONS: (request?: Request) => Response;
   /** SSE event stream (spec §2.3) with `Last-Event-ID` replay. */
   GET: (request: Request) => Response;
+  /** The shared origin/host verdict, for bindings that own another endpoint (WS upgrade). */
+  checkOrigin: (request: Request) => OriginVerdict;
 }
 
 /** Spec §12: a configured token is always required; no token stays open for dev. */
@@ -42,24 +54,36 @@ export function createFetchHandlers(options: FetchHandlerOptions): FetchHandlers
   const dispatcher = new Dispatcher(runtime);
   const token = options.authToken ?? runtime.authToken ?? '';
   const maxBodyBytes = options.maxBodyBytes ?? runtime.maxBodyBytes;
-  const corsOrigin = options.cors === false ? null : options.cors ?? '*';
+  const emitCors = options.cors !== false;
+  const corsOrigins = typeof options.cors === 'string' ? [options.cors] : Array.isArray(options.cors) ? options.cors : [];
+  const policy = createOriginPolicy({
+    allowedOrigins: [...corsOrigins, ...(options.allowedOrigins ?? []), ...runtime.allowedOrigins],
+    allowedHosts: [...(options.allowedHosts ?? []), ...runtime.allowedHosts],
+    token,
+  });
 
-  const withCors = (headers: Record<string, string>): Record<string, string> => {
-    if (corsOrigin === null) return headers;
-    return {
-      ...headers,
-      'Access-Control-Allow-Origin': corsOrigin,
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-OUMV-Session-Token',
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    };
+  const judge = (request: Request): OriginVerdict => checkFetchRequest(policy, request);
+
+  const withCors = (verdict: OriginVerdict, headers: Record<string, string>): Record<string, string> =>
+    emitCors ? { ...headers, ...corsHeadersFor(verdict) } : headers;
+
+  const forbidden = (verdict: OriginVerdict): Response =>
+    new Response(JSON.stringify(failure(null, ERROR_CODES.PERMISSION_DENIED, refusalMessage(verdict))), {
+      status: 403,
+      headers: JSON_HEADERS,
+    });
+
+  const OPTIONS = (request?: Request): Response => {
+    const verdict: OriginVerdict = request ? judge(request) : { ok: true };
+    if (!verdict.ok) return forbidden(verdict);
+    return new Response(null, { status: 204, headers: withCors(verdict, {}) });
   };
 
-  const jsonResponse = (payload: unknown, status = 200): Response =>
-    new Response(JSON.stringify(payload), { status, headers: withCors(JSON_HEADERS) });
-
-  const OPTIONS = (): Response => new Response(null, { status: 204, headers: withCors({}) });
-
   const POST = async (request: Request): Promise<Response> => {
+    const verdict = judge(request);
+    if (!verdict.ok) return forbidden(verdict);
+    const jsonResponse = (payload: unknown, status = 200): Response =>
+      new Response(JSON.stringify(payload), { status, headers: withCors(verdict, JSON_HEADERS) });
     if (!isAuthorizedFetchRequest(request, token)) {
       return jsonResponse(
         failure(null, ERROR_CODES.PERMISSION_DENIED, 'PERMISSION_DENIED: invalid OUMV session token'),
@@ -96,10 +120,12 @@ export function createFetchHandlers(options: FetchHandlerOptions): FetchHandlers
   };
 
   const GET = (request: Request): Response => {
+    const verdict = judge(request);
+    if (!verdict.ok) return forbidden(verdict);
     if (!isAuthorizedFetchRequest(request, token)) {
-      return jsonResponse(
-        failure(null, ERROR_CODES.PERMISSION_DENIED, 'PERMISSION_DENIED: invalid OUMV session token'),
-        401
+      return new Response(
+        JSON.stringify(failure(null, ERROR_CODES.PERMISSION_DENIED, 'PERMISSION_DENIED: invalid OUMV session token')),
+        { status: 401, headers: withCors(verdict, JSON_HEADERS) }
       );
     }
     const encoder = new TextEncoder();
@@ -147,7 +173,7 @@ export function createFetchHandlers(options: FetchHandlerOptions): FetchHandlers
 
     return new Response(stream, {
       status: 200,
-      headers: withCors({
+      headers: withCors(verdict, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
         Connection: 'keep-alive',
@@ -156,7 +182,7 @@ export function createFetchHandlers(options: FetchHandlerOptions): FetchHandlers
     });
   };
 
-  return { POST, OPTIONS, GET };
+  return { POST, OPTIONS, GET, checkOrigin: judge };
 }
 
 /** Bridges a Web handler into the Node listener the runtime dispatches verify through. */

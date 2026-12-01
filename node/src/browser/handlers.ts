@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BridgeBroker, getOrCreateBridgeBroker, peekBridgeBroker } from './bridge.js';
 import type { OumvRuntime } from '../runtime.js';
+import { checkFetchRequest, createOriginPolicy, refusalMessage } from '../transport/origin.js';
 
 /**
  * Bridge Route Handlers for Next.js App Router (spec §7.4).
@@ -37,6 +38,10 @@ export interface NextBridgeHandlerOptions {
   enabled?: boolean;
   /** Override the served browser module (defaults to the vendored client). */
   clientCode?: string;
+  /** Page origins accepted besides loopback (also `OUMV_ALLOWED_ORIGINS`). */
+  allowedOrigins?: string[];
+  /** Host names accepted besides loopback (also `OUMV_ALLOWED_HOSTS`). */
+  allowedHosts?: string[];
 }
 
 export interface NextBridgeHandlers {
@@ -69,6 +74,19 @@ export function resolveBridgeWorkspace(explicit?: string): string {
 export function createNextBridgeHandlers(options: NextBridgeHandlerOptions = {}): NextBridgeHandlers {
   const workspaceDir = resolveBridgeWorkspace(options.workspaceDir);
   const enabled = options.enabled ?? process.env.NODE_ENV !== 'production';
+  // Shared cross-site guard (transport/origin.ts). The in-page bridge runs on the
+  // app's own loopback origin, so that path passes; a foreign page or a
+  // rebinding Host is refused. `register` is unauthenticated by design (it is how
+  // a tab gets its token), so the transport token never relaxes the Host check
+  // here: the policy is always built token-less. Same-origin: no CORS headers.
+  const policy = createOriginPolicy({
+    allowedOrigins: [...(options.allowedOrigins ?? []), ...(options.runtime?.allowedOrigins ?? [])],
+    allowedHosts: [...(options.allowedHosts ?? []), ...(options.runtime?.allowedHosts ?? [])],
+  });
+  const refuse = (request: Request): Response | null => {
+    const verdict = checkFetchRequest(policy, request);
+    return verdict.ok ? null : json(403, { error: 'bridge_forbidden', message: refusalMessage(verdict) });
+  };
 
   let broker: BridgeBroker | undefined =
     options.broker ?? peekBridgeBroker(workspaceDir) ?? getOrCreateBridgeBroker(workspaceDir);
@@ -80,6 +98,8 @@ export function createNextBridgeHandlers(options: NextBridgeHandlerOptions = {})
 
   const GET = async (request: Request): Promise<Response> => {
     if (!enabled) return json(404, { error: 'bridge_disabled' });
+    const refused = refuse(request);
+    if (refused) return refused;
     const url = new URL(request.url);
 
     if (url.searchParams.get('client') === '1') {
@@ -153,6 +173,8 @@ export function createNextBridgeHandlers(options: NextBridgeHandlerOptions = {})
 
   const POST = async (request: Request): Promise<Response> => {
     if (!enabled) return json(404, { error: 'bridge_disabled' });
+    const refused = refuse(request);
+    if (refused) return refused;
     const url = new URL(request.url);
     let raw: string;
     try {

@@ -128,6 +128,7 @@ func New(configs ...AppConfig) *App {
 			AuthToken:              rCfg.Security.AuthToken,
 			AuthenticationRequired: rCfg.Security.AuthenticationRequired,
 			AllowedOrigins:         rCfg.Security.AllowedOrigins,
+			AllowedHosts:           rCfg.Security.AllowedHosts,
 			Disabled:               false,
 		}
 		app.mux.Handle(app.rpcPath, transport.NewHTTPHandler(dispatcher, httpOpts))

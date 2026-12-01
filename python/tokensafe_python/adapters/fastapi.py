@@ -8,7 +8,7 @@ Starlette adapter in ``adapters/_http_binding.py``; this module only adds the
 FastAPI-specific route/schema introspection and lifecycle hooks.
 """
 
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Iterable, Optional
 
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -56,6 +56,8 @@ class TokenSafeFastAPI:
         project_root: Optional[str] = None,
         permissions: Optional[Dict[str, Any]] = None,
         read_only: bool = False,
+        allowed_origins: Optional[Iterable[str]] = None,
+        allowed_hosts: Optional[Iterable[str]] = None,
     ):
         self.app = app
         self.rpc_path = rpc_path
@@ -72,7 +74,12 @@ class TokenSafeFastAPI:
             read_only=read_only,
         )
         # One transport implementation for both Python adapters.
-        self._binding = HTTPBinding(self.runtime, rpc_path=rpc_path)
+        self._binding = HTTPBinding(
+            self.runtime,
+            rpc_path=rpc_path,
+            allowed_origins=allowed_origins,
+            allowed_hosts=allowed_hosts,
+        )
         # SSE heartbeat cadence; tests shrink it to milliseconds.
         self.sse_heartbeat_seconds = self._binding.sse_heartbeat_seconds
 
@@ -174,6 +181,11 @@ class TokenSafeFastAPI:
         async def handle_rpc(request: Request):
             return await self._binding.rpc_response(request)
 
+        @self.app.options(self.rpc_path, include_in_schema=False)
+        async def handle_rpc_preflight(request: Request):
+            """CORS preflight behind the Origin/Host gate (never ``*``)."""
+            return await self._binding.options_response(request)
+
         @self.app.get("/__oumv/events", include_in_schema=False)
         async def handle_events(request: Request) -> StreamingResponse:
             """SSE event stream (spec §2.3) with Last-Event-ID replay."""
@@ -185,8 +197,8 @@ class TokenSafeFastAPI:
             await self._binding.serve_websocket(websocket)
 
         @self.app.get("/__oumv/health", include_in_schema=False)
-        async def handle_health():
-            return self._binding.health("fastapi")
+        async def handle_health(request: Request):
+            return self._binding.health_response(request, "fastapi")
 
     def _register_lifecycle_events(self):
         """Hooks into startup and shutdown events for runtime.json registration."""
@@ -253,6 +265,8 @@ def mount_tokensafe(
     project_root: Optional[str] = None,
     permissions: Optional[Dict[str, Any]] = None,
     read_only: bool = False,
+    allowed_origins: Optional[Iterable[str]] = None,
+    allowed_hosts: Optional[Iterable[str]] = None,
 ) -> Any:
     """One-liner helper to mount the UARP runtime onto an ASGI application.
 
@@ -280,6 +294,8 @@ def mount_tokensafe(
             project_root=project_root,
             permissions=permissions,
             read_only=read_only,
+            allowed_origins=allowed_origins,
+            allowed_hosts=allowed_hosts,
         )
     return TokenSafeFastAPI(
         app=app,
@@ -292,4 +308,6 @@ def mount_tokensafe(
         project_root=project_root,
         permissions=permissions,
         read_only=read_only,
+        allowed_origins=allowed_origins,
+        allowed_hosts=allowed_hosts,
     )

@@ -173,6 +173,37 @@ describe('Elysia plugin', () => {
   });
 });
 
+describe('Elysia cross-site guard', () => {
+  const opened = (url: string, headers: Record<string, string>) =>
+    new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(url, { headers } as any);
+      ws.onopen = () => {
+        resolve(true);
+        ws.close();
+      };
+      ws.onerror = () => resolve(false);
+      ws.onclose = () => resolve(false);
+    });
+
+  it('refuses a foreign origin on the WebSocket upgrade and the preflight', async () => {
+    const { adapter, app, port, base } = await start();
+    try {
+      const wsUrl = `ws://127.0.0.1:${port}/__oumv/rpc`;
+      expect(await opened(wsUrl, { Origin: 'https://evil.example' })).toBe(false);
+      expect(await opened(wsUrl, { Origin: 'http://localhost:3000' })).toBe(true);
+      const preflight = await fetch(`${base}/__oumv/rpc`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://evil.example' },
+      });
+      expect(preflight.status).toBe(403);
+      expect(preflight.headers.get('access-control-allow-origin')).toBeNull();
+    } finally {
+      await adapter.dispose();
+      app.stop();
+    }
+  });
+});
+
 afterAll(() => {
   rmSync(home, { recursive: true, force: true });
 });

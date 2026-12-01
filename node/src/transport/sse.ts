@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { OumvRuntime } from '../runtime.js';
-import { isAuthorized } from './http.js';
+import { guardOrigin, isAuthorized, originPolicyFor } from './http.js';
 
 export interface SseOptions {
   runtime: OumvRuntime;
@@ -8,6 +8,8 @@ export interface SseOptions {
   requireAuth?: boolean;
   heartbeatMs?: number;
   pollMs?: number;
+  allowedOrigins?: string[];
+  allowedHosts?: string[];
 }
 
 /**
@@ -20,11 +22,13 @@ export function createSseHandler(options: SseOptions) {
   const pollMs = options.pollMs ?? 300;
   const eventsPath = runtime.transportPath.replace(/\/rpc$/, '/events');
   const token = options.authToken ?? runtime.authToken ?? '';
+  const policy = originPolicyFor(runtime, options, token);
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
     // Express strips the mount prefix from req.url; originalUrl keeps it.
     const pathname = String((req as any).originalUrl ?? req.url ?? '').split('?')[0];
     if (pathname !== eventsPath) return false;
+    if (!guardOrigin(policy, req, res)) return true;
 
     if (req.method !== 'GET') {
       res.statusCode = 405;

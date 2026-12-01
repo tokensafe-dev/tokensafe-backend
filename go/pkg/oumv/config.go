@@ -65,6 +65,9 @@ type SecurityConfig struct {
 	AuthenticationRequired bool     `json:"authenticationRequired"`
 	AuthToken              string   `json:"authToken,omitempty"`
 	AllowedOrigins         []string `json:"allowedOrigins"`
+	// AllowedHosts extends the loopback Host allowlist used as the DNS-rebinding
+	// guard when no token is configured.
+	AllowedHosts []string `json:"allowedHosts,omitempty"`
 }
 
 // TransportConfig defines network listener and route exposure settings.
@@ -188,6 +191,9 @@ func ResolveRuntimeConfig(base *RuntimeConfig) (RuntimeConfig, error) {
 		if len(base.Security.AllowedOrigins) > 0 {
 			cfg.Security.AllowedOrigins = append([]string{}, base.Security.AllowedOrigins...)
 		}
+		if len(base.Security.AllowedHosts) > 0 {
+			cfg.Security.AllowedHosts = append([]string{}, base.Security.AllowedHosts...)
+		}
 		// If base explicitly provided non-zero capabilities, adopt them
 		if base.Capabilities != (CapabilitiesConfig{}) {
 			cfg.Capabilities = base.Capabilities
@@ -239,14 +245,12 @@ func ResolveRuntimeConfig(base *RuntimeConfig) (RuntimeConfig, error) {
 		cfg.Security.AuthToken = strings.TrimSpace(envToken)
 		cfg.Security.AuthenticationRequired = true
 	}
-	if envOrigins := os.Getenv("TOKENSAFE_OUMV_ALLOWED_ORIGINS"); envOrigins != "" {
-		for _, o := range strings.Split(envOrigins, ",") {
-			trimmed := strings.TrimSpace(o)
-			if trimmed != "" {
-				cfg.Security.AllowedOrigins = append(cfg.Security.AllowedOrigins, trimmed)
-			}
-		}
-	}
+	// Comma-separated allowlists; the unprefixed OUMV_* names are the
+	// cross-runtime contract shared with the Node/Python/Java/PHP/.NET adapters.
+	cfg.Security.AllowedOrigins = append(cfg.Security.AllowedOrigins,
+		envList("TOKENSAFE_OUMV_ALLOWED_ORIGINS", "OUMV_ALLOWED_ORIGINS")...)
+	cfg.Security.AllowedHosts = append(cfg.Security.AllowedHosts,
+		envList("TOKENSAFE_OUMV_ALLOWED_HOSTS", "OUMV_ALLOWED_HOSTS")...)
 
 	// Capabilities overrides from env
 	if val, exists := os.LookupEnv("TOKENSAFE_OUMV_OBSERVE"); exists {
@@ -392,4 +396,17 @@ func DefaultDevelopmentRuntimeConfig() *RuntimeConfig {
 		cfg.Capabilities.Verify = false
 	}
 	return cfg
+}
+
+// envList reads comma-separated environment variables into one trimmed list.
+func envList(names ...string) []string {
+	var out []string
+	for _, name := range names {
+		for _, v := range strings.Split(os.Getenv(name), ",") {
+			if v = strings.TrimSpace(v); v != "" {
+				out = append(out, v)
+			}
+		}
+	}
+	return out
 }
