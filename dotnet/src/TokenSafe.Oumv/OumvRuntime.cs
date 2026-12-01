@@ -26,6 +26,10 @@ public sealed class OumvRuntime
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset StoredAt, JsonNode Result)> _idempotency = new(StringComparer.Ordinal);
     private volatile string _lastRequestId = string.Empty;
     private readonly object _traceGate = new();
+    // §4.3 atomicity: the OCC read-check-write pair must not interleave. Two edits
+    // based on the same expectedVersion used to both pass and one update vanished;
+    // one gate serialises every mutation, batch included (Go/Node parity).
+    private readonly object _editLock = new();
     private readonly DateTimeOffset _started;
     // §8.5 closed registry: the writing methods are absent, not guarded. Built once so
     // no handler can be reached later and no setting can widen it at request time.
@@ -212,14 +216,14 @@ public sealed class OumvRuntime
                 "oumv/handshake" => Handshake(paramsNode),
                 "oumv/disconnect" => Disconnect(paramsNode),
                 "oumv/observe" => Observe(paramsNode),
-                "oumv/understand" => await UnderstandAsync(paramsNode, cancellationToken),
+                "oumv/understand" => await UnderstandAsync(paramsNode, effectiveToken),
                 "oumv/getSource" => GetSource(paramsNode),
                 "oumv/applyEdit" => await ApplyEditIdempotentAsync(paramsNode, effectiveToken),
                 "oumv/previewEdit" => PreviewEditIdempotent(paramsNode),
                 "oumv/index" => IndexSymbols(paramsNode),
-                "oumv/build" => await BuildAsync(paramsNode, cancellationToken),
+                "oumv/build" => await BuildAsync(paramsNode, effectiveToken),
                 "oumv/cancel" => Cancel(paramsNode),
-                "oumv/query" => await QueryAsync(paramsNode, cancellationToken),
+                "oumv/query" => await QueryAsync(paramsNode, effectiveToken),
                 "oumv/verify" => await VerifyAsync(paramsNode, effectiveToken),
                 _ => throw new OumvException(OumvErrorCode.MethodNotFound, $"METHOD_NOT_FOUND: {method}"),
             };
@@ -783,10 +787,17 @@ public sealed class OumvRuntime
                 throw OumvException.Validation(
                     "VALIDATION_FAILED: verify is not supported on an applyEdit batch; send a single edit or call verify separately",
                     new Dictionary<string, object?> { ["reason"] = "verify_not_batchable" });
-            return ApplyEditBatch(parameters, edits);
+            lock (_editLock)
+            {
+                return ApplyEditBatch(parameters, edits);
+            }
         }
 
-        var result = ApplyEditSingle(parameters);
+        JsonObject result;
+        lock (_editLock)
+        {
+            result = ApplyEditSingle(parameters);
+        }
         PublishState(
             OumvJson.Str(result["path"]) ?? string.Empty,
             (OumvJson.Str(parameters["mode"]) ?? "replace").ToLowerInvariant(),
@@ -1585,6 +1596,7 @@ public sealed class OumvRuntime
 
     private async Task<JsonNode> BuildAsync(JsonObject parameters, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var requested = OumvJson.Str(parameters["command"])?.Trim();
         var command = string.IsNullOrEmpty(requested) ? _options.BuildCommand : requested;
         var timeoutMs = Math.Clamp(OumvJson.Int(parameters["timeoutMs"]) ?? 120_000, 1_000, 600_000);
@@ -1645,8 +1657,15 @@ public sealed class OumvRuntime
         }
         catch (OperationCanceledException)
         {
-            timedOut = true;
             try { process.Kill(entireProcessTree: true); } catch (Exception) { /* already gone */ }
+            // §3: a cancel is -32008 reason="cancelled", never a fabricated "timeout"
+            // verdict for a build the runtime itself stopped.
+            if (cancellationToken.IsCancellationRequested)
+                throw new OumvException(
+                    OumvErrorCode.RuntimeUnavailable,
+                    "RUNTIME_UNAVAILABLE: request cancelled",
+                    new Dictionary<string, object?> { ["reason"] = "cancelled" });
+            timedOut = true;
         }
         stopwatch.Stop();
 

@@ -88,8 +88,11 @@ PY
 start_cmd() {
   case "$1" in
     go) echo "$WORK/certserver -addr 127.0.0.1:{port} -workspace $WORK/go" ;;
-    python) echo "env PYTHONPATH=$REPO/python TOKENSAFE_CERT_HOST=127.0.0.1 TOKENSAFE_CERT_PORT={port} $PYTHON_BIN -m uvicorn cert_app:app --host 127.0.0.1 --port {port}" ;;
-    node) echo "env CHAOS_PORT={port} node $REPO/node/chaos/server.mjs" ;;
+    # The throwaway chaos host is a local dev server: name the tier explicitly,
+    # because an unset tier is production and the runtime then stays fail-closed
+    # (no OUMV route, no handshake) without a token.
+    python) echo "env APP_ENV=development PYTHONPATH=$REPO/python TOKENSAFE_CERT_HOST=127.0.0.1 TOKENSAFE_CERT_PORT={port} $PYTHON_BIN -m uvicorn cert_app:app --host 127.0.0.1 --port {port}" ;;
+    node) echo "env APP_ENV=development CHAOS_PORT={port} node $REPO/node/chaos/server.mjs" ;;
     java) echo "java $REPO/java/src/dev/tokensafe/oumv/OumvSpring.java --root $WORK/java --port {port}" ;;
     php) echo "php -S 127.0.0.1:{port} $REPO/php/bin/oumv-php --root $WORK/php" ;;
     # The chaos app is a throwaway local host, not a deployment: name the dev

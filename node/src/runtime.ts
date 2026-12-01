@@ -19,6 +19,7 @@ import {
 import { resolveWorkspacePath, splitSourceTarget } from './paths.js';
 import { buildCommandAllowed } from './env.js';
 import { SessionRegistry } from './sessions.js';
+import { CancellationRegistry, requestCancelled } from './cancellation.js';
 import type { BrowserBridge, BrowserSnapshot } from './browser/types.js';
 
 export const PROTOCOL_VERSION = '1.8.0';
@@ -253,6 +254,8 @@ export class OumvRuntime {
   readonly transportPath: string;
   readonly maxBodyBytes: number;
   readonly sessions: SessionRegistry;
+  /** §3 (wire 1.6.0): requestId -> in-flight entry, per session. */
+  readonly cancellation: CancellationRegistry;
   authToken: string;
   /** Cross-site guard allowlists every binding merges with its own options and env. */
   readonly allowedOrigins: string[];
@@ -283,7 +286,7 @@ export class OumvRuntime {
 
   constructor(options: OumvRuntimeOptions = {}) {
     this.name = options.name || 'tokensafe-node';
-    this.version = options.version || '0.17.1';
+    this.version = options.version || '0.17.2';
     // Canonical root: `resolveWorkspacePath` realpaths the target, so a symlinked
     // root (macOS /var → /private/var) would otherwise leak `../../..` into every
     // reported `path`/`backupPath`.
@@ -306,6 +309,7 @@ export class OumvRuntime {
     // §3 idempotency (wire 1.6.0): session-scoped key -> first final result.
     this.idempotency = new Map<string, Record<string, unknown>>();
     this.sessions = new SessionRegistry(options.sessionTtlSeconds ?? 3600);
+    this.cancellation = new CancellationRegistry();
     this.handler = options.handler;
     // Spec §8.5: the universal read-only switch. Go, the FastAPI autoload and this
     // runtime all read the same variable, so one deployment setting means the same
@@ -920,10 +924,32 @@ export class OumvRuntime {
     return `${String(params.sessionId ?? 'default')}:${String(key)}`;
   }
 
-  /** §3 best-effort cancellation: nothing here is observably in-flight (§3 contract). */
+  /**
+   * §3 (wire 1.6.0) best-effort cancellation. A request the dispatcher registered
+   * as in-flight is actually cancelled: the flag stops its cooperative checkpoints
+   * and aborts the child process a build is waiting on. A finished or unknown
+   * requestId stays a result (§3: never an error).
+   */
   cancel(params: Record<string, any> = {}): Record<string, unknown> {
-    if (params.target === 'last') return { cancelled: false, finished: true };
-    return { cancelled: false, requestId: params.requestId };
+    const sessionId = String(params.sessionId ?? '');
+    const requestId = String(params.requestId ?? '').trim();
+    const targetLast = String(params.target ?? '').trim() === 'last';
+    if (!requestId && !targetLast) {
+      throw validationFailed(
+        'VALIDATION_FAILED: requestId is required (or target="last")',
+        { reason: 'request_id_required' }
+      );
+    }
+    return this.cancellation.cancel(sessionId, requestId, targetLast) as Record<string, unknown>;
+  }
+
+  /** Throws the §3 -32008 when the caller's request was cancelled. */
+  private throwIfCancelled(params: Record<string, any>): void {
+    const entry = this.cancellation.find(
+      String(params?.sessionId ?? ''),
+      String(params?.requestId ?? '')
+    );
+    if (entry?.cancelled) throw requestCancelled();
   }
 
   /** §4.4 dry-run: applyEdit's guard order, no bytes written, diff optional. */
@@ -1116,13 +1142,18 @@ export class OumvRuntime {
         { reason: 'build_command_not_allowed', command: requested }
       );
     }
+    this.throwIfCancelled(params);
+    const inFlight = this.cancellation.find(
+      String(params.sessionId ?? ''),
+      String(params.requestId ?? '')
+    );
     const [argv0, ...argvRest] = command.split(/\s+/);
     const timeoutMs = Math.max(1000, Math.min(Number(params.timeoutMs) || 120000, 600000));
     const started = Date.now();
     const diagnostics: Array<Record<string, unknown>> = [];
     let failed = false;
     await new Promise<void>((resolve) => {
-      execFile(argv0, argvRest, { cwd: this.workspaceDir, timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
+      execFile(argv0, argvRest, { cwd: this.workspaceDir, timeout: timeoutMs, windowsHide: true, signal: inFlight?.abort.signal }, (err, stdout, stderr) => {
         failed = Boolean(err);
         for (const line of String(stderr || '').split('\n').concat(String(stdout || '').split('\n'))) {
           if (!line.trim() || diagnostics.length >= 50) continue;
@@ -1137,6 +1168,9 @@ export class OumvRuntime {
         resolve();
       });
     });
+    // §3: a cancelled build answers -32008 instead of reporting a verdict it never
+    // reached; the abort killed the child process before it could touch the tree.
+    this.throwIfCancelled(params);
     for (const diag of diagnostics.filter((d) => d.severity === 'error').slice(0, 20)) {
       this.publishEvent('diagnostic', diag);
     }
@@ -1737,6 +1771,7 @@ export class OumvRuntime {
   /* ------------------------------------------------------------------ verify */
 
   async verify(params: Record<string, any> = {}): Promise<Record<string, unknown>> {
+    this.throwIfCancelled(params);
     const sandbox = params?.sandbox as { mode?: string } | undefined;
     if (sandbox && sandbox.mode) {
       if (sandbox.mode !== 'rollback') {

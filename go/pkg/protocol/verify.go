@@ -2,11 +2,13 @@ package protocol
 
 // VerifyParams defines the request payload for `oumv/verify`.
 type VerifyParams struct {
-	Target  string            `json:"target"`            // e.g. "POST /api/v1/orders" or handler name
-	Action  string            `json:"action"`            // e.g. "invoke", "execute"
-	Payload interface{}       `json:"payload,omitempty"` // Request body / params
-	Headers map[string]string `json:"headers,omitempty"`
-	Method  string            `json:"method,omitempty"` // overrides the method in Target
+	SessionID string            `json:"sessionId,omitempty"`
+	RequestID string            `json:"requestId,omitempty"`
+	Target    string            `json:"target"`            // e.g. "POST /api/v1/orders" or handler name
+	Action    string            `json:"action"`            // e.g. "invoke", "execute"
+	Payload   interface{}       `json:"payload,omitempty"` // Request body / params
+	Headers   map[string]string `json:"headers,omitempty"`
+	Method    string            `json:"method,omitempty"` // overrides the method in Target
 	// Steps runs ordered requests against one application instance so state created
 	// by an earlier step is visible to later ones (spec §4.4).
 	Steps []VerifyStep `json:"steps,omitempty"`

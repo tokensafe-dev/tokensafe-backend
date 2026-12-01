@@ -59,12 +59,12 @@ cp "$HERE/testdata/plain/probe.php" "$TMP/laravel/plain-probe.php"
 
 echo
 echo "▸ 1/3 stdio: handshake, observe, getSource, applyEdit, verify, understand (Laravel fixture)"
-TOKENSAFE_OUMV_BUILD_ALLOWLIST="echo allowlisted-build" \
+TOKENSAFE_OUMV_BUILD_ALLOWLIST="echo allowlisted-build,sleep 5" \
   "$PHP" "$HERE/selftest.php" "$TMP/laravel" "$ADAPTER"
 
 echo
 echo "▸ 2/3 static scan: Symfony #[Route] attributes"
-TOKENSAFE_OUMV_BUILD_ALLOWLIST="echo allowlisted-build" \
+TOKENSAFE_OUMV_BUILD_ALLOWLIST="echo allowlisted-build,sleep 5" \
   "$PHP" "$HERE/selftest.php" "$TMP/symfony" "$ADAPTER" --symfony
 
 echo

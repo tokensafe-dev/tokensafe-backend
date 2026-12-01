@@ -399,12 +399,33 @@ public sealed class SourceEditor
         return index < 0 ? text : string.Concat(text.AsSpan(0, index), replacement, text.AsSpan(index + target.Length));
     }
 
-    /// <summary>Writes bytes, creating the parent directory (create/rename targets).</summary>
+    /// <summary>
+    /// Writes bytes through a same-directory temp file + rename: a crash or a
+    /// concurrent reader sees the old bytes or the new bytes, never a truncation
+    /// (File.WriteAllText truncates first, so a SIGKILL mid-write tore the file).
+    /// </summary>
     public void Write(string absolute, string content)
     {
         var directory = Path.GetDirectoryName(absolute);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-        File.WriteAllText(absolute, content, new UTF8Encoding(false));
+        var temp = Path.Combine(
+            directory ?? ".",
+            $".{Path.GetFileName(absolute)}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                var bytes = new UTF8Encoding(false).GetBytes(content);
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, absolute, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(temp); } catch { /* best effort */ }
+            throw;
+        }
     }
 
     /// <summary>Keeps the previous bytes under .tokensafe/backups and returns the relative path.</summary>

@@ -128,17 +128,6 @@ func (r *Runtime) previewOne(item protocol.ApplyEditBatchItem) (*protocol.Previe
 
 // Cancel answers the §3 best-effort contract: nothing in this runtime is
 // observably in-flight, so every call is a result, never an error.
-func (r *Runtime) Cancel(_ context.Context, params *protocol.CancelParams) (*protocol.CancelResult, *protocol.OumvError) {
-	if params != nil && params.Target == "last" {
-		return &protocol.CancelResult{Cancelled: false, Finished: true}, nil
-	}
-	out := &protocol.CancelResult{Cancelled: false}
-	if params != nil {
-		out.RequestID = params.RequestID
-	}
-	return out, nil
-}
-
 // Index serves the §14.1 repo-wide symbol search from the Go AST.
 func (r *Runtime) Index(_ context.Context, params *protocol.IndexParams) (*protocol.IndexResult, *protocol.OumvError) {
 	query := strings.TrimSpace(params.Query)
@@ -299,10 +288,10 @@ func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*pro
 	}
 	if command == "" {
 		return &protocol.BuildResult{
-			Status:     "skipped",
-			Command:    "none",
+			Status:      "skipped",
+			Command:     "none",
 			Diagnostics: []protocol.BuildDiagnostic{},
-			SkipReason: "no build command is configured for this runtime (set RuntimeConfig.BuildCommand or pass command)",
+			SkipReason:  "no build command is configured for this runtime (set RuntimeConfig.BuildCommand or pass command)",
 		}, nil
 	}
 	// §14.3: a client-supplied command is executable code. Only the host's own
@@ -316,6 +305,17 @@ func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*pro
 			Data: map[string]interface{}{"reason": "build_command_not_allowed", "command": requested},
 		}
 	}
+	// §3 (wire 1.6.0): a build is the one long-running, interruptible request, so
+	// it registers itself and oumv/cancel can reach it.
+	entry := r.beginRequest(params.SessionID, params.RequestID)
+	defer r.endRequest(entry)
+	if entry != nil && entry.cancelled.Load() {
+		return nil, &protocol.OumvError{
+			Code:    protocol.ErrRuntimeUnavailable,
+			Message: "RUNTIME_UNAVAILABLE: request cancelled",
+			Data:    map[string]string{"reason": "cancelled"},
+		}
+	}
 	fields := strings.Fields(command)
 	timeout := time.Duration(params.TimeoutMs) * time.Millisecond
 	if timeout <= 0 || timeout > 10*time.Minute {
@@ -323,11 +323,21 @@ func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*pro
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	entry.setCancel(cancel)
 	started := time.Now()
 	cmd := exec.CommandContext(runCtx, fields[0], fields[1:]...)
 	cmd.Dir = r.workspaceDir
 	outBytes, runErr := cmd.CombinedOutput()
 	durationMs := int(time.Since(started).Milliseconds())
+	// §3: a cancelled build answers -32008 instead of a verdict it never reached;
+	// CommandContext has already killed the child.
+	if r.cancelRequested(params.SessionID, params.RequestID) {
+		return nil, &protocol.OumvError{
+			Code:    protocol.ErrRuntimeUnavailable,
+			Message: "RUNTIME_UNAVAILABLE: request cancelled",
+			Data:    map[string]string{"reason": "cancelled"},
+		}
+	}
 	diagnostics := parseBuildDiagnostics(string(outBytes), fields[0])
 	for i, diag := range diagnostics {
 		if diag.Severity == "error" && i < 20 {

@@ -115,7 +115,7 @@ prepare_workspace
 start_server
 node "$CERTIFY" --adapter python-fastapi-sse --framework fastapi --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --sse "http://127.0.0.1:$PORT/__oumv/events" \
-  --token "$CERT_TOKEN" --auth \
+  --token "$CERT_TOKEN" --auth --cross-site \
   --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$OUMV/fixtures/conformance-cases.json" \
   --report "$REPORT_DIR/python-fastapi-sse.json" --min-level 3

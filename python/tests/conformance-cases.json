@@ -1275,6 +1275,146 @@
       }
     }
   ],
+  "crossSiteCases": [
+    {
+      "id": "cross-site-foreign-origin-is-refused",
+      "level": 1,
+      "header": "Origin",
+      "value": "https://evil.example",
+      "method": "oumv/observe",
+      "params": {
+        "level": "L0"
+      },
+      "expectHttpStatus": 403,
+      "expectError": {
+        "code": -32007,
+        "data": {
+          "reason": "origin_not_allowed"
+        }
+      }
+    },
+    {
+      "id": "cross-site-null-origin-is-refused",
+      "level": 1,
+      "header": "Origin",
+      "value": "null",
+      "method": "oumv/handshake",
+      "params": {
+        "protocolVersion": "1.8.0"
+      },
+      "expectHttpStatus": 403,
+      "expectError": {
+        "code": -32007,
+        "data": {
+          "reason": "origin_not_allowed"
+        }
+      }
+    },
+    {
+      "id": "cross-site-rebound-host-is-refused",
+      "level": 1,
+      "header": "Host",
+      "value": "evil.example",
+      "requiresNoToken": true,
+      "method": "oumv/observe",
+      "params": {
+        "level": "L0"
+      },
+      "expectHttpStatus": 403,
+      "expectError": {
+        "code": -32007,
+        "data": {
+          "reason": "host_not_allowed"
+        }
+      }
+    },
+    {
+      "id": "cross-site-loopback-control-is-served",
+      "level": 1,
+      "header": "Origin",
+      "value": "http://localhost:5173",
+      "method": "oumv/observe",
+      "params": {
+        "level": "L0"
+      },
+      "expectHttpStatus": 200,
+      "expectResultFields": [
+        "level",
+        "format",
+        "data"
+      ]
+    }
+  ],
+  "crossSiteCases": [
+    {
+      "id": "cross-site-foreign-origin-is-refused",
+      "level": 1,
+      "header": "Origin",
+      "value": "https://evil.example",
+      "method": "oumv/observe",
+      "params": {
+        "level": "L0"
+      },
+      "expectHttpStatus": 403,
+      "expectError": {
+        "code": -32007,
+        "data": {
+          "reason": "origin_not_allowed"
+        }
+      }
+    },
+    {
+      "id": "cross-site-null-origin-is-refused",
+      "level": 1,
+      "header": "Origin",
+      "value": "null",
+      "method": "oumv/handshake",
+      "params": {
+        "protocolVersion": "1.8.0"
+      },
+      "expectHttpStatus": 403,
+      "expectError": {
+        "code": -32007,
+        "data": {
+          "reason": "origin_not_allowed"
+        }
+      }
+    },
+    {
+      "id": "cross-site-rebound-host-is-refused",
+      "level": 1,
+      "header": "Host",
+      "value": "evil.example",
+      "requiresNoToken": true,
+      "method": "oumv/observe",
+      "params": {
+        "level": "L0"
+      },
+      "expectHttpStatus": 403,
+      "expectError": {
+        "code": -32007,
+        "data": {
+          "reason": "host_not_allowed"
+        }
+      }
+    },
+    {
+      "id": "cross-site-loopback-control-is-served",
+      "level": 1,
+      "header": "Origin",
+      "value": "http://localhost:5173",
+      "method": "oumv/observe",
+      "params": {
+        "level": "L0"
+      },
+      "expectHttpStatus": 200,
+      "expectResultFields": [
+        "level",
+        "format",
+        "data"
+      ]
+    }
+  ],
   "absenceCases": [
     {
       "id": "sandbox-unadvertised-is-rejected",

@@ -65,6 +65,12 @@ type Runtime struct {
 	// race, so two concurrent edits with one expectedVersion both passed and
 	// one update silently disappeared.
 	editMu sync.Mutex
+	// §3 (wire 1.6.0) cooperative cancellation: (session,requestId) -> in-flight
+	// entry. Cancel marks it and kills the build subprocess it is waiting on.
+	cancelMu      sync.Mutex
+	inFlight      map[string]*inFlightRequest
+	lastBySession map[string]string
+	cancelHistory map[string]time.Time
 	// §3 idempotency (wire 1.6.0): session:key -> first final applyEdit result.
 	idempotency sync.Map
 }
@@ -208,17 +214,20 @@ func NewRuntime(cfg Config) *Runtime {
 	}
 
 	return &Runtime{
-		sessions:     NewSessionRegistry(0),
-		name:         cfg.Name,
-		version:      cfg.Version,
-		workspaceDir: cfg.WorkspaceDir,
-		startTime:    time.Now(),
-		handler:      cfg.Handler,
-		patcher:      mutate.NewPatcher(cfg.WorkspaceDir),
-		routes:       make([]protocol.RouteInfo, 0),
-		routeSources: make(map[string]routeSource),
-		subs:         make(map[chan protocol.StreamEvent]struct{}),
-		config:       rCfg,
+		sessions:      NewSessionRegistry(0),
+		name:          cfg.Name,
+		version:       cfg.Version,
+		workspaceDir:  cfg.WorkspaceDir,
+		startTime:     time.Now(),
+		handler:       cfg.Handler,
+		patcher:       mutate.NewPatcher(cfg.WorkspaceDir),
+		routes:        make([]protocol.RouteInfo, 0),
+		routeSources:  make(map[string]routeSource),
+		subs:          make(map[chan protocol.StreamEvent]struct{}),
+		config:        rCfg,
+		inFlight:      make(map[string]*inFlightRequest),
+		lastBySession: make(map[string]string),
+		cancelHistory: make(map[string]time.Time),
 	}
 }
 
@@ -1955,6 +1964,20 @@ func (r *Runtime) SetHandler(h http.Handler) {
 // (spec §4, wire 1.4.0). Evidence is reported, never assumed: rolledBack is set
 // only after ExecuteDryRun confirms the transaction was not committed.
 func (r *Runtime) Verify(ctx context.Context, params *protocol.VerifyParams) (*protocol.VerifyResult, *protocol.OumvError) {
+	// §3: verify is registered as in-flight too; a cancel that arrives before it
+	// starts suppresses the run instead of reporting a verdict for it.
+	var entry *inFlightRequest
+	if params != nil {
+		entry = r.beginRequest(params.SessionID, params.RequestID)
+		defer r.endRequest(entry)
+		if entry != nil && entry.cancelled.Load() {
+			return nil, &protocol.OumvError{
+				Code:    protocol.ErrRuntimeUnavailable,
+				Message: "RUNTIME_UNAVAILABLE: request cancelled",
+				Data:    map[string]string{"reason": "cancelled"},
+			}
+		}
+	}
 	if params != nil && params.Sandbox != nil && strings.TrimSpace(params.Sandbox.Mode) != "" {
 		mode := strings.ToLower(strings.TrimSpace(params.Sandbox.Mode))
 		if mode != "rollback" {

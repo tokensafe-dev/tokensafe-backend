@@ -24,6 +24,7 @@ from tokensafe_python.env import build_command_allowed
 from tokensafe_python.core.state import StateManager
 from tokensafe_python.core.db_sandbox import DBSandbox
 from tokensafe_python.core.discovery import DiscoveryManager
+from tokensafe_python.core.cancellation import CancellationRegistry
 from tokensafe_python.core.session import (
     DEFAULT_RATE_WINDOW_SECONDS,
     SessionRegistry,
@@ -36,6 +37,7 @@ from tokensafe_python.protocol.errors import (
     SYNTAX_ERROR,
     SECURITY_VIOLATION,
     PERMISSION_DENIED,
+    RUNTIME_UNAVAILABLE,
     RESOURCE_NOT_FOUND,
     UNSUPPORTED_CAPABILITY,
     VALIDATION_FAILED,
@@ -96,6 +98,8 @@ class OUMVRuntime:
         self.db_sandbox = DBSandbox(engine=db_engine, run=db_sandbox_run)
         self.discovery = DiscoveryManager(project_root=project_root)
         self.sessions = SessionRegistry()
+        # §3 (wire 1.6.0): requestId -> in-flight entry, per session.
+        self.cancellation = CancellationRegistry()
         self.rpc = JSONRPCHandler()
         self._start_monotonic = time.monotonic()
 
@@ -229,6 +233,12 @@ class OUMVRuntime:
                         "RATE_LIMITED: per-session request limit exhausted — retry after the hint",
                         data={"reason": "rate_limited", "retryAfterMs": retry_after_ms},
                     )
+            # §3 (wire 1.6.0): register before the handler runs so a concurrent
+            # oumv/cancel can actually reach it. Cancellation itself is never tracked.
+            request_id = str(kwargs.get("requestId") or "").strip()
+            entry = None
+            if request_id and method not in ("oumv/cancel", "oumv/handshake", "oumv/disconnect"):
+                entry = self.cancellation.begin(str(session_id or ""), request_id)
             start = time.perf_counter()
             error = ""
             try:
@@ -240,6 +250,8 @@ class OUMVRuntime:
                 error = str(exc)
                 raise
             finally:
+                if entry is not None:
+                    self.cancellation.end(entry)
                 elapsed_ms = (time.perf_counter() - start) * 1000.0
                 self._record_trace(
                     method=method,
@@ -980,16 +992,24 @@ class OUMVRuntime:
     def _hash_bytes(data: bytes) -> str:
         return "sha256:" + hashlib.sha256(data).hexdigest()
 
-    async def handle_oumv_cancel(self, requestId: Optional[str] = None, target: Optional[str] = None, **kwargs) -> Dict[str, Any]:
-        """§3 best-effort cancellation: cooperative, never an error.
+    async def handle_oumv_cancel(self, requestId: Optional[str] = None, target: Optional[str] = None,
+                                 **kwargs) -> Dict[str, Any]:
+        """§3 (wire 1.6.0) best-effort cancellation: cooperative, never an error.
 
-        Handlers in this runtime are synchronous and fast, so nothing is
-        observably in-flight: a target:"last" call reports finished, an unknown
-        requestId reports not-cancelled — exactly the contract.
+        A request the runtime is executing is flagged (and a build subprocess is
+        stopped); it then answers -32008 reason="cancelled". A finished requestId
+        reports finished, an unknown one reports not-cancelled.
         """
-        if target == "last":
-            return {"cancelled": False, "finished": True}
-        return {"cancelled": False, "requestId": requestId}
+        session_id = str(kwargs.get("sessionId") or "")
+        effective = str(requestId or "").strip()
+        target_last = str(target or "").strip() == "last"
+        if not effective and not target_last:
+            raise OumvError(
+                VALIDATION_FAILED,
+                'VALIDATION_FAILED: requestId is required (or target="last")',
+                data={"reason": "request_id_required"},
+            )
+        return self.cancellation.cancel(session_id, effective, target_last)
 
     async def handle_oumv_index(self, query: str = "", kinds: Optional[List[str]] = None,
                                 scope: Optional[str] = None, limit: int = 25, **kwargs) -> Dict[str, Any]:
@@ -1140,18 +1160,45 @@ class OUMVRuntime:
             }
         timeout_s = max(1.0, min(float(timeoutMs or 120000), 600000) / 1000.0)
         started = time.perf_counter()
+        entry = self.cancellation.find(kwargs.get("sessionId"), kwargs.get("requestId"))
+        # §3 cooperative cancellation: an async child lets oumv/cancel terminate the
+        # process from another coroutine; the build then answers -32008 instead of
+        # reporting a verdict it never reached. A sync subprocess would block the
+        # event loop and no cancel could ever interleave.
+        proc = await asyncio.create_subprocess_exec(  # noqa: S603 - operator-configured command
+            *argv, cwd=root_abs,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        if entry is not None:
+            entry.process = proc
         try:
-            proc = subprocess.run(  # noqa: S603 - operator-configured command
-                argv, cwd=root_abs, capture_output=True, text=True, timeout=timeout_s, check=False
+            try:
+                stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+                return {
+                    "status": "failed",
+                    "command": cmd,
+                    "diagnostics": [{"severity": "error", "source": "build", "message": f"build timed out after {int(timeout_s * 1000)} ms", "reason": "timeout", "tool": argv[0]}],
+                    "durationMs": int((time.perf_counter() - started) * 1000),
+                }
+            except asyncio.CancelledError:
+                proc.kill()
+                await proc.wait()
+                raise
+        finally:
+            if entry is not None and entry.process is proc:
+                entry.process = None
+        if entry is not None and entry.cancelled:
+            raise OumvError(
+                RUNTIME_UNAVAILABLE,
+                "RUNTIME_UNAVAILABLE: request cancelled",
+                data={"reason": "cancelled"},
             )
-            returncode, stdout, stderr = proc.returncode, proc.stdout or "", proc.stderr or ""
-        except subprocess.TimeoutExpired:
-            return {
-                "status": "failed",
-                "command": cmd,
-                "diagnostics": [{"severity": "error", "source": "build", "message": f"build timed out after {int(timeout_s * 1000)} ms", "reason": "timeout", "tool": argv[0]}],
-                "durationMs": int((time.perf_counter() - started) * 1000),
-            }
+        stdout = (stdout_bytes or b"").decode("utf-8", errors="replace")
+        stderr = (stderr_bytes or b"").decode("utf-8", errors="replace")
+        returncode = proc.returncode or 0
         duration_ms = int((time.perf_counter() - started) * 1000)
         diagnostics: List[Dict[str, Any]] = []
         for line in (stderr + "\n" + stdout).splitlines():

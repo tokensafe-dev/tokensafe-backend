@@ -80,10 +80,12 @@ export function createFetchHandlers(options: FetchHandlerOptions): FetchHandlers
     emitCors ? { ...headers, ...corsHeadersFor(verdict) } : headers;
 
   const forbidden = (verdict: OriginVerdict): Response =>
-    new Response(JSON.stringify(failure(null, ERROR_CODES.PERMISSION_DENIED, refusalMessage(verdict))), {
-      status: 403,
-      headers: JSON_HEADERS,
-    });
+    new Response(
+      JSON.stringify(
+        failure(null, ERROR_CODES.PERMISSION_DENIED, refusalMessage(verdict), { reason: verdict.reason })
+      ),
+      { status: 403, headers: JSON_HEADERS }
+    );
 
   const OPTIONS = (request?: Request): Response => {
     const verdict: OriginVerdict = request ? judge(request) : { ok: true };

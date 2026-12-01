@@ -1,10 +1,13 @@
 package transport
 
 import (
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/protocol"
 )
 
 // OriginPolicy is the single cross-site guard shared by every OUMV binding
@@ -25,11 +28,18 @@ type OriginPolicy struct {
 	TokenConfigured bool
 }
 
+// The §2.2 (revision v1.21) data.reason tokens the 403 carries.
+const (
+	ReasonOriginNotAllowed = "origin_not_allowed"
+	ReasonHostNotAllowed   = "host_not_allowed"
+)
+
 // OriginDecision is the outcome of OriginPolicy.Check.
 type OriginDecision struct {
 	// Allowed is false when the request must be refused with 403 and no CORS headers.
 	Allowed bool
-	// Reason explains a refusal (written as the 403 body).
+	// Reason is the §2.2 data.reason token for a refusal (origin_not_allowed /
+	// host_not_allowed); the §5.1 envelope is written by Guard.
 	Reason string
 	// AllowOrigin is the value for Access-Control-Allow-Origin ("" = emit none).
 	// It is only ever a reflected, accepted origin — never `*`.
@@ -39,7 +49,7 @@ type OriginDecision struct {
 // Check applies the Origin and Host rules to r.
 func (p OriginPolicy) Check(r *http.Request) OriginDecision {
 	if !p.TokenConfigured && !p.hostAllowed(r.Host) {
-		return OriginDecision{Reason: "Forbidden host"}
+		return OriginDecision{Reason: ReasonHostNotAllowed}
 	}
 	origin, present := r.Header["Origin"]
 	if !present || len(origin) == 0 {
@@ -47,12 +57,12 @@ func (p OriginPolicy) Check(r *http.Request) OriginDecision {
 	}
 	value := strings.TrimSpace(origin[0])
 	if value == "" || strings.EqualFold(value, "null") {
-		return OriginDecision{Reason: "Forbidden origin"}
+		return OriginDecision{Reason: ReasonOriginNotAllowed}
 	}
 	if IsLoopbackOrigin(value) || p.originListed(value) {
 		return OriginDecision{Allowed: true, AllowOrigin: value}
 	}
-	return OriginDecision{Reason: "Forbidden origin"}
+	return OriginDecision{Reason: ReasonOriginNotAllowed}
 }
 
 // Guard checks r and, on refusal, writes a bare 403 (no CORS headers). It reports
@@ -60,7 +70,16 @@ func (p OriginPolicy) Check(r *http.Request) OriginDecision {
 func (p OriginPolicy) Guard(w http.ResponseWriter, r *http.Request) (OriginDecision, bool) {
 	d := p.Check(r)
 	if !d.Allowed {
-		http.Error(w, d.Reason, http.StatusForbidden)
+		// Spec §2.2 (v1.21): 403 with the §5.1 registry envelope and the failing
+		// check in data.reason, not a bare text line a client cannot classify.
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(protocol.NewErrorResponse(nil, &protocol.OumvError{
+			Code:    protocol.ErrPermissionDenied,
+			Message: "PERMISSION_DENIED: request Origin or Host is not allowed",
+			Data:    map[string]string{"reason": d.Reason},
+		}))
 		return d, false
 	}
 	return d, true

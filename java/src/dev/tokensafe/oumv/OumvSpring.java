@@ -2328,8 +2328,17 @@ public final class OumvSpring {
         // §3 idempotency (wire 1.6.0): sessionId:key -> the first final result.
         final Map<String, Map<String, Object>> idempotency = new ConcurrentHashMap<>();
         // §3 cooperative cancellation: requestId -> cancel flag (§14 verify loops check it).
-        final Map<String, Boolean> cancellations = new ConcurrentHashMap<>();
+        /** §3 (wire 1.6.0): requestId -> the token a cancel can actually mark. */
+        final Map<String, CancelToken> cancellations = new ConcurrentHashMap<>();
+        /** Recently finished requests, so a late cancel can answer finished:true. */
+        final Map<String, Long> finishedRequests = new ConcurrentHashMap<>();
         volatile String lastRequestId = "";
+
+        /** One request that is observably executing; cancel flips the flag and kills the process. */
+        static final class CancelToken {
+            volatile boolean cancelled;
+            volatile Process process;
+        }
         volatile ScanIndex index;
         volatile String descriptorFile;
         // L4 evidence (§4.1): every real request this sidecar dispatched, bounded to
@@ -3870,7 +3879,7 @@ public final class OumvSpring {
                 command = opts.verifyCmd.replace("{file}", shellQuote(file.toString()));
             }
             long started = System.nanoTime();
-            VerifyRun run = runCommand(command, intParam(params, "timeoutMs", 0));
+            VerifyRun run = runCommand(command, intParam(params, "timeoutMs", 0), tokenFor(params));
             List<Object> diagnostics = new ArrayList<>();
             if (!run.passed) {
                 diagnostics.add(map(
@@ -3886,7 +3895,12 @@ public final class OumvSpring {
                     "durationMs", (System.nanoTime() - started) / 1_000_000.0);
         }
 
-        VerifyRun runCommand(String command, int timeoutMs) throws RpcException {
+        CancelToken tokenFor(Map<String, Object> params) {
+            String requestId = str(params, "requestId").trim();
+            return requestId.isEmpty() ? null : cancellations.get(requestId);
+        }
+
+        VerifyRun runCommand(String command, int timeoutMs, CancelToken token) throws RpcException {
             VerifyRun run = new VerifyRun();
             run.command = command;
             long effectiveTimeout = timeoutMs > 0 ? timeoutMs : opts.verifyTimeoutMs;
@@ -3896,6 +3910,12 @@ public final class OumvSpring {
                 builder.directory(ws.root.toFile());
                 builder.redirectErrorStream(true);
                 process = builder.start();
+                if (token != null) {
+                    token.process = process;
+                    if (token.cancelled) {
+                        process.destroyForcibly();
+                    }
+                }
                 ByteArrayOutputStream buffer = new ByteArrayOutputStream();
                 InputStream stream = process.getInputStream();
                 byte[] chunk = new byte[8192];
@@ -3912,6 +3932,10 @@ public final class OumvSpring {
                         }
                     }
                     if (process.isAlive()) {
+                        if (token != null && token.cancelled) {
+                            process.destroyForcibly();
+                            throw RpcException.runtimeUnavailable("cancelled", "request cancelled");
+                        }
                         if (System.currentTimeMillis() > deadline) {
                             timedOut = true;
                             process.destroyForcibly();
@@ -3947,20 +3971,46 @@ public final class OumvSpring {
 
         // ---- cancel (wire 1.6.0, §3)
 
-        Map<String, Object> cancel(Map<String, Object> params) {
+        Map<String, Object> cancel(Map<String, Object> params) throws RpcException {
             String requestId = str(params, "requestId", "").trim();
             String target = str(params, "target", "").trim();
-            if (requestId.isEmpty() && target.equals("last")) {
+            boolean targetLast = target.equals("last");
+            if (requestId.isEmpty() && targetLast) {
                 requestId = lastRequestId;
             }
-            boolean known = !requestId.isEmpty() && cancellations.containsKey(requestId);
-            if (known) {
-                cancellations.put(requestId, Boolean.TRUE);
+            if (requestId.isEmpty()) {
+                throw RpcException.validation("request_id_required",
+                        "requestId is required (or target=\"last\")", null);
             }
-            return map(
-                    "cancelled", known,
-                    "requestId", requestId,
-                    "reason", known ? "cancellation_requested" : "not_running");
+            pruneFinishedRequests();
+            CancelToken token = cancellations.get(requestId);
+            if (token != null) {
+                token.cancelled = true;
+                Process process = token.process;
+                if (process != null) {
+                    process.destroyForcibly();
+                }
+                return map(
+                        "cancelled", true,
+                        "requestId", requestId,
+                        "reason", "cancellation_requested");
+            }
+            if (finishedRequests.containsKey(requestId)) {
+                return map(
+                        "cancelled", false,
+                        "requestId", requestId,
+                        "finished", true,
+                        "reason", "finished");
+            }
+            if (targetLast) {
+                return map("cancelled", false, "finished", true, "reason", "not_running");
+            }
+            return map("cancelled", false, "requestId", requestId, "reason", "not_running");
+        }
+
+        void pruneFinishedRequests() {
+            long cutoff = System.currentTimeMillis() - 60_000L;
+            finishedRequests.entrySet().removeIf(entry -> entry.getValue() < cutoff);
         }
 
         Map<String, Object> replaceFile(String requestedPath, Path file, String replacement,
@@ -5125,35 +5175,44 @@ public final class OumvSpring {
                     break;
             }
             requireSession(params);
-            String requestId = str(params, "requestId");
+            String requestId = str(params, "requestId").trim();
+            CancelToken tracked = null;
             if (!blank(requestId) && !"oumv/cancel".equals(method)) {
-                cancellations.put(requestId, Boolean.FALSE);
+                tracked = new CancelToken();
+                cancellations.put(requestId, tracked);
                 lastRequestId = requestId;
             }
-            switch (method) {
-                case "oumv/observe":
-                    return observe(params);
-                case "oumv/getSource":
-                    return getSource(params);
-                case "oumv/applyEdit":
-                    return applyEditIdempotent(params);
-                case "oumv/previewEdit":
-                    return previewEditIdempotent(params);
-                case "oumv/index":
-                    return indexSymbols(params);
-                case "oumv/build":
-                    return build(params);
-                case "oumv/query":
-                    return query(params);
-                case "oumv/cancel":
-                    return cancel(params);
-                case "oumv/verify":
-                    return verify(params);
-                case "oumv/understand":
-                    return understand(params);
-                default:
-                    throw new RpcException(-32601, "METHOD_NOT_FOUND: unknown method " + method,
-                            map("reason", "method_not_found", "method", method));
+            try {
+                switch (method) {
+                    case "oumv/observe":
+                        return observe(params);
+                    case "oumv/getSource":
+                        return getSource(params);
+                    case "oumv/applyEdit":
+                        return applyEditIdempotent(params);
+                    case "oumv/previewEdit":
+                        return previewEditIdempotent(params);
+                    case "oumv/index":
+                        return indexSymbols(params);
+                    case "oumv/build":
+                        return build(params);
+                    case "oumv/query":
+                        return query(params);
+                    case "oumv/cancel":
+                        return cancel(params);
+                    case "oumv/verify":
+                        return verify(params);
+                    case "oumv/understand":
+                        return understand(params);
+                    default:
+                        throw new RpcException(-32601, "METHOD_NOT_FOUND: unknown method " + method,
+                                map("reason", "method_not_found", "method", method));
+                }
+            } finally {
+                if (tracked != null) {
+                    cancellations.remove(requestId);
+                    finishedRequests.put(requestId, System.currentTimeMillis());
+                }
             }
         }
 

@@ -9,17 +9,17 @@ import (
 
 // PreviewEditParams is the §4.4 dry-run request: applyEdit's shape, no bytes written.
 type PreviewEditParams struct {
-	SessionID       string              `json:"sessionId,omitempty"`
-	RequestID       string              `json:"requestId,omitempty"`
-	TimeoutMs       int                 `json:"timeoutMs,omitempty"`
-	IdempotencyKey  string              `json:"idempotencyKey,omitempty"`
-	Path            string              `json:"path,omitempty"`
-	Mode            string              `json:"mode,omitempty"`
-	Symbol          string              `json:"symbol,omitempty"`
-	RenameTo        string              `json:"renameTo,omitempty"`
-	Replacement     string              `json:"replacement,omitempty"`
-	ExpectedVersion string              `json:"expectedVersion,omitempty"`
-	Hunks           []PatchHunk         `json:"hunks,omitempty"`
+	SessionID       string               `json:"sessionId,omitempty"`
+	RequestID       string               `json:"requestId,omitempty"`
+	TimeoutMs       int                  `json:"timeoutMs,omitempty"`
+	IdempotencyKey  string               `json:"idempotencyKey,omitempty"`
+	Path            string               `json:"path,omitempty"`
+	Mode            string               `json:"mode,omitempty"`
+	Symbol          string               `json:"symbol,omitempty"`
+	RenameTo        string               `json:"renameTo,omitempty"`
+	Replacement     string               `json:"replacement,omitempty"`
+	ExpectedVersion string               `json:"expectedVersion,omitempty"`
+	Hunks           []PatchHunk          `json:"hunks,omitempty"`
 	Edits           []ApplyEditBatchItem `json:"edits,omitempty"`
 }
 
@@ -42,7 +42,9 @@ type PreviewEditResult struct {
 }
 
 // CancelParams names the request to cancel (§3); Target "last" is the newest.
+// SessionID scopes the lookup: two sessions may use the same requestId.
 type CancelParams struct {
+	SessionID string `json:"sessionId,omitempty"`
 	RequestID string `json:"requestId,omitempty"`
 	Target    string `json:"target,omitempty"`
 }
@@ -97,7 +99,11 @@ type QueryResult struct {
 }
 
 // BuildParams runs the §14.3 command (params.Command overrides the configured one).
+// SessionID/RequestID are the §2.1 common fields, kept so an in-flight build can
+// be reached by oumv/cancel.
 type BuildParams struct {
+	SessionID string `json:"sessionId,omitempty"`
+	RequestID string `json:"requestId,omitempty"`
 	Command   string `json:"command,omitempty"`
 	Target    string `json:"target,omitempty"`
 	TimeoutMs int    `json:"timeoutMs,omitempty"`
