@@ -3896,7 +3896,7 @@ public final class OumvSpring {
         }
 
         CancelToken tokenFor(Map<String, Object> params) {
-            String requestId = str(params, "requestId").trim();
+            String requestId = str(params, "requestId", "").trim();
             return requestId.isEmpty() ? null : cancellations.get(requestId);
         }
 
@@ -5175,7 +5175,7 @@ public final class OumvSpring {
                     break;
             }
             requireSession(params);
-            String requestId = str(params, "requestId").trim();
+            String requestId = str(params, "requestId", "").trim();
             CancelToken tracked = null;
             if (!blank(requestId) && !"oumv/cancel".equals(method)) {
                 tracked = new CancelToken();
