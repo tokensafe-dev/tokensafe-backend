@@ -2665,6 +2665,7 @@ public final class OumvSpring {
             }
             return map(
                     "protocolVersion", PROTOCOL_VERSION,
+                    "negotiatedVersion", blank(clientVersion) ? PROTOCOL_VERSION : clientVersion,
                     "profile", PROFILE,
                     "sessionId", sessionId,
                     "ttlSeconds", requestedTtl,

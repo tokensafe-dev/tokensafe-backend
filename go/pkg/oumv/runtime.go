@@ -524,6 +524,7 @@ func (r *Runtime) Handshake(ctx context.Context, params *protocol.OumvHandshakeP
 	// §11: serve our own version and every earlier MINOR of the same MAJOR; another
 	// MAJOR (or a MINOR this runtime does not implement) is -32006, never a silent
 	// echo of a version the runtime cannot honour.
+	negotiated := protocol.CurrentProtocolVersion
 	if params != nil && strings.TrimSpace(params.ProtocolVersion) != "" {
 		major, minor, ok := parseProtocolVersion(params.ProtocolVersion)
 		if !ok || major != 1 || minor > 8 {
@@ -531,6 +532,9 @@ func (r *Runtime) Handshake(ctx context.Context, params *protocol.OumvHandshakeP
 				"protocol version " + params.ProtocolVersion + " (this runtime serves " + protocol.CurrentProtocolVersion + ")",
 			)
 		}
+		// Same MAJOR and a MINOR this runtime serves: both sides speak the
+		// older of the two (the client's request).
+		negotiated = strings.TrimSpace(params.ProtocolVersion)
 	}
 
 	caps := protocol.DefaultBackendCapabilities()
@@ -591,11 +595,12 @@ func (r *Runtime) Handshake(ctx context.Context, params *protocol.OumvHandshakeP
 		caps.Sessions.RateLimit = false
 	}
 	return &protocol.OumvHandshakeResult{
-		ProtocolVersion: protocol.CurrentProtocolVersion,
-		Profile:         "backend",
-		SessionID:       sessionID,
-		TTLSeconds:      ttl,
-		RateLimit:       rateLimit,
+		ProtocolVersion:   protocol.CurrentProtocolVersion,
+		NegotiatedVersion: negotiated,
+		Profile:           "backend",
+		SessionID:         sessionID,
+		TTLSeconds:        ttl,
+		RateLimit:         rateLimit,
 		RuntimeInfo: protocol.RuntimeInfo{
 			Name:    r.name,
 			Version: r.version,

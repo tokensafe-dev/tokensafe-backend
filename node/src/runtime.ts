@@ -508,6 +508,8 @@ export class OumvRuntime {
 
     return {
       protocolVersion: PROTOCOL_VERSION,
+      // Both sides speak the older of the two when the MINOR is served.
+      negotiatedVersion: requestedVersion || PROTOCOL_VERSION,
       profile: 'backend',
       sessionId: granted.id,
       ttlSeconds: granted.ttlSeconds,

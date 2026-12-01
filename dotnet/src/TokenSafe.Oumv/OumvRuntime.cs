@@ -304,6 +304,7 @@ public sealed class OumvRuntime
 
         return OumvJson.Obj(
             ("protocolVersion", ProtocolVersion),
+            ("negotiatedVersion", string.IsNullOrWhiteSpace(requestedVersion) ? ProtocolVersion : requestedVersion),
             ("profile", "backend"),
             ("sessionId", session.Id),
             ("ttlSeconds", session.TtlSeconds),
