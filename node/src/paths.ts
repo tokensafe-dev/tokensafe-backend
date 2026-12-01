@@ -3,6 +3,9 @@ import path from 'node:path';
 import { securityViolation } from './errors.js';
 
 const SENSITIVE = /(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|credentials\.json|secrets\.ya?ml)$/i;
+// VCS internals are executable surface: a write to .git/hooks/* runs on the next
+// git command, so the jail refuses the directory rather than a filename list.
+const VCS_INTERNAL = /(^|[\\/])\.git([\\/]|$)/i;
 
 /**
  * Realpath jail (spec §4.6): every file operation is confined to the workspace,
@@ -46,6 +49,9 @@ export function resolveWorkspacePath(inputPath: string, workspaceDir: string): s
   }
   if (SENSITIVE.test(resolved)) {
     throw securityViolation(`SECURITY_VIOLATION: access to a credential file is blocked: ${JSON.stringify(inputPath)}`);
+  }
+  if (VCS_INTERNAL.test(resolved)) {
+    throw securityViolation(`SECURITY_VIOLATION: access to VCS internals is blocked: ${JSON.stringify(inputPath)}`);
   }
   return resolved;
 }

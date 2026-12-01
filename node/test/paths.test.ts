@@ -22,6 +22,12 @@ describe('workspace path jail', () => {
     expect(() => resolveWorkspacePath('.env', root)).toThrow(/credential/i);
   });
 
+  it('refuses VCS internals, including executable hooks', () => {
+    const root = tmp('oumv-jail-');
+    expect(() => resolveWorkspacePath('.git/hooks/pre-commit', root)).toThrow(/VCS internals/i);
+    expect(() => resolveWorkspacePath('sub/.git/config', root)).toThrow(/VCS internals/i);
+  });
+
   it('refuses a create through a symlinked directory', () => {
     const root = tmp('oumv-jail-');
     const outside = tmp('oumv-outside-');

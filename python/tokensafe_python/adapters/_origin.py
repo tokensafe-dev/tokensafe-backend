@@ -143,10 +143,11 @@ class OriginPolicy:
         return is_loopback_hostname(hostname)
 
     def host_allowed(self, host: Optional[str]) -> bool:
-        # No Host header at all is not a browser request (browsers always send
-        # one), so there is nothing for DNS rebinding to exploit.
+        # HTTP/1.1 requires Host. A browser always sends one, so a request without
+        # it is not a browser request — refusing it closes the "omit the header to
+        # skip the rebinding check" hole rather than treating it as trusted.
         if host is None or not host.strip():
-            return True
+            return False
         hostname = _hostname_of_host_header(host)
         if hostname is None:
             return False

@@ -4777,7 +4777,8 @@ public final class OumvSpring {
             }
             // §4.5: the verdict is what the application's filter observed, never what
             // this sidecar assumes. A missing header is unverified, not verified.
-            String verdict = lastRollbackVerdict == null ? "" : lastRollbackVerdict;
+            String verdict = lastRollbackVerdict.get();
+            lastRollbackVerdict.remove();
             boolean verified = "verified".equals(verdict);
             result.put("rolledBack", verified);
             result.put("rollbackStatus", verified ? "verified" : ("not_applicable".equals(verdict) ? "not_applicable" : "unverified"));
@@ -4946,8 +4947,10 @@ public final class OumvSpring {
         }
 
         /** One real HTTP dispatch against the running application (the L4 evidence). */
-        /** Verdict reported by the app's dry-run filter for the last dispatched probe. */
-        String lastRollbackVerdict = "";
+        /** Verdict reported by the app's dry-run filter for the probe on this thread.
+         *  The dispatcher runs verify on a small pool, so a shared field leaked one
+         *  request's verdict into another's. */
+        final ThreadLocal<String> lastRollbackVerdict = ThreadLocal.withInitial(() -> "");
 
         static final class ProbeRun {
             boolean passed;
@@ -5006,8 +5009,8 @@ public final class OumvSpring {
                 }
                 HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
                 if (dryRun) {
-                    lastRollbackVerdict = response.headers()
-                            .firstValue("X-TokenSafe-Rollback").orElse("");
+                    lastRollbackVerdict.set(response.headers()
+                            .firstValue("X-TokenSafe-Rollback").orElse(""));
                 }
                 run.statusCode = response.statusCode();
                 run.body = truncate(response.body() == null ? "" : response.body(), 4000);

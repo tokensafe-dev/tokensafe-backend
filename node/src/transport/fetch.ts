@@ -4,6 +4,7 @@ import { ERROR_CODES } from '../errors.js';
 import type { OumvRuntime } from '../runtime.js';
 import { Dispatcher, dispatchAll, failure, parsePayload, type JsonRpcRequest } from './dispatcher.js';
 import { checkFetchRequest, corsHeadersFor, createOriginPolicy, refusalMessage, type OriginVerdict } from './origin.js';
+import { tokensEqual } from '../secure-compare.js';
 
 /**
  * Web `Request`/`Response` binding for runtimes whose host speaks fetch
@@ -45,7 +46,7 @@ export function isAuthorizedFetchRequest(request: Request, token: string): boole
   const provided =
     request.headers.get('x-oumv-session-token') ??
     (authorization.toLowerCase().startsWith('bearer ') ? authorization.slice(7).trim() : '');
-  return Boolean(provided) && provided === token;
+  return Boolean(provided) && tokensEqual(provided as string, token);
 }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };

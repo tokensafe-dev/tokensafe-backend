@@ -104,16 +104,28 @@ export function mountTokensafe(app: Express, options: ExpressAdapterOptions = {}
   const sseHandler = createSseHandler({ runtime, authToken: options.authToken, requireAuth: options.requireAuth, ...guardOptions });
 
   // Express matches by prefix: guard inside each handler on the exact path.
+  // A rejected handler promise used to surface as an unhandled rejection (the
+  // `void` discarded it), which Node treats as fatal; answer 500 instead.
+  const failed = (res: any, err: unknown): void => {
+    if (res.headersSent) {
+      res.end?.();
+      return;
+    }
+    res
+      .status(500)
+      .set('Content-Type', 'application/json')
+      .json(failure(null, ERROR_CODES.INTERNAL_ERROR, `INTERNAL_ERROR: ${err instanceof Error ? err.message : String(err)}`));
+  };
   app.use(runtime.transportPath, (req, res, next) => {
     void httpHandler(req, res).then((handled) => {
       if (!handled) next();
-    });
+    }, (err) => failed(res, err));
   });
   const eventsPath = runtime.transportPath.replace(/\/rpc$/, '/events');
   app.use(eventsPath, (req, res, next) => {
     void sseHandler(req, res).then((handled) => {
       if (!handled) next();
-    });
+    }, (err) => failed(res, err));
   });
 
   // A host body parser mounted before the adapter rejects malformed JSON with 400.
