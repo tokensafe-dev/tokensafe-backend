@@ -256,7 +256,7 @@ echo "  endpoint: $URL"
 set +e
 node "$CERTIFY" --adapter java-spring --framework spring --profile backend \
   --url "$URL" --quiet --fixtures "$FIXTURES" --markers "@$MARKERS" \
-  --discovery-workspace "$WORK/app-http" \
+  --discovery-workspace "$WORK/app-http" --discovery-home "$TOKENSAFE_HOME" \
   --report "$REPORT" --min-level "$MIN_LEVEL"
 HTTP_EXIT=$?
 set -e

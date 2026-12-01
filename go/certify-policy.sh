@@ -75,6 +75,6 @@ done
 node "$CERTIFY" --adapter go-stdhttp --framework net/http --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" --policy \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --report "$REPORT_DIR/go-stdhttp-query-disabled.json" --min-level 1
 echo "✓ policy certificate written to $REPORT_DIR"

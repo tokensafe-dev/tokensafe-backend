@@ -262,9 +262,17 @@ describe('Elysia/Bun certificate', () => {
       try {
         const { loadFixtures, runFixtureSuite, httpTransport } = require(CONFORMANCE_ENTRY);
         const transport = httpTransport({ url: live.rpcUrl, token: CERT_TOKEN });
+        // The report's specVersion is the negotiated wire version: ask the runtime
+        // instead of pinning a literal that drifts from what it actually speaks.
+        const handshake = await transport.request({
+          jsonrpc: '2.0',
+          id: 'certify-handshake',
+          method: 'oumv/handshake',
+          params: {},
+        });
         const report = await runFixtureSuite(transport, loadFixtures(FIXTURES_PATH), live.workspace.markers, {
           adapterName: 'bun-elysia',
-          negotiatedVersion: '1.6.0',
+          negotiatedVersion: (handshake.result as any)?.protocolVersion,
           auth: true,
           policy: true,
           profile: 'backend',

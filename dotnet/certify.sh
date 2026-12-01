@@ -147,7 +147,7 @@ prepare_workspace
 start_server
 node "$CERTIFY" --adapter dotnet-aspnetcore --framework aspnetcore --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" --auth \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$REPORT" --min-level "$MIN_LEVEL"
 stop_server
@@ -162,7 +162,7 @@ start_server
 node "$CERTIFY" --adapter dotnet-aspnetcore-sse --framework aspnetcore --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --sse "http://127.0.0.1:$PORT/__oumv/events" \
   --token "$CERT_TOKEN" --auth \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$TRANSPORT_DIR/dotnet-aspnetcore-sse.json" --min-level "$MIN_LEVEL"
 stop_server
@@ -177,7 +177,7 @@ start_server
 node "$CERTIFY" --adapter dotnet-aspnetcore-ws --framework aspnetcore --profile backend \
   --ws "ws://127.0.0.1:$PORT/__oumv/rpc" \
   --token "$CERT_TOKEN" \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$TRANSPORT_DIR/dotnet-aspnetcore-ws.json" --min-level "$MIN_LEVEL"
 stop_server
@@ -192,7 +192,7 @@ prepare_workspace
 CERT_READ_ONLY=1 start_server
 node "$CERTIFY" --adapter dotnet-aspnetcore --framework aspnetcore --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" --auth \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$RO_REPORT" --min-level "$MIN_LEVEL"
 RO_CASES=$(node -e '

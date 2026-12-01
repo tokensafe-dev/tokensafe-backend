@@ -123,7 +123,7 @@ prepare_workspace
 start_server 0
 node "$CERTIFY" --adapter python-starlette --framework starlette --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$REPORT_DIR/python-starlette.json" --min-level 3
 check_sandbox_row "$WORKSPACE/cert.sqlite"
@@ -134,7 +134,7 @@ prepare_workspace
 start_server 1
 node "$CERTIFY" --adapter python-starlette --framework starlette --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$REPORT_DIR/python-starlette-readonly.json" --min-level 3
 reset_workspace
@@ -144,7 +144,7 @@ prepare_workspace
 start_server 0
 node "$CERTIFY" --adapter python-starlette-ws --framework starlette --profile backend \
   --ws "ws://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$TRANSPORT_DIR/python-starlette-ws.json" --min-level 3
 check_sandbox_row "$WORKSPACE/cert.sqlite"
@@ -156,7 +156,7 @@ start_server 0
 node "$CERTIFY" --adapter python-starlette-sse --framework starlette --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --sse "http://127.0.0.1:$PORT/__oumv/events" \
   --token "$CERT_TOKEN" --auth \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$TRANSPORT_DIR/python-starlette-sse.json" --min-level 3
 check_sandbox_row "$WORKSPACE/cert.sqlite"
@@ -169,7 +169,7 @@ prepare_workspace
 start_server 0 1
 node "$CERTIFY" --adapter python-starlette --framework starlette --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" --policy \
   --report "$REPORT_DIR/python-starlette-query-disabled.json" --min-level 1 --quiet
 check_sandbox_row "$WORKSPACE/cert.sqlite"

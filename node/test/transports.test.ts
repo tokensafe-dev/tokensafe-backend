@@ -12,6 +12,8 @@ import {
   FIXTURES_PATH,
   createWorkspace,
   hasConformanceRunner,
+  prepareDiscovery,
+  reservedPort,
   type Workspace,
 } from './helpers/workspace.js';
 
@@ -34,6 +36,8 @@ describe('Express transport certificates', () => {
 
   interface LiveServer {
     workspace: Workspace;
+    /** §9.2 registry home the adapter wrote its descriptor into. */
+    home: string;
     rpcUrl: string;
     eventsUrl: string;
     wsUrl: string;
@@ -41,6 +45,9 @@ describe('Express transport certificates', () => {
 
   async function startServer(): Promise<LiveServer> {
     const workspace = createWorkspace();
+    // Seeds the frontend entry in an isolated registry home before the runtime
+    // mounts, so the discovery case proves read-modify-write on this binding.
+    const discovery = prepareDiscovery(workspace.dir);
     const app = express();
     app.use(express.json());
     // Mount-time introspection learns these, which is what the L1/L2 cases assert.
@@ -62,19 +69,22 @@ describe('Express transport certificates', () => {
       authToken: CERT_TOKEN,
       sandbox: { db: { run: async (fn) => ({ result: await fn(), rolledBack: true, queries: 1 }) } },
     });
-    const adapter = mountTokensafe(app, { runtime });
     const server: Server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', resolve));
     const port = (server.address() as AddressInfo).port;
+    // Mount after listening so the descriptor carries the live URL (§9.2).
+    const adapter = mountTokensafe(app, { runtime, publicUrl: `http://127.0.0.1:${port}/__oumv/rpc` });
     const attachment = adapter.attachWebSocket(server);
     cleanup = async () => {
       await attachment.close();
       await adapter.dispose();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      discovery.cleanup();
       workspace.cleanup();
     };
     return {
       workspace,
+      home: discovery.home,
       rpcUrl: `http://127.0.0.1:${port}/__oumv/rpc`,
       eventsUrl: `http://127.0.0.1:${port}/__oumv/events`,
       wsUrl: `ws://127.0.0.1:${port}/__oumv/rpc`,
@@ -113,6 +123,8 @@ describe('Express transport certificates', () => {
             framework: 'express',
             environment: { transport: 'sse', auth: 'required', node: process.version },
             auth: true,
+            profile: 'backend',
+            discovery: { workspace: live.workspace.dir, home: live.home, baseUrl: live.rpcUrl },
             capabilities: (handshake.result as any)?.capabilities,
             negotiatedVersion: (handshake.result as any)?.protocolVersion,
             push: source,
@@ -123,6 +135,8 @@ describe('Express transport certificates', () => {
         expect(report.failed).toBe(0);
         expect(report.total).toBeGreaterThan(40);
         expect(report.passed).toBe(report.total);
+        // §10.3: an applicable family that did not run makes the certificate incomplete.
+        expect(report.notRun ?? []).toEqual([]);
         writeReport('transports/node-express-sse.json', report);
       } finally {
         await source.close();
@@ -148,6 +162,8 @@ describe('Express transport certificates', () => {
           adapterName: 'node-express-ws',
           framework: 'express',
           environment: { transport: 'ws', node: process.version },
+          profile: 'backend',
+          discovery: { workspace: live.workspace.dir, home: live.home, baseUrl: live.wsUrl },
           capabilities: (handshake.result as any)?.capabilities,
           negotiatedVersion: (handshake.result as any)?.protocolVersion,
           push: transport,
@@ -157,6 +173,8 @@ describe('Express transport certificates', () => {
         expect(report.failed).toBe(0);
         expect(report.total).toBeGreaterThan(40);
         expect(report.passed).toBe(report.total);
+        // §10.3: an applicable family that did not run makes the certificate incomplete.
+        expect(report.notRun ?? []).toEqual([]);
         writeReport('transports/node-express-ws.json', report);
       } finally {
         await transport.close?.();
@@ -175,13 +193,18 @@ describe('Fastify transport certificates', () => {
 
   async function startServer() {
     const workspace = createWorkspace();
+    // Seeds the frontend entry in an isolated registry home before the runtime
+    // mounts, so the discovery case proves read-modify-write on this binding.
+    const discovery = prepareDiscovery(workspace.dir);
     const app = Fastify({ logger: false });
     const runtime = new OumvRuntime({
       workspaceDir: workspace.dir,
       authToken: CERT_TOKEN,
       sandbox: { db: { run: async (fn) => ({ result: await fn(), rolledBack: true, queries: 1 }) } },
     });
-    const adapter = await registerTokensafe(app, { runtime });
+    // The port is known before listen, so the descriptor carries the live URL (§9.2).
+    const port = await reservedPort();
+    const adapter = await registerTokensafe(app, { runtime, publicUrl: `http://127.0.0.1:${port}/__oumv/rpc` });
     // The adapter learns routes through an onRoute hook, so they are added after
     // registration (same order as the adapter's own suite).
     app.get('/api/orders', async () => ({ orders: [] }));
@@ -192,17 +215,18 @@ describe('Fastify transport certificates', () => {
       }
       return { ok: true };
     });
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    const port = (app.server.address() as AddressInfo).port;
+    await app.listen({ port, host: '127.0.0.1' });
     const attachment = adapter.attachWebSocket();
     cleanup = async () => {
       await attachment.close();
       await adapter.dispose();
       await app.close();
+      discovery.cleanup();
       workspace.cleanup();
     };
     return {
       workspace,
+      home: discovery.home,
       rpcUrl: `http://127.0.0.1:${port}/__oumv/rpc`,
       eventsUrl: `http://127.0.0.1:${port}/__oumv/events`,
       wsUrl: `ws://127.0.0.1:${port}/__oumv/rpc`,
@@ -241,6 +265,8 @@ describe('Fastify transport certificates', () => {
             framework: 'fastify',
             environment: { transport: 'sse', auth: 'required', node: process.version },
             auth: true,
+            profile: 'backend',
+            discovery: { workspace: live.workspace.dir, home: live.home, baseUrl: live.rpcUrl },
             capabilities: (handshake.result as any)?.capabilities,
             negotiatedVersion: (handshake.result as any)?.protocolVersion,
             push: source,
@@ -251,6 +277,8 @@ describe('Fastify transport certificates', () => {
         expect(report.failed).toBe(0);
         expect(report.total).toBeGreaterThan(40);
         expect(report.passed).toBe(report.total);
+        // §10.3: an applicable family that did not run makes the certificate incomplete.
+        expect(report.notRun ?? []).toEqual([]);
         writeReport('transports/node-fastify-sse.json', report);
       } finally {
         await source.close();
@@ -276,6 +304,8 @@ describe('Fastify transport certificates', () => {
           adapterName: 'node-fastify-ws',
           framework: 'fastify',
           environment: { transport: 'ws', node: process.version },
+          profile: 'backend',
+          discovery: { workspace: live.workspace.dir, home: live.home, baseUrl: live.wsUrl },
           capabilities: (handshake.result as any)?.capabilities,
           negotiatedVersion: (handshake.result as any)?.protocolVersion,
           push: transport,
@@ -285,6 +315,8 @@ describe('Fastify transport certificates', () => {
         expect(report.failed).toBe(0);
         expect(report.total).toBeGreaterThan(40);
         expect(report.passed).toBe(report.total);
+        // §10.3: an applicable family that did not run makes the certificate incomplete.
+        expect(report.notRun ?? []).toEqual([]);
         writeReport('transports/node-fastify-ws.json', report);
       } finally {
         await transport.close?.();

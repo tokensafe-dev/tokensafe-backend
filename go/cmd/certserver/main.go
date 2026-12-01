@@ -6,6 +6,7 @@ package main
 import (
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 
@@ -69,10 +70,27 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
+	// §9.2: the certserver knows the origin it listens on, so Mount writes the
+	// discovery descriptor for every binding it serves (HTTP, SSE and WS share it).
+	// TOKENSAFE_HOME isolates the registry; the harness points it at a temp dir.
+	mux.SetPublicURL(listenOrigin(*addr))
 	mux.Mount("/__oumv/rpc")
 
 	log.Printf("certserver listening on %s (workspace %s)", *addr, *workspace)
 	if err := http.ListenAndServe(*addr, mux); err != nil {
 		log.Fatalf("serve: %v", err)
 	}
+}
+
+// listenOrigin turns a listen address into the loopback origin clients dial; an
+// unspecified host (":8090", "0.0.0.0:8090") is reached through 127.0.0.1.
+func listenOrigin(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return ""
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }

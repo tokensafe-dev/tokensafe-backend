@@ -19,6 +19,7 @@ PROJECTS="$(cd "$REPO/.." && pwd)"
 OUMV="${OUMV_REPO:-$PROJECTS/agent-oumv}"
 REPORT_DIR="${REPORT_DIR:-$REPO/certification/transports}"
 MARKERS="$HERE/cmd/certserver/markers.json"
+SEED_DESCRIPTOR="$OUMV/scripts/seed-descriptor.mjs"
 CERTIFY="$OUMV/packages/conformance/dist/cli/certify.js"
 PORT="${GO_PORT:-18090}"
 # §12: the certserver is started with a token so the auth refusal cases run in
@@ -27,12 +28,17 @@ CERT_TOKEN="${OUMV_CERT_TOKEN:-oumv-cert-token}"
 
 [ -f "$CERTIFY" ] || { echo "oumv-certify not built: $CERTIFY (set OUMV_REPO and build @oumv/conformance)" >&2; exit 2; }
 [ -f "$MARKERS" ] || { echo "markers not found: $MARKERS" >&2; exit 2; }
+[ -f "$SEED_DESCRIPTOR" ] || { echo "descriptor helper not found: $SEED_DESCRIPTOR" >&2; exit 2; }
 command -v node >/dev/null 2>&1 || { echo "node is required for oumv-certify" >&2; exit 2; }
 command -v go >/dev/null 2>&1 || { echo "go is required for the certserver" >&2; exit 2; }
 
 WORKSPACE=""
 SERVER_PID=""
 BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oumv-go-cert-build.XXXXXX")"
+# §9.2: the discovery family reads the registry the certserver writes at boot. The
+# registry home is a throw-away directory, so a certification run never touches
+# the developer's real ~/.tokensafe; every binding gets a fresh one.
+DISCOVERY_HOME=""
 mkdir -p "$REPORT_DIR"
 
 stop_server() {
@@ -46,7 +52,9 @@ stop_server() {
 cleanup() {
   stop_server
   [ -n "$WORKSPACE" ] && rm -rf "$WORKSPACE"
+  [ -n "$DISCOVERY_HOME" ] && rm -rf "$DISCOVERY_HOME"
   rm -rf "$BUILD_DIR"
+  return 0
 }
 trap cleanup EXIT
 
@@ -70,11 +78,21 @@ module cert.local/app
 
 go 1.21
 MOD
+  # The frontend entry exists before the server starts, so the discovery case
+  # proves the backend's read-modify-write preserved it.
+  DISCOVERY_HOME="$(mktemp -d "${TMPDIR:-/tmp}/oumv-go-cert-home.XXXXXX")"
+  node "$SEED_DESCRIPTOR" --workspace "$WORKSPACE" --profile frontend --home "$DISCOVERY_HOME" >/dev/null
+}
+
+reset_workspace() {
+  rm -rf "$WORKSPACE" "$DISCOVERY_HOME"
+  WORKSPACE=""
+  DISCOVERY_HOME=""
 }
 
 start_server() {
   SERVER_LOG="$WORKSPACE/certserver.log"
-  "$BUILD_DIR/certserver" -addr "127.0.0.1:$PORT" -workspace "$WORKSPACE" -token "$CERT_TOKEN" >"$SERVER_LOG" 2>&1 &
+  TOKENSAFE_HOME="$DISCOVERY_HOME" "$BUILD_DIR/certserver" -addr "127.0.0.1:$PORT" -workspace "$WORKSPACE" -token "$CERT_TOKEN" >"$SERVER_LOG" 2>&1 &
   SERVER_PID=$!
   for _ in $(seq 1 120); do
     if node -e "const s=require('net').connect($PORT,'127.0.0.1');s.on('connect',()=>process.exit(0));s.on('error',()=>process.exit(1))" >/dev/null 2>&1; then
@@ -92,10 +110,10 @@ prepare_workspace
 start_server
 node "$CERTIFY" --adapter go-stdhttp-ws --framework net/http --profile backend \
   --ws "ws://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" --markers "@$MARKERS" --fixtures "$OUMV/fixtures/conformance-cases.json" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$DISCOVERY_HOME" \
   --report "$REPORT_DIR/go-stdhttp-ws.json" --min-level 3
 stop_server
-rm -rf "$WORKSPACE"
-WORKSPACE=""
+reset_workspace
 
 echo "▸ certifying SSE binding"
 prepare_workspace
@@ -103,10 +121,10 @@ start_server
 node "$CERTIFY" --adapter go-stdhttp-sse --framework net/http --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --sse "http://127.0.0.1:$PORT/__oumv/events" \
   --token "$CERT_TOKEN" --auth \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$DISCOVERY_HOME" \
   --markers "@$MARKERS" --fixtures "$OUMV/fixtures/conformance-cases.json" \
   --report "$REPORT_DIR/go-stdhttp-sse.json" --min-level 3
 stop_server
-rm -rf "$WORKSPACE"
-WORKSPACE=""
+reset_workspace
 
 echo "✓ Go transport certificates written to $REPORT_DIR"

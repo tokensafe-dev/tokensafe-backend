@@ -67,7 +67,7 @@ echo "▸ certifying the §14.2 workspace policy (permissions.query=false)"
 node "$CERTIFY" --adapter python-fastapi --framework fastapi --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" --policy \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --report "$REPORT_DIR/python-fastapi-query-disabled.json" --min-level 1
 check_sandbox_row "$WORKSPACE/cert.sqlite"
 echo "✓ policy certificate written to $REPORT_DIR"

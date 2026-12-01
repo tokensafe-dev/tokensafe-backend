@@ -125,7 +125,7 @@ prepare_workspace
 start_server 0
 node "$CERTIFY" --adapter python-django --framework django --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$REPORT_DIR/python-django.json" --min-level 3
 check_sandbox_row "$TOKENSAFE_CERT_DB_DIR/cert.sqlite"
@@ -136,7 +136,7 @@ prepare_workspace
 start_server 1
 node "$CERTIFY" --adapter python-django --framework django --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" \
   --report "$REPORT_DIR/python-django-readonly.json" --min-level 1
 reset_workspace
@@ -146,9 +146,8 @@ prepare_workspace
 start_server 0 1
 node "$CERTIFY" --adapter python-django --framework django --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$FIXTURES" --policy \
-  --discovery-workspace "$WORKSPACE" \
   --report "$REPORT_DIR/python-django-query-disabled.json" --min-level 1 --quiet
 check_sandbox_row "$TOKENSAFE_CERT_DB_DIR/cert.sqlite"
 reset_workspace

@@ -262,7 +262,7 @@ set +e
 "$NODE" "$CERTIFY" --adapter php-laravel --framework laravel --profile backend \
   --url "http://127.0.0.1:$HTTP_PORT/__oumv/rpc" --quiet \
   --fixtures "$TMP/wire-fixtures.json" --markers "@$MARKERS" \
-  --discovery-workspace "$TMP/app-http" \
+  --discovery-workspace "$TMP/app-http" --discovery-home "$TOKENSAFE_HOME" \
   --report "$TRANSPORT_DIR/php-laravel-http-wire.json" --min-level 1
 http_exit=$?
 set -e

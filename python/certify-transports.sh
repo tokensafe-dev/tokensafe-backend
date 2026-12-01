@@ -102,7 +102,7 @@ prepare_workspace
 start_server
 node "$CERTIFY" --adapter python-fastapi-ws --framework fastapi --profile backend \
   --ws "ws://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" --markers "@$MARKERS" --fixtures "$OUMV/fixtures/conformance-cases.json" \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --report "$REPORT_DIR/python-fastapi-ws.json" --min-level 3
 check_sandbox_row "$WORKSPACE/cert.sqlite"
 stop_server
@@ -116,7 +116,7 @@ start_server
 node "$CERTIFY" --adapter python-fastapi-sse --framework fastapi --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --sse "http://127.0.0.1:$PORT/__oumv/events" \
   --token "$CERT_TOKEN" --auth \
-  --discovery-workspace "$WORKSPACE" \
+  --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --markers "@$MARKERS" --fixtures "$OUMV/fixtures/conformance-cases.json" \
   --report "$REPORT_DIR/python-fastapi-sse.json" --min-level 3
 check_sandbox_row "$WORKSPACE/cert.sqlite"
