@@ -79,7 +79,7 @@ export function createFetchHandlers(options: FetchHandlerOptions): FetchHandlers
   const withCors = (verdict: OriginVerdict, headers: Record<string, string>): Record<string, string> =>
     emitCors ? { ...headers, ...corsHeadersFor(verdict) } : headers;
 
-  const forbidden = (verdict: OriginVerdict): Response =>
+  const forbidden = (verdict: Extract<OriginVerdict, { ok: false }>): Response =>
     new Response(
       JSON.stringify(
         failure(null, ERROR_CODES.PERMISSION_DENIED, refusalMessage(verdict), { reason: verdict.reason })
