@@ -77,6 +77,11 @@ Edits are OCC-checked, syntax-checked before the first write, and keep a copy of
 previous bytes under `.tokensafe/backups/`. Set `EnableMutations = false` to mount a
 read-only adapter.
 
+Session token (§12): `OumvOptions.AuthToken` defaults to the `TOKENSAFE_OUMV_AUTH_TOKEN`
+environment variable (then `OUMV_TOKEN`), which is how `tokensafe run-backend` hands it
+over; a value set in code wins. With a token every RPC/SSE/WS request must send
+`X-OUMV-Session-Token` (or `Authorization: Bearer`), otherwise `401` + `-32007`.
+
 Cross-site guard (RPC, `OPTIONS` preflight, SSE and WS): an `Origin` must be loopback
 (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`; http/https, any port) or listed in
 `OumvOptions.AllowedOrigins` / `OUMV_ALLOWED_ORIGINS`; `Origin: null` is refused. Without

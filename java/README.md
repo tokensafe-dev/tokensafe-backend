@@ -59,7 +59,7 @@ java java/src/dev/tokensafe/oumv/OumvSpring.java --root testdata/spring-app --sc
 | `--root <dir>` | workspace root; every path is jailed to it |
 | `--stdio` / `--port <n>` | transport selection (`--port 0` = ephemeral) |
 | `--host <addr>` | HTTP bind address (default `127.0.0.1`) |
-| `--token <s>` | require `X-OUMV-Session-Token` or `Authorization: Bearer` |
+| `--token <s>` | require `X-OUMV-Session-Token` or `Authorization: Bearer` (env `TOKENSAFE_OUMV_AUTH_TOKEN`, then `OUMV_TOKEN`; the flag wins) |
 | `--allowed-origins <list>` | comma-separated browser origins accepted besides loopback, exact match (env `OUMV_ALLOWED_ORIGINS`) |
 | `--allowed-hosts <list>` | comma-separated `Host` names a tokenless sidecar answers besides loopback (env `OUMV_ALLOWED_HOSTS`) |
 | `--verify-cmd <cmd>` | verification command with a `{file}` placeholder (default `javac {file}`) |
@@ -82,12 +82,14 @@ curl -s http://127.0.0.1:7331/__oumv/rpc \
   notification).
 * HTTP **200** for every well-formed request, including JSON-RPC errors (the `error`
   object carries the code). `415` for a non-JSON content type, `405` for non-POST,
-  `413` above 8 MiB, `401` (with `-32007`) when `--token` is set and the token is
-  wrong or missing.
+  `413` above 8 MiB, `401` (with `-32007`) when a token is set and the request's token is
+  wrong or missing. The token comes from `--token` or, when the flag is absent, from
+  `TOKENSAFE_OUMV_AUTH_TOKEN` (then `OUMV_TOKEN`); `tokensafe run-backend` uses the
+  environment so the token never appears on a command line (`ps`).
 * `OPTIONS` answers `204` with `Allow: POST, OPTIONS`.
 * Cross-site guard (every endpoint, preflight included): an `Origin` must be loopback
   (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`; http/https, any port) or listed in
-  `--allowed-origins`; `Origin: null` is refused. Without `--token` the `Host` name must be
+  `--allowed-origins`; `Origin: null` is refused. Without a token the `Host` name must be
   loopback or listed in `--allowed-hosts` (DNS rebinding guard). A refusal is `403` with
   `-32007` (`reason: origin_not_allowed` / `host_not_allowed`) and no CORS headers; an
   accepted origin is reflected in `Access-Control-Allow-Origin` with `Vary: Origin` — never `*`.

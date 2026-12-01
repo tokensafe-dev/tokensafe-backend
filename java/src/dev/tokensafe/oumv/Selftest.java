@@ -210,12 +210,20 @@ public final class Selftest {
     }
 
     static Process startHttp(Path adapter, Path root, int port, String... extra) throws Exception {
+        return startHttp(adapter, root, port, Map.of(), extra);
+    }
+
+    static Process startHttp(Path adapter, Path root, int port, Map<String, String> env, String... extra)
+            throws Exception {
         List<String> argv = new java.util.ArrayList<>(List.of("java", adapter.toString(),
                 "--root", root.toString(), "--port", String.valueOf(port), "--no-descriptor"));
         argv.addAll(List.of(extra));
         ProcessBuilder builder = new ProcessBuilder(argv);
         builder.environment().remove("OUMV_ALLOWED_ORIGINS");
         builder.environment().remove("OUMV_ALLOWED_HOSTS");
+        builder.environment().remove("TOKENSAFE_OUMV_AUTH_TOKEN");
+        builder.environment().remove("OUMV_TOKEN");
+        builder.environment().putAll(env);
         builder.redirectErrorStream(true);
         builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         Process process = builder.start();
@@ -314,6 +322,48 @@ public final class Selftest {
         } finally {
             guarded.destroy();
             guarded.waitFor();
+        }
+
+        runHttpEnvToken(adapter, root);
+    }
+
+    /** The session token arrives in the environment (never on argv); --token still wins. */
+    static void runHttpEnvToken(Path adapter, Path root) throws Exception {
+        String rpc = "/__oumv/rpc";
+        checkEquals(OumvSpring.Options.envToken(Map.of("OUMV_TOKEN", "php-style")), "php-style",
+                "OUMV_TOKEN is the fallback token variable");
+        checkEquals(OumvSpring.Options.envToken(Map.of("TOKENSAFE_OUMV_AUTH_TOKEN", "a", "OUMV_TOKEN", "b")), "a",
+                "TOKENSAFE_OUMV_AUTH_TOKEN wins over OUMV_TOKEN");
+        checkEquals(OumvSpring.Options.envToken(Map.of("TOKENSAFE_OUMV_AUTH_TOKEN", "  ")), null,
+                "a blank token variable is ignored");
+
+        int envPort = freePort();
+        Process fromEnv = startHttp(adapter, root, envPort, Map.of("TOKENSAFE_OUMV_AUTH_TOKEN", "env-token"));
+        try {
+            String host = "127.0.0.1:" + envPort;
+            HttpReply missing = rawHttp(envPort, "POST", rpc, host, null, null, HANDSHAKE_BODY);
+            checkEquals(missing.status(), 401, "env token: request without the token is 401");
+            HttpReply wrong = rawHttp(envPort, "POST", rpc, host, null, "wrong", HANDSHAKE_BODY);
+            checkEquals(wrong.status(), 401, "env token: wrong token is 401");
+            HttpReply ok = rawHttp(envPort, "POST", rpc, host, null, "env-token", HANDSHAKE_BODY);
+            checkEquals(ok.status(), 200, "env token: matching token is 200");
+        } finally {
+            fromEnv.destroy();
+            fromEnv.waitFor();
+        }
+
+        int flagPort = freePort();
+        Process flagWins = startHttp(adapter, root, flagPort, Map.of("TOKENSAFE_OUMV_AUTH_TOKEN", "env-token"),
+                "--token", "flag-token");
+        try {
+            String host = "127.0.0.1:" + flagPort;
+            HttpReply envOnly = rawHttp(flagPort, "POST", rpc, host, null, "env-token", HANDSHAKE_BODY);
+            checkEquals(envOnly.status(), 401, "--token wins: the env token is refused");
+            HttpReply flag = rawHttp(flagPort, "POST", rpc, host, null, "flag-token", HANDSHAKE_BODY);
+            checkEquals(flag.status(), 200, "--token wins: the flag token is 200");
+        } finally {
+            flagWins.destroy();
+            flagWins.waitFor();
         }
     }
 

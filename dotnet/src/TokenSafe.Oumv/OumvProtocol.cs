@@ -133,8 +133,25 @@ public sealed class OumvOptions
     /// Spec §12 session token: when set, every RPC/SSE/WS request must carry it
     /// (X-OUMV-Session-Token or Authorization: Bearer). Empty keeps the loopback
     /// development allowance; a non-loopback bind without a token is refused.
+    /// Defaults to the <c>TOKENSAFE_OUMV_AUTH_TOKEN</c> (then <c>OUMV_TOKEN</c>)
+    /// environment variable, so a launcher can hand the token over without a command
+    /// line; a value assigned in code always wins.
     /// </summary>
-    public string? AuthToken { get; set; }
+    public string? AuthToken { get; set; } = EnvironmentAuthToken();
+
+    /// <summary>Environment variables read, in order, for the default <see cref="AuthToken"/>.</summary>
+    public static readonly string[] AuthTokenEnvironmentVariables = { "TOKENSAFE_OUMV_AUTH_TOKEN", "OUMV_TOKEN" };
+
+    /// <summary>The first non-blank session token from <see cref="AuthTokenEnvironmentVariables"/>, or null.</summary>
+    public static string? EnvironmentAuthToken()
+    {
+        foreach (var name in AuthTokenEnvironmentVariables)
+        {
+            var value = Environment.GetEnvironmentVariable(name)?.Trim();
+            if (!string.IsNullOrEmpty(value)) return value;
+        }
+        return null;
+    }
 
     /// <summary>
     /// Browser origins accepted besides loopback (exact match), merged with the

@@ -341,6 +341,7 @@ public final class OumvSpring {
                 "  --port <n>                HTTP port for /__oumv/rpc (default 7331; 0 = ephemeral)",
                 "  --host <addr>             HTTP bind address (default 127.0.0.1)",
                 "  --token <token>           require X-OUMV-Session-Token / Bearer on HTTP",
+                "                            (env TOKENSAFE_OUMV_AUTH_TOKEN, then OUMV_TOKEN)",
                 "  --allowed-origins <list>  comma-separated browser origins accepted besides",
                 "                            loopback (env OUMV_ALLOWED_ORIGINS)",
                 "  --allowed-hosts <list>    comma-separated Host names a tokenless sidecar",
@@ -452,7 +453,25 @@ public final class OumvSpring {
             if (o.allowedHosts == null) {
                 o.allowedHosts = System.getenv("OUMV_ALLOWED_HOSTS");
             }
+            // A launcher hands the session token over in the environment so it never
+            // shows on a command line (ps); --token still wins.
+            if (o.token == null) {
+                o.token = envToken(System.getenv());
+            }
             return o;
+        }
+
+        /** Session-token variables read, in order, when {@code --token} is absent. */
+        static final List<String> TOKEN_ENV = List.of("TOKENSAFE_OUMV_AUTH_TOKEN", "OUMV_TOKEN");
+
+        static String envToken(Map<String, String> env) {
+            for (String name : TOKEN_ENV) {
+                String value = env.get(name);
+                if (value != null && !value.trim().isEmpty()) {
+                    return value.trim();
+                }
+            }
+            return null;
         }
 
         static String requireValue(String[] args, int index, String flag) {
