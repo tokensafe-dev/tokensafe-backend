@@ -44,6 +44,8 @@ def _rpc(application, method, params=None):
         "wsgi.url_scheme": "http",
         "SERVER_NAME": "testserver",
         "SERVER_PORT": "80",
+        # HTTP/1.1 always carries Host; the guard now refuses a request without it.
+        "HTTP_HOST": "127.0.0.1:8000",
     }
     body = b"".join(application(environ, start_response))
     return json.loads(body.decode())

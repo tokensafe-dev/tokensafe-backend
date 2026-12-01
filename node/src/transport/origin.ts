@@ -136,7 +136,10 @@ export function createOriginPolicy(options: OriginPolicyOptions = {}): OriginPol
       }
       if (!tokenConfigured) {
         const host = first(rawHost);
-        if (host !== undefined && host !== '' && !hostAccepted(host, allowedHosts)) {
+        // HTTP/1.1 requires Host. A request without one cannot come from a
+        // browser (the browser always sets it), so treating it as "no check"
+        // left an easy way to skip the rebinding guard.
+        if (host === undefined || host === '' || !hostAccepted(host, allowedHosts)) {
           return { ok: false, reason: 'host_not_allowed' };
         }
       }

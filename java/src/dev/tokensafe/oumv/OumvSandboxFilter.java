@@ -119,14 +119,41 @@ public class OumvSandboxFilter implements Filter {
         // nothing to release
     }
 
-    /** True when the sidecar asked for a dry run. */
+    /** True when the sidecar asked for a dry run, and this deployment allows one. */
     private static boolean isDryRun(HttpServletRequest request) {
         String raw = request.getHeader(DRY_RUN_HEADER);
         if (raw == null) {
             return false;
         }
         String value = raw.trim();
-        return "1".equals(value) || "true".equalsIgnoreCase(value) || "yes".equalsIgnoreCase(value);
+        boolean requested = "1".equals(value) || "true".equalsIgnoreCase(value) || "yes".equalsIgnoreCase(value);
+        return requested && dryRunAllowed();
+    }
+
+    /**
+     * A dry-run header is not an authentication boundary: in a production-like
+     * deployment any client could roll its own writes back. Production and staging
+     * must opt in explicitly with TOKENSAFE_OUMV_ALLOW_DRY_RUN=1.
+     */
+    private static boolean dryRunAllowed() {
+        String allow = System.getenv("TOKENSAFE_OUMV_ALLOW_DRY_RUN");
+        if (allow != null && ("1".equals(allow.trim()) || "true".equalsIgnoreCase(allow.trim()))) {
+            return true;
+        }
+        for (String name : new String[]{"APP_ENV", "ENVIRONMENT", "SPRING_PROFILES_ACTIVE"}) {
+            String value = System.getenv(name);
+            if (value == null) {
+                continue;
+            }
+            for (String part : value.split(",")) {
+                String tier = part.trim().toLowerCase(java.util.Locale.ROOT);
+                if (tier.equals("production") || tier.equals("prod")
+                        || tier.equals("staging") || tier.equals("stage")) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static PlatformTransactionManager findTransactionManager(ApplicationContext context) {

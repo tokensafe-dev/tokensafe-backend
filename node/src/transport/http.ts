@@ -4,6 +4,7 @@ import { ERROR_CODES } from '../errors.js';
 import type { OumvRuntime } from '../runtime.js';
 import { Dispatcher, dispatchAll, failure, parsePayload, validateParsed, type JsonRpcRequest } from './dispatcher.js';
 import { corsHeadersFor, createOriginPolicy, refusalMessage, type OriginPolicy } from './origin.js';
+import { tokensEqual } from '../secure-compare.js';
 
 export interface HttpHandlerOptions {
   runtime: OumvRuntime;
@@ -63,7 +64,7 @@ export function isAuthorized(req: IncomingMessage, token: string, requireAuth: b
   );
   // A configured token is always required (spec §12): accepting an empty
   // credential because `requireAuth` was not passed is the classic fail-open.
-  if (token) return Boolean(provided) && provided === token;
+  if (token) return Boolean(provided) && tokensEqual(provided as string, token);
   return !requireAuth;
 }
 

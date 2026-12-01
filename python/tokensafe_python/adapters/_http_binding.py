@@ -14,6 +14,7 @@ Private to the package: adapters import from it, applications do not.
 
 import asyncio
 import contextlib
+import hmac
 import json as _json
 import os
 import time
@@ -163,7 +164,8 @@ def is_authorized(headers) -> bool:
     expected = expected_auth_token()
     if not expected:
         return True
-    return credential_from_headers(headers) == expected
+    # Constant-time: a byte-by-byte early exit leaks the token prefix.
+    return hmac.compare_digest(credential_from_headers(headers), expected)
 
 
 def auth_refusal() -> JSONResponse:

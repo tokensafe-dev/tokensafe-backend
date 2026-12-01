@@ -33,7 +33,8 @@ describe('origin policy helper', () => {
     const policy = createOriginPolicy({ env: {}, allowedOrigins: ['https://ide.example/'], allowedHosts: ['dev.box'] });
     expect(policy.check(undefined, '127.0.0.1:3000')).toEqual({ ok: true });
     expect(policy.check('http://localhost:5173', 'localhost:3000')).toEqual({ ok: true, origin: 'http://localhost:5173' });
-    expect(policy.check('https://[::1]:8443', undefined).ok).toBe(true);
+    // HTTP/1.1 always carries Host; a request without one is not trusted.
+    expect(policy.check('https://[::1]:8443', undefined)).toEqual({ ok: false, reason: 'host_not_allowed' });
     expect(policy.check('https://ide.example', '127.0.0.1').ok).toBe(true);
     expect(policy.check('https://evil.example', '127.0.0.1').ok).toBe(false);
     expect(policy.check('null', '127.0.0.1').ok).toBe(false);

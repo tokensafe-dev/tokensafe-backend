@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/protocol"
 )
@@ -88,7 +89,18 @@ func (d *Dispatcher) EndSession(id string) bool {
 }
 
 // Dispatch routes a validated OumvRequest to the corresponding adapter method.
-func (d *Dispatcher) Dispatch(ctx context.Context, req *protocol.OumvRequest) *protocol.OumvResponse {
+func (d *Dispatcher) Dispatch(ctx context.Context, req *protocol.OumvRequest) (resp *protocol.OumvResponse) {
+	// An adapter panic must not take the process down mid-request: answer a
+	// JSON-RPC internal error on the same id and keep serving other clients.
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("[oumv] panic while dispatching %s: %v", req.Method, recovered)
+			resp = protocol.NewErrorResponse(req.ID, &protocol.OumvError{
+				Code:    protocol.ErrInternalError,
+				Message: "INTERNAL_ERROR: dispatcher panic",
+			})
+		}
+	}()
 	// The registry is consulted first, before session validation: a method the
 	// runtime does not serve is METHOD_NOT_FOUND whatever the session state is
 	// (§3.1 rule 5). Answering -32011 here would leak that the method exists.
