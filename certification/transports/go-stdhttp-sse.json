@@ -3,8 +3,8 @@
   "framework": "net/http",
   "specVersion": "1.8.0",
   "fixtureVersion": 23,
-  "total": 78,
-  "passed": 78,
+  "total": 81,
+  "passed": 81,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -18,6 +18,7 @@
     "pushCases": "ran",
     "capabilityCases": "ran",
     "authCases": "ran",
+    "crossSiteCases": "ran",
     "absenceCases": "n/a",
     "discoveryCases": "ran",
     "wireCases": "ran",
@@ -416,9 +417,24 @@
       "id": "auth-wrong-scheme-is-refused",
       "level": 1,
       "status": "passed"
+    },
+    {
+      "id": "cross-site-foreign-origin-is-refused",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "cross-site-null-origin-is-refused",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "cross-site-loopback-control-is-served",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T15:17:26.663Z",
+  "generatedAt": "2026-12-01T18:14:51.225Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",
