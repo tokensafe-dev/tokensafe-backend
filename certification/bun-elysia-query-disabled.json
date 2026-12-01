@@ -1,9 +1,9 @@
 {
   "adapterName": "bun-elysia",
   "specVersion": "1.8.0",
-  "fixtureVersion": 22,
-  "total": 75,
-  "passed": 75,
+  "fixtureVersion": 23,
+  "total": 77,
+  "passed": 77,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -167,6 +167,11 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-symbol-without-mode-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-delete-forbids-replacement",
       "level": 2,
       "status": "passed"
@@ -297,6 +302,11 @@
       "status": "passed"
     },
     {
+      "id": "build-command-not-allowlisted-rejected",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "occ-second-writer-stale-version-rejected",
       "level": 2,
       "status": "passed"
@@ -402,7 +412,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T14:11:11.122Z",
+  "generatedAt": "2026-12-01T15:19:57.017Z",
   "environment": {
     "transport": "http",
     "policy": "query_disabled",

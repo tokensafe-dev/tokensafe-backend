@@ -2,9 +2,9 @@
   "adapterName": "node-express-sse",
   "framework": "express",
   "specVersion": "1.8.0",
-  "fixtureVersion": 22,
-  "total": 74,
-  "passed": 74,
+  "fixtureVersion": 23,
+  "total": 76,
+  "passed": 76,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -168,6 +168,11 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-symbol-without-mode-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-delete-forbids-replacement",
       "level": 2,
       "status": "passed"
@@ -303,6 +308,11 @@
       "status": "passed"
     },
     {
+      "id": "build-command-not-allowlisted-rejected",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "occ-second-writer-stale-version-rejected",
       "level": 2,
       "status": "passed"
@@ -398,7 +408,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T12:51:00.497Z",
+  "generatedAt": "2026-12-01T15:19:34.741Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

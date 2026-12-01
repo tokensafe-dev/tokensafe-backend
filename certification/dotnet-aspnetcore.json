@@ -2,9 +2,9 @@
   "adapterName": "dotnet-aspnetcore",
   "framework": "aspnetcore",
   "specVersion": "1.8.0",
-  "fixtureVersion": 22,
-  "total": 75,
-  "passed": 75,
+  "fixtureVersion": 23,
+  "total": 77,
+  "passed": 77,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -168,6 +168,11 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-symbol-without-mode-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-delete-forbids-replacement",
       "level": 2,
       "status": "passed"
@@ -308,6 +313,11 @@
       "status": "passed"
     },
     {
+      "id": "build-command-not-allowlisted-rejected",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "occ-second-writer-stale-version-rejected",
       "level": 2,
       "status": "passed"
@@ -403,12 +413,12 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-11-30T14:11:45.206Z",
+  "generatedAt": "2026-12-01T15:20:34.582Z",
   "environment": {
     "transport": "http",
     "profile": "backend",
     "auth": "required",
     "discovery": "registry",
-    "node": "v24.14.0"
+    "node": "v22.16.0"
   }
 }

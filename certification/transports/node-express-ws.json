@@ -2,9 +2,9 @@
   "adapterName": "node-express-ws",
   "framework": "express",
   "specVersion": "1.8.0",
-  "fixtureVersion": 22,
-  "total": 62,
-  "passed": 62,
+  "fixtureVersion": 23,
+  "total": 64,
+  "passed": 64,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -168,6 +168,11 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-symbol-without-mode-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-delete-forbids-replacement",
       "level": 2,
       "status": "passed"
@@ -303,6 +308,11 @@
       "status": "passed"
     },
     {
+      "id": "build-command-not-allowlisted-rejected",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "occ-second-writer-stale-version-rejected",
       "level": 2,
       "status": "passed"
@@ -338,7 +348,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T12:51:01.853Z",
+  "generatedAt": "2026-12-01T15:19:36.106Z",
   "environment": {
     "transport": "ws",
     "node": "v22.16.0"
