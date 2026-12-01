@@ -1,0 +1,50 @@
+name: npm dist-tag
+
+# Recovery path for the one thing a Release run cannot repair afterwards: a
+# version whose publish landed (fully or as a staged publish that npm later
+# approved) but whose `latest` stayed on the previous line. The Release workflow
+# already refuses to move `latest` onto a version with no tarball; this workflow
+# can move it later, once the tarball answers, without cutting a release tag.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'tokensafe-backend-node version to point the tag at'
+        required: true
+        type: string
+      tag:
+        description: 'dist-tag to move'
+        required: false
+        default: latest
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          registry-url: 'https://registry.npmjs.org'
+
+      # Same rule as the Release workflow: only an installable version may hold
+      # the tag, otherwise `npm install tokensafe-backend-node` breaks.
+      - name: Move the dist-tag onto an installable version
+        env:
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.tag }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          TARBALL=$(npm view "tokensafe-backend-node@$VERSION" dist.tarball 2>/dev/null || true)
+          if [ -z "$TARBALL" ] || ! curl -fsSL -o /dev/null "$TARBALL"; then
+            echo "::error::tokensafe-backend-node@$VERSION has no installable tarball — refusing to move $TAG"
+            exit 1
+          fi
+          npm dist-tag add "tokensafe-backend-node@$VERSION" "$TAG"
+          npm view tokensafe-backend-node dist-tags --json
