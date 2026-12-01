@@ -1,6 +1,7 @@
 package oumv
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -12,6 +13,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -102,6 +104,35 @@ func isSensitivePath(path string) bool {
 	return false
 }
 
+// resolveRealPath resolves every symlink in an absolute, cleaned path, including
+// for paths that do not exist yet: it finds the deepest ancestor that exists,
+// resolves that with EvalSymlinks and re-appends the missing tail. The tail holds
+// no symlinks (it does not exist) and no `..` (the input is cleaned), so the result
+// is the real location a write would land on. An existing ancestor that cannot be
+// resolved (a dangling symlink or a loop) is an error, never a lexical fallback.
+func resolveRealPath(abs string) (string, error) {
+	var missing []string
+	current := abs
+	for {
+		if _, err := os.Lstat(current); err == nil {
+			resolved, err := filepath.EvalSymlinks(current)
+			if err != nil {
+				return "", err
+			}
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return resolved, nil
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return abs, nil
+		}
+		missing = append(missing, filepath.Base(current))
+		current = parent
+	}
+}
+
 // validateWorkspacePath ensures targetPath stays strictly within workspace boundary and does not access secrets.
 func validateWorkspacePath(workspaceDir, targetPath string) (string, *protocol.OumvError) {
 	if strings.TrimSpace(targetPath) == "" {
@@ -117,18 +148,14 @@ func validateWorkspacePath(workspaceDir, targetPath string) (string, *protocol.O
 		return "", &protocol.OumvError{Code: protocol.ErrInternalError, Message: "failed to resolve target path"}
 	}
 	// §12: the jail is on real paths. A symlink inside the workspace that points
-	// outside it must be refused, not followed.
-	realWorkspace := absWorkspace
-	if resolved, resolveErr := filepath.EvalSymlinks(absWorkspace); resolveErr == nil {
-		realWorkspace = resolved
-	}
-	checkTarget := absTarget
-	if resolved, resolveErr := filepath.EvalSymlinks(absTarget); resolveErr == nil {
-		checkTarget = resolved
-	} else if os.IsNotExist(resolveErr) {
-		if parent, parentErr := filepath.EvalSymlinks(filepath.Dir(absTarget)); parentErr == nil {
-			checkTarget = filepath.Join(parent, filepath.Base(absTarget))
-		}
+	// outside it must be refused, not followed. Both sides are resolved the same
+	// way, so a symlinked workspace root (macOS /var -> /private/var) still matches
+	// a target that does not exist yet (create mode, missing parent directories).
+	realWorkspace, wsErr := resolveRealPath(absWorkspace)
+	checkTarget, targetErr := resolveRealPath(absTarget)
+	if wsErr != nil || targetErr != nil {
+		// An unresolvable component (dangling symlink, loop) fails closed.
+		return "", protocol.NewSecurityViolationError(fmt.Sprintf("path traversal blocked: %q cannot be resolved inside the workspace boundary", targetPath), nil)
 	}
 	rel, err := filepath.Rel(realWorkspace, checkTarget)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
@@ -359,6 +386,27 @@ func (r *statusRecorder) WriteHeader(code int) {
 	}
 	r.ResponseWriter.WriteHeader(code)
 }
+
+// Flush forwards to the underlying writer so the SSE binding can stream through
+// TraceHandler.
+func (r *statusRecorder) Flush() {
+	if flusher, ok := r.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+// Hijack forwards to the underlying writer: the WebSocket binding upgrades the
+// connection, and a wrapper that hides http.Hijacker breaks every upgrade.
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hijacker, ok := r.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, fmt.Errorf("oumv: response writer does not support hijacking")
+	}
+	return hijacker.Hijack()
+}
+
+// Unwrap exposes the underlying writer to http.ResponseController.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 // matchingTraces returns recorded traces that match the understand target
 // ("METHOD /path", "/path", route pattern, or handler name), newest first.

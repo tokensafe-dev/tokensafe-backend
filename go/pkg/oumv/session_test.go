@@ -383,3 +383,74 @@ func TestApplyEditGuardOrderSyntaxBeforeVersion(t *testing.T) {
 		t.Fatalf("guards must not write: file changed to %q", string(after))
 	}
 }
+
+func createFile(rt *oumv.Runtime, path string) *protocol.OumvError {
+	_, err := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+		Path:        path,
+		Replacement: "package pkg\n",
+		Mode:        "create",
+	})
+	return err
+}
+
+// A workspace reached through a symlink (macOS t.TempDir() is under /var, a
+// symlink to /private/var) must still accept a create whose parent directories do
+// not exist yet: both sides of the jail check resolve to real paths.
+func TestApplyEditCreateUnderSymlinkedWorkspaceRoot(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	rt := oumv.NewRuntime(oumv.Config{Name: "create", Version: "1", WorkspaceDir: link, Runtime: oumv.DefaultDevelopmentRuntimeConfig()})
+
+	for _, path := range []string{"top.go", "pkg/deep/nested/new_file.go"} {
+		if err := createFile(rt, path); err != nil {
+			t.Fatalf("create %q under a symlinked root: %v", path, err)
+		}
+		if _, err := os.Stat(filepath.Join(real, path)); err != nil {
+			t.Fatalf("create %q did not land in the real workspace: %v", path, err)
+		}
+	}
+}
+
+// Real escapes stay blocked: `..`, a symlinked directory pointing outside (with
+// and without missing subdirectories below it) and a dangling symlink whose
+// target lies outside.
+func TestApplyEditCreateRefusesEscapes(t *testing.T) {
+	base := t.TempDir()
+	workspace := filepath.Join(base, "ws")
+	outside := filepath.Join(base, "outside")
+	for _, dir := range []string{workspace, outside} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(workspace, "escape")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "missing"), filepath.Join(workspace, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	rt := oumv.NewRuntime(oumv.Config{Name: "create", Version: "1", WorkspaceDir: workspace, Runtime: oumv.DefaultDevelopmentRuntimeConfig()})
+
+	for _, path := range []string{
+		"../outside/new.go",
+		"escape/new.go",
+		"escape/sub/dir/new.go",
+		"dangling/new.go",
+	} {
+		err := createFile(rt, path)
+		if err == nil || err.Code != protocol.ErrSecurityViolation {
+			t.Errorf("create %q: got %+v, want SECURITY_VIOLATION", path, err)
+		}
+	}
+	entries, _ := os.ReadDir(outside)
+	if len(entries) != 0 {
+		t.Fatalf("an escaping create wrote outside the workspace: %v", entries)
+	}
+}
