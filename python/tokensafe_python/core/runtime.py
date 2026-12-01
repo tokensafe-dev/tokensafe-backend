@@ -484,6 +484,8 @@ class OUMVRuntime:
             caps["observe"]["formats"] = [fmt for fmt in caps["observe"]["formats"] if fmt in req_formats]
         return {
             "protocolVersion": "1.8.0",
+        # Both sides speak the older of the two when the MINOR is served.
+        "negotiatedVersion": requested_version or "1.8.0",
             "profile": "backend",
             "sessionId": session_id,
             "ttlSeconds": granted_ttl,

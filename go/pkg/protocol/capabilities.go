@@ -125,14 +125,17 @@ type OumvHandshakeParams struct {
 
 // OumvHandshakeResult is returned by the runtime adapter acknowledging the session.
 type OumvHandshakeResult struct {
-	ProtocolVersion string           `json:"protocolVersion"`
-	Profile         string           `json:"profile"`
-	SessionID       string           `json:"sessionId"`
-	TTLSeconds      int              `json:"ttlSeconds,omitempty"`
+	ProtocolVersion string `json:"protocolVersion"`
+	// NegotiatedVersion is the version both sides will speak: the client's
+	// requested MINOR when this runtime serves it, else the served version.
+	NegotiatedVersion string `json:"negotiatedVersion,omitempty"`
+	Profile           string `json:"profile"`
+	SessionID         string `json:"sessionId"`
+	TTLSeconds        int    `json:"ttlSeconds,omitempty"`
 	// RateLimit is the granted per-session budget (wire 1.8.0); absent when the
 	// runtime enforces no limit.
-	RateLimit    *RateLimitGrant `json:"rateLimit,omitempty"`
-	RuntimeInfo  RuntimeInfo     `json:"runtimeInfo"`
+	RateLimit    *RateLimitGrant  `json:"rateLimit,omitempty"`
+	RuntimeInfo  RuntimeInfo      `json:"runtimeInfo"`
 	Capabilities OumvCapabilities `json:"capabilities"`
 }
 
