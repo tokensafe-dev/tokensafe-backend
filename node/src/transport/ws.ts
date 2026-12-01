@@ -2,6 +2,7 @@ import type { Server as HttpServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { OumvRuntime } from '../runtime.js';
+import { oumvDeploymentAllowed } from '../env.js';
 import { isAuthorized, isLoopbackRequest, originPolicyFor } from './http.js';
 import { bindWsSession } from './ws-core.js';
 
@@ -25,6 +26,11 @@ export interface WsAttachment {
 export function attachWebSocket(server: HttpServer, options: WsOptions): WsAttachment {
   const runtime = options.runtime;
   const token = options.authToken ?? runtime.authToken ?? '';
+  // P0-5 defense in depth: a raw upgrade binding must not mount a surface that
+  // the adapter-level gate would have refused. An unset tier is production.
+  if (!oumvDeploymentAllowed(token)) {
+    return { close: async () => {} };
+  }
   const wss = new WebSocketServer({ noServer: true });
   const policy = originPolicyFor(runtime, options, token);
 

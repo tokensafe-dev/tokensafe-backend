@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Iterable, List, Mapping, Optional, Sequence
 
 PRODUCTION_NAMES = frozenset({"production", "prod", "staging", "stage"})
+DEVELOPMENT_NAMES = frozenset({"development", "dev", "test", "local", "localhost"})
 # Commands the conformance suite and an honest "build failed" answer rely on.
 # Everything else a client asks to run must be configured (spec §14.3).
 DEFAULT_BUILD_ALLOWLIST = ("true", "false")
@@ -33,15 +34,37 @@ def is_production_deployment(env: Optional[Mapping[str, str]] = None) -> bool:
     return False
 
 
+def is_development_deployment(env: Optional[Mapping[str, str]] = None) -> bool:
+    """Development is opt-in: an unset tier is production, like Go.
+
+    The launcher marker (``TOKENSAFE_OUMV_AUTOMOUNT=1``, written by
+    ``tokensafe run-backend``) names a tier only when no tier variable is set;
+    an explicit ``APP_ENV=production`` always wins.
+    """
+    values = _env(env)
+    tier_set = False
+    for name in ("APP_ENV", "ENVIRONMENT", "FLASK_ENV", "DJANGO_ENV", "ENV"):
+        value = str(values.get(name) or "").strip().lower()
+        if not value:
+            continue
+        tier_set = True
+        if value in DEVELOPMENT_NAMES:
+            return True
+    if tier_set:
+        return False
+    marker = str(values.get("TOKENSAFE_OUMV_AUTOMOUNT") or "").strip().lower()
+    return marker in ("1", "true", "yes", "on")
+
+
 def oumv_deployment_enabled(env: Optional[Mapping[str, str]] = None) -> bool:
     """Enabled = not explicitly disabled and (development tier or a token)."""
     values = _env(env)
     if str(values.get("TOKENSAFE_OUMV_ENABLED") or "").strip().lower() in ("0", "false", "no", "off"):
         return False
     token = str(values.get("TOKENSAFE_OUMV_AUTH_TOKEN") or "").strip()
-    if is_production_deployment(values):
-        return bool(token)
-    return True
+    if token:
+        return True
+    return is_development_deployment(values)
 
 
 def is_loopback_host(host: Optional[str]) -> bool:

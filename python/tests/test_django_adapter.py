@@ -62,6 +62,25 @@ def test_handshake_serves_wire_1_8_and_discovers_urls(tmp_path):
     assert not any("__oumv" in route for route in routes)
 
 
+def test_verify_dispatch_uses_the_configured_host(tmp_path):
+    from django.core.wsgi import get_wsgi_application
+    from django.test import override_settings
+
+    from tokensafe_python.adapters.django import mount_tokensafe
+
+    mounted = mount_tokensafe(
+        get_wsgi_application(),
+        auto_discover=False,
+        project_root=str(tmp_path),
+        host="app.local",
+        port=8000,
+    )
+    # A real deployment allowlists its own host only; "testserver" is 400.
+    with override_settings(ALLOWED_HOSTS=["app.local"]):
+        _payload, status = mounted._dispatch("/api/v1/orders", "GET", None, {}, {}, False)
+    assert status == 200
+
+
 def test_read_only_deployment_removes_the_writing_methods(tmp_path):
     application = _application(tmp_path, read_only=True)
     handshake = _rpc(application, "oumv/handshake", {})["result"]

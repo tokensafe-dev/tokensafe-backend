@@ -1,4 +1,5 @@
 import type http from 'node:http';
+import { oumvDeploymentAllowed } from '../env.js';
 import { ERROR_CODES } from '../errors.js';
 import type { OumvRuntime } from '../runtime.js';
 import { Dispatcher, dispatchAll, failure, parsePayload, type JsonRpcRequest } from './dispatcher.js';
@@ -53,6 +54,17 @@ export function createFetchHandlers(options: FetchHandlerOptions): FetchHandlers
   const runtime = options.runtime;
   const dispatcher = new Dispatcher(runtime);
   const token = options.authToken ?? runtime.authToken ?? '';
+  // P0-5 defense in depth: a raw fetch binding must not mount a surface that
+  // the adapter-level gate would have refused. An unset tier is production.
+  if (!oumvDeploymentAllowed(token)) {
+    const notFound = () => new Response(null, { status: 404 });
+    return {
+      POST: async () => notFound(),
+      OPTIONS: () => new Response(null, { status: 204 }),
+      GET: () => notFound(),
+      checkOrigin: () => ({ ok: true }),
+    };
+  }
   const maxBodyBytes = options.maxBodyBytes ?? runtime.maxBodyBytes;
   const emitCors = options.cors !== false;
   const corsOrigins = typeof options.cors === 'string' ? [options.cors] : Array.isArray(options.cors) ? options.cors : [];

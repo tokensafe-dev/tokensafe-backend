@@ -9,6 +9,26 @@ const SENSITIVE = /(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|cre
  * symlinks are resolved first, credential files are refused. Runs before any other
  * guard, which is why the error is always `-32003`.
  */
+/**
+ * Real path of the deepest existing ancestor plus the missing tail. A create
+ * target does not exist yet: resolving only the leaf let `escape/new.ts`
+ * (escape -> outside) pass the lexical jail and write outside the workspace.
+ */
+function realpathDeepest(resolved: string): string {
+  const tail: string[] = [];
+  let probe = resolved;
+  while (!fs.existsSync(probe)) {
+    const parent = path.dirname(probe);
+    if (parent === probe) break;
+    tail.unshift(path.basename(probe));
+    probe = parent;
+  }
+  try {
+    probe = fs.realpathSync(probe);
+  } catch {}
+  return tail.length ? path.join(probe, ...tail) : probe;
+}
+
 export function resolveWorkspacePath(inputPath: string, workspaceDir: string): string {
   let canonicalRoot = path.resolve(workspaceDir);
   try {
@@ -18,9 +38,7 @@ export function resolveWorkspacePath(inputPath: string, workspaceDir: string): s
   let resolved = path.isAbsolute(inputPath)
     ? path.resolve(inputPath)
     : path.resolve(canonicalRoot, inputPath);
-  try {
-    if (fs.existsSync(resolved)) resolved = fs.realpathSync(resolved);
-  } catch {}
+  resolved = realpathDeepest(resolved);
 
   const rootWithSep = canonicalRoot.endsWith(path.sep) ? canonicalRoot : canonicalRoot + path.sep;
   if (resolved !== canonicalRoot && !resolved.startsWith(rootWithSep)) {

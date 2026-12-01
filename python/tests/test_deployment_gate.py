@@ -60,7 +60,21 @@ async def test_explicit_disable_wins_in_development(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_tokenless_non_loopback_peer_is_refused(tmp_path):
+async def test_unset_tier_is_fail_closed(tmp_path):
+    assert (await _call(_app(tmp_path), "oumv/handshake")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_launcher_marker_names_a_tier_only_when_unset(tmp_path, monkeypatch):
+    monkeypatch.setenv("TOKENSAFE_OUMV_AUTOMOUNT", "1")
+    assert (await _call(_app(tmp_path), "oumv/handshake")).status_code == 200
+    monkeypatch.setenv("APP_ENV", "production")
+    assert (await _call(_app(tmp_path), "oumv/handshake")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_tokenless_non_loopback_peer_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "development")
     app = _app(tmp_path)
     refused = await _call(app, "oumv/handshake", client=("203.0.113.9", 4444))
     assert refused.status_code == 403
@@ -69,7 +83,8 @@ async def test_tokenless_non_loopback_peer_is_refused(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_build_command_must_be_allowlisted(tmp_path):
+async def test_build_command_must_be_allowlisted(tmp_path, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "development")
     app = _app(tmp_path)
     refused = await _call(app, "oumv/build", {"command": "sh -c echo pwned"})
     error = refused.json()["error"]

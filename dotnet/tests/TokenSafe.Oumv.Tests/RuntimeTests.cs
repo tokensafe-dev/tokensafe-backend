@@ -240,6 +240,62 @@ public sealed class RuntimeTests : IDisposable
         Assert.Equal(enabled, OumvDeploymentGate.Enabled(environment, token, enabledFlag));
     }
 
+    [Theory]
+    [InlineData("prod")]
+    [InlineData("stage")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void Deployment_gate_fails_closed_on_unknown_or_absent_tier(string? environment)
+    {
+        Assert.False(OumvDeploymentGate.Enabled(environment, null, null));
+    }
+
+    [Fact]
+    public void Deployment_gate_honours_the_launcher_marker_only_without_an_explicit_tier()
+    {
+        var previousMarker = Environment.GetEnvironmentVariable("TOKENSAFE_OUMV_AUTOMOUNT");
+        var previousTier = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+        try
+        {
+            Environment.SetEnvironmentVariable("TOKENSAFE_OUMV_AUTOMOUNT", "1");
+            Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", null);
+            Assert.True(OumvDeploymentGate.Enabled("Production", null, null));
+            Assert.False(OumvDeploymentGate.Enabled("Production", null, "false"));
+
+            // An explicit production tier always wins over the marker.
+            Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Production");
+            Assert.False(OumvDeploymentGate.Enabled("Production", null, null));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TOKENSAFE_OUMV_AUTOMOUNT", previousMarker);
+            Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", previousTier);
+        }
+    }
+
+    [Fact]
+    public void Jail_refuses_credentials_and_symlinked_directories()
+    {
+        Write(".env", "SECRET=1\n");
+        var editor = new SourceEditor(_workspace);
+
+        var credential = Assert.Throws<OumvException>(() => editor.Resolve(".env"));
+        Assert.Equal(OumvErrorCode.SecurityViolation, credential.Code);
+
+        var outside = Directory.CreateTempSubdirectory("oumv-outside-");
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(_workspace, "escape"), outside.FullName);
+            Assert.Throws<OumvException>(() => editor.Resolve("escape/new.cs"));
+            Assert.Throws<OumvException>(() => editor.Resolve("escape/missing/new.cs"));
+            Assert.False(File.Exists(Path.Combine(outside.FullName, "new.cs")));
+        }
+        finally
+        {
+            outside.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Build_refuses_a_command_outside_the_allowlist()
     {

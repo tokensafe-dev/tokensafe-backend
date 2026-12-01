@@ -20,9 +20,25 @@ public static class OumvDeploymentGate
         {
             return false;
         }
-        var productionLike =
-            string.Equals(environmentName, "Production", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(environmentName, "Staging", StringComparison.OrdinalIgnoreCase);
-        return !productionLike || !string.IsNullOrWhiteSpace(authToken);
+        if (!string.IsNullOrWhiteSpace(authToken)) return true;
+
+        // The launcher marker is a development tier: `tokensafe run-backend` sets
+        // it, a real deployment does not. Like Go's DetectEnvironment it only names
+        // a tier when no explicit ASPNETCORE_ENVIRONMENT/DOTNET_ENVIRONMENT exists,
+        // and it never lifts TOKENSAFE_OUMV_ENABLED=false.
+        var explicitTier = (Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ??
+                            Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT"))?.Trim();
+        var marker = Environment.GetEnvironmentVariable("TOKENSAFE_OUMV_AUTOMOUNT")?.Trim();
+        if (string.IsNullOrEmpty(explicitTier) && (marker is "1" or "true" or "yes" or "on")) return true;
+
+        // Development is opt-in and everything else is fail-closed: an absent or
+        // unknown environment name is treated like production, so a misconfigured
+        // host never exposes the unauthenticated surface by accident.
+        var tier = environmentName?.Trim();
+        if (string.IsNullOrEmpty(tier)) return false;
+        return tier.Equals("Development", StringComparison.OrdinalIgnoreCase) ||
+               tier.Equals("Dev", StringComparison.OrdinalIgnoreCase) ||
+               tier.Equals("Test", StringComparison.OrdinalIgnoreCase) ||
+               tier.Equals("Local", StringComparison.OrdinalIgnoreCase);
     }
 }

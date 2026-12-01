@@ -8,6 +8,8 @@ two hosts, the way a deployment allowlists its own name with
 ``OUMV_ALLOWED_HOSTS``; ``tests/test_origin.py`` clears it to test the gate.
 """
 
+import os
+
 import pytest
 
 
@@ -15,3 +17,17 @@ import pytest
 def _allow_test_client_hosts(monkeypatch):
     monkeypatch.setenv("OUMV_ALLOWED_HOSTS", "test,testserver")
     monkeypatch.delenv("OUMV_ALLOWED_ORIGINS", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _development_tier_for_mounts(monkeypatch):
+    """The gate is fail-closed: an unset tier is production.
+
+    The in-process suite mounts tokenless runtimes on purpose, so name the dev
+    tier unless the test (or the manifest) already names one. A test that wants
+    the unset case deletes it after this fixture, like test_deployment_gate.
+    """
+    for name in ("APP_ENV", "ENVIRONMENT", "FLASK_ENV", "DJANGO_ENV", "ENV"):
+        if os.environ.get(name):
+            return
+    monkeypatch.setenv("APP_ENV", "development")

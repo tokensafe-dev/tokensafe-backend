@@ -168,7 +168,10 @@ class TokenSafeDjango:
             from urllib.parse import urlencode
 
             query_string = urlencode({key: value for key, value in query_params.items()})
-        client = Client()
+        # Django's test client defaults to SERVER_NAME="testserver"; a real app's
+        # ALLOWED_HOSTS refuses that, so verify answered 400 on every deployment.
+        # Dispatch as the host the adapter was configured for.
+        client = Client(SERVER_NAME=self.host, SERVER_PORT=str(self.port))
         response = client.generic(
             method.upper(),
             path + (f"?{query_string}" if query_string else ""),

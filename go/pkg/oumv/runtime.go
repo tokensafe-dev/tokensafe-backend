@@ -61,6 +61,10 @@ type Runtime struct {
 	eventSeq     uint64
 	subs         map[chan protocol.StreamEvent]struct{}
 	mu           sync.RWMutex
+	// editMu serialises every mutation: the OCC read-check-write pair used to
+	// race, so two concurrent edits with one expectedVersion both passed and
+	// one update silently disappeared.
+	editMu sync.Mutex
 	// §3 idempotency (wire 1.6.0): session:key -> first final applyEdit result.
 	idempotency sync.Map
 }
@@ -1226,6 +1230,8 @@ func idempotencyKey(sessionID, key string) string {
 
 // ApplyEdit applies an OCC edit — with §3 idempotency replay when a key is given.
 func (r *Runtime) ApplyEdit(ctx context.Context, params *protocol.ApplyEditParams) (*protocol.ApplyEditResult, *protocol.OumvError) {
+	r.editMu.Lock()
+	defer r.editMu.Unlock()
 	if params != nil && strings.TrimSpace(params.IdempotencyKey) != "" {
 		key := idempotencyKey(params.SessionID, params.IdempotencyKey)
 		if cached, ok := r.idempotency.Load(key); ok {
@@ -1644,7 +1650,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 		if err := os.MkdirAll(filepath.Dir(cleanPath), 0o755); err != nil {
 			return nil, &protocol.OumvError{Code: protocol.ErrInternalError, Message: "failed to create directory: " + err.Error()}
 		}
-		if err := os.WriteFile(cleanPath, []byte(params.Replacement), 0o644); err != nil {
+		if err := atomicWriteFile(cleanPath, []byte(params.Replacement), 0o644); err != nil {
 			return nil, &protocol.OumvError{Code: protocol.ErrInternalError, Message: "failed to persist new file: " + err.Error()}
 		}
 		newHash := sha256.Sum256([]byte(params.Replacement))
@@ -1696,7 +1702,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 			)
 		}
 		backupPath := r.backupPrevious(cleanPath, currentData)
-		if err := os.WriteFile(cleanPath, []byte(patched), 0644); err != nil {
+		if err := atomicWriteFile(cleanPath, []byte(patched), 0644); err != nil {
 			return nil, &protocol.OumvError{
 				Code:    protocol.ErrInternalError,
 				Message: "failed to persist edit: " + err.Error(),
@@ -1883,7 +1889,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 
 	// 6. Backup the previous bytes, then write validated content to disk.
 	backupPath := r.backupPrevious(cleanPath, currentData)
-	if err := os.WriteFile(cleanPath, []byte(params.Replacement), 0644); err != nil {
+	if err := atomicWriteFile(cleanPath, []byte(params.Replacement), 0644); err != nil {
 		return nil, &protocol.OumvError{
 			Code:    protocol.ErrInternalError,
 			Message: "failed to persist edit: " + err.Error(),
@@ -2484,6 +2490,33 @@ func occurrenceDetails(region, target string, lineOffset int) []Occurrence {
 		offset = pos + len(target)
 	}
 	return out
+}
+
+// atomicWriteFile writes through a same-directory temp file + rename: a reader
+// never observes a truncated or mixed file, and the rename is the commit point.
+func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".tokensafe-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, perm); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }
 
 func hashVersion(data []byte) string {

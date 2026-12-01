@@ -5,11 +5,13 @@ Main OUMV / UARP runtime coordinator.
 
 import ast
 import asyncio
+from contextlib import contextmanager
 import hashlib
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import difflib
 import shlex
 import subprocess
@@ -51,6 +53,14 @@ from tokensafe_python.protocol.types import (
     MutationApplyResult,
     AssertionRule,
     VerificationAssertResult,
+)
+
+
+# The credential set the Go/Node jails refuse: a runtime must not hand `.env` or a
+# private key to an agent, even inside the workspace.
+_SENSITIVE_PATH = re.compile(
+    r"(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|credentials\.json|secrets\.ya?ml)$",
+    re.IGNORECASE,
 )
 
 
@@ -1216,8 +1226,16 @@ class OUMVRuntime:
         except Exception:
             backup_path = None
 
-        with open(abs_path, "w", encoding="utf-8") as f:
-            f.write(text)
+        with self._file_lock(abs_path):
+            with open(abs_path, "rb") as handle:
+                fresh = "sha256:" + hashlib.sha256(handle.read()).hexdigest()
+            if fresh != expected_version:
+                raise OumvError(
+                    CONFLICT_DETECTED,
+                    f"CONFLICT_DETECTED: version mismatch: expected {expected_version}, current is {fresh}",
+                    {"reason": "version_mismatch"},
+                )
+            self._atomic_write(abs_path, text)
 
         result = {
             "status": "APPLIED",
@@ -1551,8 +1569,8 @@ class OUMVRuntime:
             try:
                 if edit["created"]:
                     os.makedirs(os.path.dirname(edit["abs_path"]) or root, exist_ok=True)
-                with open(edit["abs_path"], "w", encoding="utf-8") as handle:
-                    handle.write(edit["content"])
+                with self._file_lock(edit["abs_path"]):
+                    self._atomic_write(edit["abs_path"], edit["content"])
                 written.append(edit)
             except OSError as exc:
                 failures: List[str] = []
@@ -1623,9 +1641,12 @@ class OUMVRuntime:
                 {"reason": "create_forbids_version"},
             )
         root = self._project_root_abs()
-        candidate = os.path.abspath(os.path.join(root, path)) if not os.path.isabs(path) else os.path.abspath(path)
-        if candidate != root and not candidate.startswith(root + os.sep):
-            raise OumvError(SECURITY_VIOLATION, f"SECURITY_VIOLATION: path traversal blocked: {path}")
+        # The same real-path jail as reads: a create through a symlinked directory
+        # must not write outside the workspace.
+        resolved = self._resolve_project_file(str(path))
+        if not resolved:
+            raise OumvError(VALIDATION_FAILED, "VALIDATION_FAILED: path is required")
+        candidate = resolved
         if os.path.exists(candidate):
             raise OumvError(
                 CONFLICT_DETECTED,
@@ -1634,8 +1655,14 @@ class OUMVRuntime:
             )
         syntax = self._syntax_check(candidate, str(replacement))
         os.makedirs(os.path.dirname(candidate) or root, exist_ok=True)
-        with open(candidate, "w", encoding="utf-8") as handle:
-            handle.write(str(replacement))
+        with self._file_lock(candidate):
+            if os.path.exists(candidate):
+                raise OumvError(
+                    CONFLICT_DETECTED,
+                    "CONFLICT_DETECTED: file already exists; use mode=replace with its version",
+                    {"reason": "file_exists"},
+                )
+            self._atomic_write(candidate, str(replacement))
         version = "sha256:" + hashlib.sha256(str(replacement).encode("utf-8")).hexdigest()
         return {
             "status": "APPLIED",
@@ -1799,8 +1826,12 @@ class OUMVRuntime:
         except Exception:
             backup_path = None
 
-        with open(abs_path, "w", encoding="utf-8") as f:
-            f.write(patched_source)
+        with self._file_lock(abs_path):
+            with open(abs_path, "rb") as handle:
+                fresh = "sha256:" + hashlib.sha256(handle.read()).hexdigest()
+            if fresh != expected_version:
+                raise OumvError(CONFLICT_DETECTED, "CONFLICT_DETECTED: OCC version mismatch")
+            self._atomic_write(abs_path, patched_source)
         new_version = "sha256:" + hashlib.sha256(patched_source.encode("utf-8")).hexdigest()
         result: Dict[str, Any] = {
             "status": "APPLIED",
@@ -1830,17 +1861,87 @@ class OUMVRuntime:
             return None
         root_abs = self._project_root_abs()
         abs_path = os.path.normpath(os.path.join(root_abs, path))
-        if os.path.exists(abs_path):
-            real_path = os.path.realpath(abs_path)
-        else:
-            parent = os.path.dirname(abs_path)
-            if os.path.isdir(parent):
-                real_path = os.path.join(os.path.realpath(parent), os.path.basename(abs_path))
-            else:
-                real_path = abs_path
+        # Resolve the deepest existing ancestor, then append the missing tail: a
+        # create target does not exist yet, and resolving only the parent let
+        # `escape/missing/new.py` (escape -> outside) pass the lexical check.
+        probe = abs_path
+        tail: List[str] = []
+        while not os.path.exists(probe):
+            parent = os.path.dirname(probe)
+            if parent == probe:
+                break
+            tail.append(os.path.basename(probe))
+            probe = parent
+        real_path = os.path.realpath(probe)
+        for part in reversed(tail):
+            real_path = os.path.join(real_path, part)
         if real_path == root_abs or real_path.startswith(root_abs + os.sep):
+            if _SENSITIVE_PATH.search(real_path):
+                raise OumvError(
+                    SECURITY_VIOLATION,
+                    f"SECURITY_VIOLATION: access to a credential file is blocked: {path}",
+                )
             return real_path
         raise OumvError(SECURITY_VIOLATION, f"SECURITY_VIOLATION: path traversal blocked: {path}")
+
+    _lock_guard = threading.Lock()
+    _lock_registry: Dict[str, Any] = {}
+
+    @contextmanager
+    def _file_lock(self, abs_path: str):
+        """Serialises a read-check-write across threads and processes.
+
+        The check-then-write pair used to race: two writers with the same
+        expectedVersion both passed and one silently lost its update. The lock
+        lives under .tokensafe/locks, so a create target works too.
+        """
+        root = self._project_root_abs()
+        lock_dir = os.path.join(root, ".tokensafe", "locks")
+        os.makedirs(lock_dir, exist_ok=True)
+        key = hashlib.sha256(os.path.relpath(abs_path, root).encode("utf-8")).hexdigest()[:16]
+        # Same-process threads must serialise too: BSD flock does not reliably
+        # conflict between two opens in one process, and the runtimes dispatch
+        # concurrent requests on a thread pool.
+        with type(self)._lock_guard:
+            thread_lock = type(self)._lock_registry.setdefault(key, threading.Lock())
+        thread_lock.acquire()
+        handle = open(os.path.join(lock_dir, key + ".lock"), "a+")
+        try:
+            try:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            except ImportError:  # Windows: the atomic replace still prevents tear
+                pass
+            yield
+        finally:
+            try:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except ImportError:
+                pass
+            handle.close()
+            thread_lock.release()
+
+    @staticmethod
+    def _atomic_write(abs_path: str, content: str) -> None:
+        """Same-directory temp file + os.replace: no reader ever sees a torn file."""
+        directory = os.path.dirname(abs_path) or "."
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".tokensafe-", suffix=".tmp", dir=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, abs_path)
+        finally:
+            try:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            except OSError:
+                pass
 
     def _file_version(self, path: Optional[str]) -> Optional[str]:
         abs_path = self._resolve_project_file(path or "")
@@ -1940,8 +2041,15 @@ class OUMVRuntime:
         except Exception:
             backup_path = None
 
-        with open(abs_path, "w", encoding="utf-8") as f:
-            f.write(replacement)
+        with self._file_lock(abs_path):
+            with open(abs_path, "rb") as handle:
+                fresh = "sha256:" + hashlib.sha256(handle.read()).hexdigest()
+            if fresh != expected_version:
+                raise OumvError(
+                    CONFLICT_DETECTED,
+                    f"CONFLICT_DETECTED: OCC version mismatch: expected {expected_version}, current is {fresh}",
+                )
+            self._atomic_write(abs_path, replacement)
 
         new_version = "sha256:" + hashlib.sha256(replacement.encode("utf-8")).hexdigest()
         # §4.6: `version` is a deprecated alias that must be accepted but never

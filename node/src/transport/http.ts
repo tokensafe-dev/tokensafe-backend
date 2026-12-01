@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { oumvDeploymentAllowed } from '../env.js';
 import { ERROR_CODES } from '../errors.js';
 import type { OumvRuntime } from '../runtime.js';
 import { Dispatcher, dispatchAll, failure, parsePayload, validateParsed, type JsonRpcRequest } from './dispatcher.js';
@@ -70,6 +71,20 @@ export function createHttpHandler(options: HttpHandlerOptions) {
   const runtime = options.runtime;
   const dispatcher = new Dispatcher(runtime);
   const token = options.authToken ?? runtime.authToken ?? '';
+  // P0-5 defense in depth: a raw binding must not mount a surface that the
+  // adapter-level gate would have refused. An unset tier is production.
+  if (!oumvDeploymentAllowed(token)) {
+    return async function notFound(
+      req: IncomingMessage,
+      res: ServerResponse
+    ): Promise<boolean> {
+      const pathname = String((req as any).originalUrl ?? req.url ?? '').split('?')[0];
+      if (pathname !== runtime.transportPath) return false;
+      res.statusCode = 404;
+      res.end();
+      return true;
+    };
+  }
   const maxBodyBytes = options.maxBodyBytes ?? runtime.maxBodyBytes;
   const policy = originPolicyFor(runtime, options, token);
 

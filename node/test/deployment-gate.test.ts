@@ -112,4 +112,35 @@ describe('deployment gate', () => {
     expect(isLoopbackRequest({ socket: { remoteAddress: '203.0.113.9' } } as any)).toBe(false);
     expect(await call('127.0.0.1')).toBe(200);
   });
+
+  it('stays closed when no tier variable is set', async () => {
+    clear('NODE_ENV');
+    clear('APP_ENV');
+    clear('ENVIRONMENT');
+    clear('TOKENSAFE_OUMV_AUTOMOUNT');
+    clear('TOKENSAFE_OUMV_ENABLED');
+    clear('TOKENSAFE_OUMV_AUTH_TOKEN');
+    const url = await start();
+    expect((await observe(url)).status).toBe(404);
+  });
+
+  it('honours the launcher marker only when no tier is set', async () => {
+    clear('NODE_ENV');
+    clear('APP_ENV');
+    clear('ENVIRONMENT');
+    set('TOKENSAFE_OUMV_AUTOMOUNT', '1');
+    clear('TOKENSAFE_OUMV_ENABLED');
+    clear('TOKENSAFE_OUMV_AUTH_TOKEN');
+    const url = await start();
+    expect((await observe(url)).status).toBe(200);
+  });
+
+  it('an explicit production tier wins over the launcher marker', async () => {
+    set('NODE_ENV', 'production');
+    set('APP_ENV', 'production');
+    set('TOKENSAFE_OUMV_AUTOMOUNT', '1');
+    clear('TOKENSAFE_OUMV_AUTH_TOKEN');
+    const url = await start();
+    expect((await observe(url)).status).toBe(404);
+  });
 });
