@@ -1,3 +1,3 @@
 """Package version (kept importable without pulling the runtime)."""
 
-__version__ = "0.13.2"
+__version__ = "0.16.0"
