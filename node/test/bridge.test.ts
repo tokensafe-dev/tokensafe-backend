@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -135,8 +135,15 @@ describe('browser bridge broker', () => {
 });
 
 describe('Next bridge route handlers', () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+  // The gate is fail-closed: an unset tier is production. These handlers are
+  // a development tool, so name the dev tier per test instead of deleting it.
+  beforeEach(() => {
+    process.env.NODE_ENV = 'development';
+  });
   afterEach(() => {
-    delete process.env.NODE_ENV;
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
   });
 
   it('serves the client module, registers a session and stores a snapshot', async () => {

@@ -41,6 +41,62 @@ async def _rpc(app, method: str, params: dict) -> dict:
 
 
 @pytest.mark.asyncio
+async def test_credentials_are_not_served(occ_app):
+    app, root = occ_app
+    (root / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    resp = await _rpc(app, "oumv/getSource", {"path": ".env"})
+    assert resp["error"]["code"] == -32003
+    assert "credential" in resp["error"]["message"].lower()
+
+
+@pytest.mark.asyncio
+async def test_create_through_a_symlinked_directory_is_refused(occ_app, tmp_path_factory):
+    app, root = occ_app
+    outside = tmp_path_factory.mktemp("outside")
+    os.symlink(outside, root / "escape")
+
+    resp = await _rpc(
+        app,
+        "oumv/applyEdit",
+        {"path": "escape/new.py", "mode": "create", "replacement": "x = 1\n"},
+    )
+    assert resp["error"]["code"] == -32003
+    assert not (outside / "new.py").exists()
+
+    nested = await _rpc(
+        app,
+        "oumv/applyEdit",
+        {"path": "escape/missing/new.py", "mode": "create", "replacement": "x = 1\n"},
+    )
+    assert nested["error"]["code"] == -32003
+    assert not (outside / "missing" / "new.py").exists()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_edits_with_one_version_do_not_lose_an_update(occ_app):
+    import asyncio
+
+    app, root = occ_app
+    version = _sha256_of(root / "service.py")
+    params = {
+        "path": "service.py",
+        "replacement": "def compute():\n    return 2\n",
+        "expectedVersion": version,
+    }
+
+    first, second = await asyncio.gather(
+        _rpc(app, "oumv/applyEdit", dict(params)),
+        _rpc(app, "oumv/applyEdit", dict(params)),
+    )
+    # This handler emits both keys with null on the unused side, so test the value.
+    statuses = sorted("APPLIED" if r.get("result") is not None else "ERROR" for r in (first, second))
+    assert statuses == ["APPLIED", "ERROR"], (first, second)
+    errors = [r for r in (first, second) if r.get("result") is None]
+    assert errors[0]["error"]["code"] == -32001
+    assert (root / "service.py").read_text(encoding="utf-8") == "def compute():\n    return 2\n"
+
+
+@pytest.mark.asyncio
 async def test_version_probe_without_replacement(occ_app):
     app, root = occ_app
     body = await _rpc(app, "oumv/applyEdit", {"path": "service.py"})

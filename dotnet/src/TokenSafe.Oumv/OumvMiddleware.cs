@@ -279,8 +279,13 @@ public sealed class OumvMiddleware
     /// <summary>Loopback (or an unbound/test address) may run tokenless in development.</summary>
     private static bool IsLoopbackConnection(HttpContext context)
     {
-        var local = context.Connection.LocalIpAddress;
-        return local is null || System.Net.IPAddress.IsLoopback(local);
+        // The peer, never the bound local address: a reverse proxy makes every
+        // remote client arrive with LocalIpAddress 127.0.0.1. A missing peer is an
+        // in-process/test server call, which cannot be a remote network client.
+        var peer = context.Connection.RemoteIpAddress;
+        if (peer is null) return true;
+        if (peer.IsIPv4MappedToIPv6) peer = peer.MapToIPv4();
+        return System.Net.IPAddress.IsLoopback(peer);
     }
 
     /// <summary>§2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.</summary>

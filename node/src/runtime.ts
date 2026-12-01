@@ -22,6 +22,64 @@ import { SessionRegistry } from './sessions.js';
 import type { BrowserBridge, BrowserSnapshot } from './browser/types.js';
 
 export const PROTOCOL_VERSION = '1.8.0';
+
+/**
+ * Writes through a same-directory temp file + rename: a concurrent reader sees
+ * the old bytes or the new bytes, never a truncation or a mix.
+ */
+function atomicWriteFile(file: string, content: string): void {
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true });
+  const temp = path.join(
+    dir,
+    `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
+  );
+  const fd = fs.openSync(temp, 'w');
+  try {
+    fs.writeFileSync(fd, content, 'utf-8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(temp, file);
+}
+
+/**
+ * Serialises a read-check-write across processes with an O_EXCL lock file.
+ * The check-then-write pair used to race: two writers with the same
+ * expectedVersion both passed and one silently lost its update.
+ */
+function withFileLock<T>(workspaceDir: string, file: string, fn: () => T): T {
+  const lockDir = path.join(workspaceDir, '.tokensafe', 'locks');
+  fs.mkdirSync(lockDir, { recursive: true });
+  const key = crypto
+    .createHash('sha256')
+    .update(path.relative(workspaceDir, file) || file)
+    .digest('hex')
+    .slice(0, 16);
+  const lockPath = path.join(lockDir, `${key}.lock`);
+  const deadline = Date.now() + 5000;
+  let fd: number | undefined;
+  while (fd === undefined) {
+    try {
+      fd = fs.openSync(lockPath, 'wx');
+    } catch (err: any) {
+      if (err?.code !== 'EEXIST') throw err;
+      if (Date.now() >= deadline) {
+        throw conflict('CONFLICT_DETECTED: another edit holds the file lock', {
+          reason: 'lock_timeout',
+        });
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try { fs.closeSync(fd); } catch {}
+    try { fs.unlinkSync(lockPath); } catch {}
+  }
+}
 export const OBSERVE_LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4'] as const;
 export type ObserveLevel = (typeof OBSERVE_LEVELS)[number];
 
@@ -1377,8 +1435,14 @@ export class OumvRuntime {
         });
       }
       const syntax = checkSyntax(resolved, replacement);
-      fs.mkdirSync(path.dirname(resolved), { recursive: true });
-      fs.writeFileSync(resolved, replacement, 'utf-8');
+      withFileLock(this.workspaceDir, resolved, () => {
+        if (fs.existsSync(resolved)) {
+          throw conflict('CONFLICT_DETECTED: file already exists; use mode=replace with its version', {
+            reason: 'file_exists',
+          });
+        }
+        atomicWriteFile(resolved, replacement);
+      });
       return {
         status: 'APPLIED',
         path: path.relative(this.workspaceDir, resolved).split(path.sep).join('/'),
@@ -1431,7 +1495,16 @@ export class OumvRuntime {
       } catch {
         backupPath = undefined;
       }
-      fs.writeFileSync(resolved, text, 'utf-8');
+      withFileLock(this.workspaceDir, resolved, () => {
+        const fresh = sha256(fs.readFileSync(resolved, 'utf-8'));
+        if (fresh !== expectedVersion) {
+          throw conflict('CONFLICT_DETECTED: version mismatch on patch', {
+            expected: expectedVersion,
+            current: fresh,
+          });
+        }
+        atomicWriteFile(resolved, text);
+      });
       return {
         status: 'APPLIED',
         path: path.relative(this.workspaceDir, resolved).split(path.sep).join('/'),
@@ -1466,7 +1539,16 @@ export class OumvRuntime {
           current: currentVersion,
         });
       }
-      fs.unlinkSync(resolved);
+      withFileLock(this.workspaceDir, resolved, () => {
+        const fresh = sha256(fs.readFileSync(resolved, 'utf-8'));
+        if (fresh !== expectedVersion) {
+          throw conflict('CONFLICT_DETECTED: version mismatch on delete', {
+            expected: expectedVersion,
+            current: fresh,
+          });
+        }
+        fs.unlinkSync(resolved);
+      });
       return {
         status: 'APPLIED',
         path: path.relative(this.workspaceDir, resolved).split(path.sep).join('/'),
@@ -1509,8 +1591,23 @@ export class OumvRuntime {
           current: currentVersion,
         });
       }
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.renameSync(resolved, target);
+      withFileLock(this.workspaceDir, resolved, () => {
+        const fresh = sha256(fs.readFileSync(resolved, 'utf-8'));
+        if (fresh !== expectedVersion) {
+          throw conflict('CONFLICT_DETECTED: version mismatch on rename', {
+            expected: expectedVersion,
+            current: fresh,
+          });
+        }
+        if (fs.existsSync(target)) {
+          throw conflict('CONFLICT_DETECTED: rename target already exists', {
+            reason: 'target_exists',
+            renameTo,
+          });
+        }
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.renameSync(resolved, target);
+      });
       return {
         status: 'APPLIED',
         path: path.relative(this.workspaceDir, resolved).split(path.sep).join('/'),
@@ -1562,7 +1659,16 @@ export class OumvRuntime {
       } catch {
         backupPath = undefined;
       }
-      fs.writeFileSync(resolved, patched, 'utf-8');
+      withFileLock(this.workspaceDir, resolved, () => {
+        const fresh = sha256(fs.readFileSync(resolved, 'utf-8'));
+        if (fresh !== expectedVersion) {
+          throw conflict(`CONFLICT_DETECTED: expected ${expectedVersion}, current is ${fresh}`, {
+            expected: expectedVersion,
+            current: fresh,
+          });
+        }
+        atomicWriteFile(resolved, patched);
+      });
       return {
         status: 'APPLIED',
         path: path.relative(this.workspaceDir, resolved).split(path.sep).join('/'),
@@ -1608,7 +1714,16 @@ export class OumvRuntime {
       backedUp = undefined;
     }
 
-    fs.writeFileSync(resolved, replacement, 'utf-8');
+    withFileLock(this.workspaceDir, resolved, () => {
+      const fresh = sha256(fs.readFileSync(resolved, 'utf-8'));
+      if (fresh !== expectedVersion) {
+        throw conflict(`CONFLICT_DETECTED: expected ${expectedVersion}, current is ${fresh}`, {
+          expected: expectedVersion,
+          current: fresh,
+        });
+      }
+      atomicWriteFile(resolved, replacement);
+    });
     return {
       status: 'APPLIED',
       path: path.relative(this.workspaceDir, resolved).split(path.sep).join('/'),

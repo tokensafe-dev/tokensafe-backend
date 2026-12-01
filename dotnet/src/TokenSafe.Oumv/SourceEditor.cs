@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -18,6 +19,11 @@ public sealed record SyntaxCheck(string Status, string? Tool = null, string? Err
 public sealed class SourceEditor
 {
     private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Preview);
+    // Same credential set the Go/Node jails refuse: a runtime must not hand `.env`
+    // or a private key to an agent, even inside the workspace.
+    private static readonly Regex SensitivePath = new(
+        @"(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|credentials\.json|secrets\.ya?ml)$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public SourceEditor(string workspaceRoot)
     {
@@ -41,33 +47,51 @@ public sealed class SourceEditor
         var realCandidate = RealPath(candidate);
         if (!realCandidate.Equals(realRoot, comparison) && !realCandidate.StartsWith(realRoot + Path.DirectorySeparatorChar, comparison))
             throw OumvException.Security($"SECURITY_VIOLATION: path escapes the workspace root: {path}");
+        if (SensitivePath.IsMatch(realCandidate) || SensitivePath.IsMatch(candidate))
+            throw OumvException.Security($"SECURITY_VIOLATION: access to a credential file is blocked: {path}");
 
         return candidate;
     }
 
-    /// <summary>Resolves symlinks (final target) for the jail comparison.</summary>
+    /// <summary>Resolves symlinks for the jail comparison, including a missing leaf.</summary>
     private static string RealPath(string path)
     {
+        var full = Path.GetFullPath(path);
+        var tail = new Stack<string>();
+        var probe = full;
+        // Create targets do not exist yet: resolve the deepest existing ancestor,
+        // then append the missing tail. Resolving only the leaf let `escape/new.cs`
+        // (escape -> outside) pass the lexical check and write outside the root.
+        while (!File.Exists(probe) && !Directory.Exists(probe))
+        {
+            var parent = Path.GetDirectoryName(probe);
+            if (string.IsNullOrEmpty(parent) || parent == probe) break;
+            tail.Push(Path.GetFileName(probe));
+            probe = parent;
+        }
+        string resolved;
         try
         {
-            var target = File.ResolveLinkTarget(path, returnFinalTarget: true);
-            if (target is not null) return Path.GetFullPath(target.FullName);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-        var parent = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
-        {
-            try
+            var target = File.ResolveLinkTarget(probe, returnFinalTarget: true);
+            if (target is not null)
             {
-                var parentTarget = Directory.ResolveLinkTarget(parent, returnFinalTarget: true);
-                var realParent = parentTarget is not null ? parentTarget.FullName : parent;
-                return Path.Combine(Path.GetFullPath(realParent), Path.GetFileName(path));
+                resolved = Path.GetFullPath(target.FullName);
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            else
+            {
+                var parent = Path.GetDirectoryName(probe);
+                var parentTarget = !string.IsNullOrEmpty(parent)
+                    ? Directory.ResolveLinkTarget(parent, returnFinalTarget: true)
+                    : null;
+                resolved = parentTarget is not null
+                    ? Path.Combine(Path.GetFullPath(parentTarget.FullName), Path.GetFileName(probe))
+                    : probe;
+            }
         }
-        return path;
+        catch (IOException) { resolved = probe; }
+        catch (UnauthorizedAccessException) { resolved = probe; }
+        while (tail.Count > 0) resolved = Path.Combine(resolved, tail.Pop());
+        return resolved;
     }
 
     /// <summary>Wire-relative path with forward slashes (what the result reports).</summary>

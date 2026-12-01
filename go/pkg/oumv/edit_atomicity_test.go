@@ -1,0 +1,66 @@
+package oumv
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/protocol"
+)
+
+// Two writers that base their edit on the same version must not both succeed:
+// before editMu, the check-then-write pair raced and one update silently
+// disappeared.
+func TestConcurrentEditsWithOneVersionDoNotLoseAnUpdate(t *testing.T) {
+	dir := t.TempDir()
+	original := []byte("package target\n\nvar Value = 1\n")
+	target := filepath.Join(dir, "target.go")
+	if err := os.WriteFile(target, original, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	rt := newTestRuntime(t, nil)
+	rt.workspaceDir = dir
+
+	params := &protocol.ApplyEditParams{
+		Path:            "target.go",
+		Replacement:     "package target\n\nvar Value = 2\n",
+		ExpectedVersion: hashVersion(original),
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan *protocol.OumvError, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := rt.ApplyEdit(context.Background(), params)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+
+	conflicts := 0
+	for err := range errs {
+		if err != nil {
+			conflicts++
+			if err.Code != protocol.ErrConflictDetected {
+				t.Fatalf("unexpected error: %+v", err)
+			}
+		}
+	}
+	if conflicts != 1 {
+		t.Fatalf("got %d conflicts, want exactly 1", conflicts)
+	}
+
+	after, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != "package target\n\nvar Value = 2\n" {
+		t.Fatalf("unexpected final bytes: %q", after)
+	}
+}

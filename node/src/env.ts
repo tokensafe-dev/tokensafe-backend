@@ -11,6 +11,7 @@ import path from 'node:path';
  */
 
 const PRODUCTION_NAMES = new Set(['production', 'prod', 'staging', 'stage']);
+const DEVELOPMENT_NAMES = new Set(['development', 'dev', 'test', 'local', 'localhost']);
 
 /** True when any of the conventional environment names marks production/staging. */
 export function isProductionDeployment(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -22,13 +23,32 @@ export function isProductionDeployment(env: NodeJS.ProcessEnv = process.env): bo
 }
 
 /**
+ * Development is opt-in, exactly like Go's `DetectEnvironment`: an unset tier is
+ * production, not development. The launcher marker (`TOKENSAFE_OUMV_AUTOMOUNT=1`,
+ * written by `tokensafe run-backend`) only names a tier when no tier variable is
+ * set; an explicit `NODE_ENV=production` always wins.
+ */
+export function isDevelopmentDeployment(env: NodeJS.ProcessEnv = process.env): boolean {
+  let tierSet = false;
+  for (const name of ['NODE_ENV', 'APP_ENV', 'ENVIRONMENT']) {
+    const value = String(env[name] ?? '').trim().toLowerCase();
+    if (!value) continue;
+    tierSet = true;
+    if (DEVELOPMENT_NAMES.has(value)) return true;
+  }
+  if (tierSet) return false;
+  return /^(1|true|yes|on)$/i.test(String(env.TOKENSAFE_OUMV_AUTOMOUNT ?? '').trim());
+}
+
+/**
  * Enabled = not explicitly disabled, and either a development tier or a token.
- * `TOKENSAFE_OUMV_ENABLED=true` cannot lift the token requirement in production.
+ * `TOKENSAFE_OUMV_ENABLED=true` cannot lift the token requirement outside a
+ * development tier, and a missing tier variable stays fail-closed.
  */
 export function oumvDeploymentAllowed(token: string, env: NodeJS.ProcessEnv = process.env): boolean {
   if (/^(0|false|no|off)$/i.test(String(env.TOKENSAFE_OUMV_ENABLED ?? '').trim())) return false;
-  if (isProductionDeployment(env)) return Boolean(String(token ?? '').trim());
-  return true;
+  if (String(token ?? '').trim()) return true;
+  return isDevelopmentDeployment(env);
 }
 
 /**
