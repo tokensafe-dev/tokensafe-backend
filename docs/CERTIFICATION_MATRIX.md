@@ -18,7 +18,7 @@ Do not edit by hand; re-run the certifier and the script instead.
 | go-stdhttp | go-stdhttp-readonly.json | 3 | 44/44 | 1.8.0 | 24 | capability, cases, discovery, session, wire | 2026-12-02T02:14:50Z |
 | go-stdhttp | go-stdhttp.json | 3 | 75/75 | 1.8.0 | 24 | capability, cases, discovery, session, wire | 2026-12-02T02:14:45Z |
 | java-spring | java-spring-readonly.json | 3 | 32/32 | 1.8.0 | 24 | capability, cases, session, wire | 2026-12-02T02:16:57.118Z |
-| java-spring | java-spring.json | 3 | 75/75 | 1.8.0 | 24 | capability, cases, discovery, session, wire | 2026-12-02T02:16:53.960Z |
+| java-spring | java-spring.json | 3 | 75/75 | 1.8.0 | 24 | capability, cases, discovery, session, wire | 2026-12-02T02:22:57.302Z |
 | next-app-router | next-app-router-readonly.json | 3 | 42/42 | 1.8.0 | 24 | capability, cases, discovery, session, wire | 2026-12-02T02:15:40.550Z |
 | next-app-router | next-app-router.json | 3 | 78/78 | 1.8.0 | 24 | auth, capability, cases, discovery, session, wire | 2026-12-02T02:15:38.034Z |
 | next-app-router-bridge-sim | next-app-router-bridge-sim.json | 3 | 81/81 | 1.8.0 | 24 | absence, auth, browser, capability, cases, discovery, session, wire | 2026-12-02T02:15:38.023Z |
@@ -27,7 +27,7 @@ Do not edit by hand; re-run the certifier and the script instead.
 | node-fastify | node-fastify-readonly.json | 3 | 42/42 | 1.8.0 | 24 | capability, cases, discovery, session, wire | 2026-12-02T02:15:39.171Z |
 | node-fastify | node-fastify.json | 3 | 75/75 | 1.8.0 | 24 | capability, cases, discovery, session, wire | 2026-12-02T02:15:38.065Z |
 | php-laravel | php-laravel-readonly.json | 3 | 32/32 | 1.8.0 | 24 | capability, cases, session, wire | 2026-12-02T02:17:05.297Z |
-| php-laravel | php-laravel.json | 3 | 65/65 | 1.8.0 | 24 | capability, cases, session, wire | 2026-12-02T02:17:02.974Z |
+| php-laravel | php-laravel.json | 3 | 64/64 | 1.8.0 | 24 | capability, cases, session, wire | 2026-12-02T02:22:41.091Z |
 | python-django | python-django-query-disabled.json | 3 | 75/75 | 1.8.0 | 24 | capability, cases, discovery, policy, session, wire | 2026-12-02T02:16:30.228Z |
 | python-django | python-django-readonly.json | 3 | 44/44 | 1.8.0 | 24 | capability, cases, discovery, session, wire | 2026-12-02T02:16:27.835Z |
 | python-django | python-django.json | 3 | 75/75 | 1.8.0 | 24 | capability, cases, discovery, session, wire | 2026-12-02T02:16:25.507Z |

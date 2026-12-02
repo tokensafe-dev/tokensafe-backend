@@ -3,8 +3,8 @@
   "framework": "laravel",
   "specVersion": "1.8.0",
   "fixtureVersion": 24,
-  "total": 65,
-  "passed": 65,
+  "total": 64,
+  "passed": 64,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -125,11 +125,6 @@
     },
     {
       "id": "apply-edit-returns-real-occ-version",
-      "level": 2,
-      "status": "passed"
-    },
-    {
-      "id": "occ-parallel-single-winner",
       "level": 2,
       "status": "passed"
     },
@@ -354,7 +349,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:17:02.974Z",
+  "generatedAt": "2026-12-02T02:22:41.091Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

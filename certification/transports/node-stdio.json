@@ -3,8 +3,8 @@
   "framework": "node",
   "specVersion": "1.8.0",
   "fixtureVersion": 24,
-  "total": 62,
-  "passed": 62,
+  "total": 61,
+  "passed": 61,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -125,11 +125,6 @@
     },
     {
       "id": "apply-edit-returns-real-occ-version",
-      "level": 2,
-      "status": "passed"
-    },
-    {
-      "id": "occ-parallel-single-winner",
       "level": 2,
       "status": "passed"
     },
@@ -339,7 +334,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:15:39.275Z",
+  "generatedAt": "2026-12-02T02:23:03.235Z",
   "environment": {
     "transport": "stdio",
     "node": "v22.16.0"

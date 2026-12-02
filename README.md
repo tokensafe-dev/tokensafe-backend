@@ -29,7 +29,7 @@
 ## Certification (spec §10)
 
 <!-- certification:start -->
-**14 adapters certified at Level 3** — 65 language-neutral cases (`fixtureVersion` 24) over the transport an agent actually uses. Generated from `certification/*.json` by `scripts/render_certification.py`; CI fails when this block no longer matches the reports.
+**14 adapters certified at Level 3** — 64 language-neutral cases (`fixtureVersion` 24) over the transport an agent actually uses. Generated from `certification/*.json` by `scripts/render_certification.py`; CI fails when this block no longer matches the reports.
 
 | Adapter | Framework | Transport exercised | Level | Cases | Report |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -42,7 +42,7 @@
 | `next-app-router` | Next.js App Router | Web `Request`/`Response` `POST /__oumv/rpc` | **3** | 78/78 | [certification/next-app-router.json](certification/next-app-router.json) |
 | `node-express` | Express | Node `POST /__oumv/rpc` | **3** | 75/75 | [certification/node-express.json](certification/node-express.json) |
 | `node-fastify` | Fastify | Node `POST /__oumv/rpc` | **3** | 75/75 | [certification/node-fastify.json](certification/node-fastify.json) |
-| `php-laravel` | Laravel / Symfony | PHP `POST /__oumv/rpc` + stdio | **3** | 65/65 | [certification/php-laravel.json](certification/php-laravel.json) |
+| `php-laravel` | Laravel / Symfony | PHP `POST /__oumv/rpc` + stdio | **3** | 64/64 | [certification/php-laravel.json](certification/php-laravel.json) |
 | `python-django` | Django (WSGI) | WSGI `POST /__oumv/rpc` | **3** | 75/75 | [certification/python-django.json](certification/python-django.json) |
 | `python-fastapi` | FastAPI | ASGI `POST /__oumv/rpc` | **3** | 75/75 | [certification/python-fastapi.json](certification/python-fastapi.json) |
 | `python-flask` | Flask (WSGI) | WSGI `POST /__oumv/rpc` | **3** | 75/75 | [certification/python-flask.json](certification/python-flask.json) |
@@ -88,12 +88,12 @@ Transport certificates run the same suite over the optional bindings, plus the f
 | [transports/dotnet-aspnetcore-ws.json](certification/transports/dotnet-aspnetcore-ws.json) | `dotnet-aspnetcore-ws` | ws | 67/67 |
 | [transports/go-stdhttp-sse.json](certification/transports/go-stdhttp-sse.json) | `go-stdhttp-sse` | sse | 82/82 |
 | [transports/go-stdhttp-ws.json](certification/transports/go-stdhttp-ws.json) | `go-stdhttp-ws` | ws | 67/67 |
-| [transports/java-spring-stdio.json](certification/transports/java-spring-stdio.json) | `java-spring` | stdio | 65/65 |
+| [transports/java-spring-stdio.json](certification/transports/java-spring-stdio.json) | `java-spring` | stdio | 64/64 |
 | [transports/node-express-sse.json](certification/transports/node-express-sse.json) | `node-express-sse` | sse | 77/77 |
 | [transports/node-express-ws.json](certification/transports/node-express-ws.json) | `node-express-ws` | ws | 65/65 |
 | [transports/node-fastify-sse.json](certification/transports/node-fastify-sse.json) | `node-fastify-sse` | sse | 77/77 |
 | [transports/node-fastify-ws.json](certification/transports/node-fastify-ws.json) | `node-fastify-ws` | ws | 65/65 |
-| [transports/node-stdio.json](certification/transports/node-stdio.json) | `node-stdio` | stdio | 62/62 |
+| [transports/node-stdio.json](certification/transports/node-stdio.json) | `node-stdio` | stdio | 61/61 |
 | [transports/php-laravel-http-wire.json](certification/transports/php-laravel-http-wire.json) | `php-laravel` | http | 12/12 |
 | [transports/python-fastapi-sse.json](certification/transports/python-fastapi-sse.json) | `python-fastapi-sse` | sse | 82/82 |
 | [transports/python-fastapi-ws.json](certification/transports/python-fastapi-ws.json) | `python-fastapi-ws` | ws | 67/67 |
