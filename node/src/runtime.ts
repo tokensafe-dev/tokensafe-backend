@@ -1154,9 +1154,11 @@ export class OumvRuntime {
     const started = Date.now();
     const diagnostics: Array<Record<string, unknown>> = [];
     let failed = false;
+    let timedOut = false;
     await new Promise<void>((resolve) => {
       execFile(argv0, argvRest, { cwd: this.workspaceDir, timeout: timeoutMs, windowsHide: true, signal: inFlight?.abort.signal }, (err, stdout, stderr) => {
         failed = Boolean(err);
+        timedOut = Boolean(err && (err as any).killed && Date.now() - started >= timeoutMs - 50);
         for (const line of String(stderr || '').split('\n').concat(String(stdout || '').split('\n'))) {
           if (!line.trim() || diagnostics.length >= 50) continue;
           const low = line.toLowerCase();
@@ -1173,6 +1175,11 @@ export class OumvRuntime {
     // §3: a cancelled build answers -32008 instead of reporting a verdict it never
     // reached; the abort killed the child process before it could touch the tree.
     this.throwIfCancelled(params);
+    if (timedOut) {
+      throw new OumvError(ERROR_CODES.RUNTIME_UNAVAILABLE, `RUNTIME_UNAVAILABLE: build timed out after ${timeoutMs} ms`, {
+        reason: 'timeout',
+      });
+    }
     for (const diag of diagnostics.filter((d) => d.severity === 'error').slice(0, 20)) {
       this.publishEvent('diagnostic', diag);
     }

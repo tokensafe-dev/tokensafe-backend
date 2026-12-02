@@ -1179,12 +1179,12 @@ class OUMVRuntime:
             except asyncio.TimeoutError:
                 proc.kill()
                 await proc.wait()
-                return {
-                    "status": "failed",
-                    "command": cmd,
-                    "diagnostics": [{"severity": "error", "source": "build", "message": f"build timed out after {int(timeout_s * 1000)} ms", "reason": "timeout", "tool": argv[0]}],
-                    "durationMs": int((time.perf_counter() - started) * 1000),
-                }
+                # §3: an expired budget is a protocol error, not a verdict.
+                raise OumvError(
+                    -32008,
+                    f"RUNTIME_UNAVAILABLE: build timed out after {int(timeout_s * 1000)} ms",
+                    {"reason": "timeout"},
+                )
             except asyncio.CancelledError:
                 proc.kill()
                 await proc.wait()
