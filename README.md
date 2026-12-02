@@ -33,7 +33,7 @@
 
 | Adapter | Framework | Transport exercised | Level | Cases | Report |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `bun-elysia` | Elysia (Bun) | Bun `POST /__oumv/rpc` + SSE/WS | **3** | 86/86 | [certification/bun-elysia.json](certification/bun-elysia.json) |
+| `bun-elysia` | Elysia (Bun) | Bun `POST /__oumv/rpc` + SSE/WS | **3** | 87/87 | [certification/bun-elysia.json](certification/bun-elysia.json) |
 | `dotnet-aspnetcore` | aspnetcore | ASP.NET Core `POST /__oumv/rpc` | **3** | 87/87 | [certification/dotnet-aspnetcore.json](certification/dotnet-aspnetcore.json) |
 | `go-chi` | chi | HTTP `POST /__oumv/rpc` | **3** | 84/84 | [certification/go-chi.json](certification/go-chi.json) |
 | `go-gin` | Gin | HTTP `POST /__oumv/rpc` | **3** | 84/84 | [certification/go-gin.json](certification/go-gin.json) |
@@ -71,7 +71,7 @@ Workspace policy (§14.2) is certified by running the same suite against a runti
 
 | Certificate | Adapter | Level | Cases |
 | :--- | :--- | :--- | :--- |
-| [certification/bun-elysia-query-disabled.json](certification/bun-elysia-query-disabled.json) | `bun-elysia` | **3** | 86/86 |
+| [certification/bun-elysia-query-disabled.json](certification/bun-elysia-query-disabled.json) | `bun-elysia` | **3** | 87/87 |
 | [certification/go-stdhttp-query-disabled.json](certification/go-stdhttp-query-disabled.json) | `go-stdhttp` | **3** | 84/84 |
 | [certification/python-django-query-disabled.json](certification/python-django-query-disabled.json) | `python-django` | **3** | 84/84 |
 | [certification/python-fastapi-query-disabled.json](certification/python-fastapi-query-disabled.json) | `python-fastapi` | **3** | 84/84 |
@@ -82,8 +82,8 @@ Transport certificates run the same suite over the optional bindings, plus the f
 
 | Certificate | Adapter | Transport | Cases |
 | :--- | :--- | :--- | :--- |
-| [transports/bun-elysia-sse.json](certification/transports/bun-elysia-sse.json) | `bun-elysia-sse` | sse | 87/87 |
-| [transports/bun-elysia-ws.json](certification/transports/bun-elysia-ws.json) | `bun-elysia-ws` | ws | 75/75 |
+| [transports/bun-elysia-sse.json](certification/transports/bun-elysia-sse.json) | `bun-elysia-sse` | sse | 88/88 |
+| [transports/bun-elysia-ws.json](certification/transports/bun-elysia-ws.json) | `bun-elysia-ws` | ws | 76/76 |
 | [transports/dotnet-aspnetcore-sse.json](certification/transports/dotnet-aspnetcore-sse.json) | `dotnet-aspnetcore-sse` | sse | 88/88 |
 | [transports/dotnet-aspnetcore-ws.json](certification/transports/dotnet-aspnetcore-ws.json) | `dotnet-aspnetcore-ws` | ws | 76/76 |
 | [transports/go-stdhttp-sse.json](certification/transports/go-stdhttp-sse.json) | `go-stdhttp-sse` | sse | 91/91 |

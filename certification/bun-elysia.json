@@ -3,8 +3,8 @@
   "framework": "elysia",
   "specVersion": "1.10.0",
   "fixtureVersion": 29,
-  "total": 86,
-  "passed": 86,
+  "total": 87,
+  "passed": 87,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -264,6 +264,11 @@
       "status": "passed"
     },
     {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "verify-sandbox-rolls-back",
       "level": 2,
       "status": "passed"
@@ -459,7 +464,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T17:01:51.656Z",
+  "generatedAt": "2026-12-02T17:18:21.250Z",
   "environment": {
     "transport": "http",
     "auth": "required",
