@@ -16,6 +16,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/protocol"
@@ -59,6 +60,18 @@ type Case struct {
 	AbsentCapability string `json:"absentCapability,omitempty"`
 	// Profiles scopes an absenceCase to frontend/backend targets.
 	Profiles []string `json:"profiles,omitempty"`
+	// Parallel fires Count identical requests at once; exactly Successes must pass
+	// and the rest must answer ErrorCode (revision v1.27, OCC race proof).
+	Parallel *ParallelSpec `json:"parallel,omitempty"`
+	// IdempotencyReplay sends the same request twice; results must match.
+	IdempotencyReplay bool `json:"idempotencyReplay,omitempty"`
+}
+
+// ParallelSpec is the concurrency shape of a fixture case.
+type ParallelSpec struct {
+	Count     int `json:"count"`
+	Successes int `json:"successes"`
+	ErrorCode int `json:"errorCode"`
 }
 
 // CaseError is the JSON-RPC error a case expects.
@@ -275,9 +288,56 @@ func Run(dispatcher Dispatcher, spec Spec, markers Markers, opts ...Option) Repo
 			continue
 		}
 
-		resp := dispatch(dispatcher, tc.ID, tc.Method, markers.substitute(tc.Params))
-		if errMsg := check(tc, resp, markers); errMsg != "" {
-			result.Status, result.Error = "failed", errMsg
+		if tc.Parallel != nil {
+			// Revision v1.27: fire the identical mutation concurrently. A count-then-
+			// insert seat/OCC guard must let exactly one writer win; the rest see the
+			// version they read (stale) and answer the declared conflict code.
+			responses := make([]*protocol.OumvResponse, tc.Parallel.Count)
+			var wg sync.WaitGroup
+			for index := 0; index < tc.Parallel.Count; index++ {
+				wg.Add(1)
+				go func(slot int) {
+					defer wg.Done()
+					responses[slot] = dispatch(dispatcher, fmt.Sprintf("%s-%d", tc.ID, slot), tc.Method, markers.substitute(tc.Params))
+				}(index)
+			}
+			wg.Wait()
+			passed, refused := 0, 0
+			for _, resp := range responses {
+				switch {
+				case resp != nil && resp.Error == nil:
+					passed++
+				case resp != nil && resp.Error != nil && resp.Error.Code == tc.Parallel.ErrorCode:
+					refused++
+				}
+			}
+			if passed != tc.Parallel.Successes || refused != tc.Parallel.Count-tc.Parallel.Successes {
+				result.Status, result.Error = "failed", fmt.Sprintf(
+					"parallel %dx: expected %d success and %d error %d, got %d success and %d expected errors",
+					tc.Parallel.Count, tc.Parallel.Successes, tc.Parallel.Count-tc.Parallel.Successes,
+					tc.Parallel.ErrorCode, passed, refused)
+			}
+		} else if tc.IdempotencyReplay {
+			params := markers.substitute(tc.Params)
+			first := dispatch(dispatcher, tc.ID+"-1", tc.Method, params)
+			second := dispatch(dispatcher, tc.ID+"-2", tc.Method, markers.substitute(tc.Params))
+			switch {
+			case first == nil || first.Error != nil:
+				result.Status, result.Error = "failed", "idempotency first call failed"
+			case second == nil || second.Error != nil:
+				result.Status, result.Error = "failed", "idempotency replay failed"
+			default:
+				firstJSON, _ := json.Marshal(first.Result)
+				secondJSON, _ := json.Marshal(second.Result)
+				if string(firstJSON) != string(secondJSON) {
+					result.Status, result.Error = "failed", "idempotency replay returned a different result instead of the cached one"
+				}
+			}
+		} else {
+			resp := dispatch(dispatcher, tc.ID, tc.Method, markers.substitute(tc.Params))
+			if errMsg := check(tc, resp, markers); errMsg != "" {
+				result.Status, result.Error = "failed", errMsg
+			}
 		}
 		report.Cases = append(report.Cases, result)
 	}

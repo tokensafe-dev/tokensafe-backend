@@ -772,6 +772,10 @@ async def run_conformance(
     capabilities: Dict[str, Any] = handshake_result.get("capabilities") or {}
 
     for case in spec["cases"]:
+        # stdio is a single stream with one reader; concurrent requests cannot be
+        # framed there, so the parallel OCC case runs only on HTTP/WS transports.
+        if isinstance(case.get("parallel"), dict) and transport == "stdio":
+            continue
         minimum = str(case.get("minWireVersion") or "")
         if minimum and not _wire_at_least(negotiated_version, minimum):
             continue
@@ -796,11 +800,42 @@ async def run_conformance(
                 outcome["error"] = f"verify precondition failed: {body['error']}"
                 break
         if outcome["status"] == "passed":
-            body = await post(case["method"], markers.substitute(case.get("params", {})))
-            message = _check(case, body, markers)
-            if message:
-                outcome["status"] = "failed"
-                outcome["error"] = message
+            parallel = case.get("parallel")
+            if isinstance(parallel, dict):
+                # Revision v1.27: concurrent identical mutations; one winner.
+                count = int(parallel.get("count") or 0)
+                wanted = int(parallel.get("successes") or 0)
+                code = parallel.get("errorCode")
+                responses = await asyncio.gather(*[
+                    post(case["method"], markers.substitute(case.get("params", {})))
+                    for _ in range(count)
+                ])
+                passed = sum(1 for body in responses if not body.get("error"))
+                refused = sum(1 for body in responses if (body.get("error") or {}).get("code") == code)
+                if passed != wanted or refused != count - wanted:
+                    outcome["status"] = "failed"
+                    outcome["error"] = (
+                        f"parallel {count}x: expected {wanted} success and {count - wanted} error {code}, "
+                        f"got {passed} success and {refused} expected errors"
+                    )
+            elif case.get("idempotencyReplay"):
+                first = await post(case["method"], markers.substitute(case.get("params", {})))
+                second = await post(case["method"], markers.substitute(case.get("params", {})))
+                if first.get("error"):
+                    outcome["status"] = "failed"
+                    outcome["error"] = "idempotency first call failed"
+                elif second.get("error"):
+                    outcome["status"] = "failed"
+                    outcome["error"] = "idempotency replay failed"
+                elif first.get("result") != second.get("result"):
+                    outcome["status"] = "failed"
+                    outcome["error"] = "idempotency replay returned a different result instead of the cached one"
+            else:
+                body = await post(case["method"], markers.substitute(case.get("params", {})))
+                message = _check(case, body, markers)
+                if message:
+                    outcome["status"] = "failed"
+                    outcome["error"] = message
         results.append(outcome)
 
     # Capability cases prove an advertised claim; a runtime that does not make the

@@ -300,6 +300,22 @@
       "requiresCapability": "mutate.occ"
     },
     {
+      "id": "occ-parallel-single-winner",
+      "level": 2,
+      "method": "oumv/applyEdit",
+      "params": {
+        "path": "${EDIT_TARGET_FILE}",
+        "replacement": "${PATCH_REPLACEMENT}",
+        "expectedVersion": "${EDIT_CONTENT_VERSION}"
+      },
+      "parallel": {
+        "count": 4,
+        "successes": 1,
+        "errorCode": -32001
+      },
+      "requiresCapability": "mutate.occ"
+    },
+    {
       "id": "create-new-file",
       "level": 2,
       "method": "oumv/applyEdit",
@@ -1547,7 +1563,7 @@
       ]
     }
   ],
-  "fixtureVersion": 23,
+  "fixtureVersion": 24,
   "policyCases": [
     {
       "id": "policy-query-disabled-is-refused",
