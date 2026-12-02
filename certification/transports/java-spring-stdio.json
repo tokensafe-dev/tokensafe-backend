@@ -18,7 +18,8 @@
     "pushCases": "n/a",
     "capabilityCases": "ran",
     "authCases": "n/a",
-    "absenceCases": "n/a",
+    "crossSiteCases": "n/a",
+    "absenceCases": "ran",
     "discoveryCases": "n/a",
     "wireCases": "ran",
     "policyCases": "n/a",
@@ -238,11 +239,6 @@
       "status": "passed"
     },
     {
-      "id": "verify-sandbox-rolls-back",
-      "level": 2,
-      "status": "passed"
-    },
-    {
       "id": "apply-edit-batch-applies-all",
       "level": 3,
       "status": "passed"
@@ -333,6 +329,11 @@
       "status": "passed"
     },
     {
+      "id": "sandbox-unadvertised-is-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "stdio-notification-gets-no-response",
       "level": 1,
       "status": "passed"
@@ -348,7 +349,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T15:21:06.477Z",
+  "generatedAt": "2026-12-02T00:48:37.538Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

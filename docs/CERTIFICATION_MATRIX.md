@@ -17,8 +17,8 @@ Do not edit by hand; re-run the certifier and the script instead.
 | go-stdhttp | go-stdhttp-query-disabled.json | 3 | 74/74 | 1.8.0 | 23 | capability, cases, discovery, policy, session, wire | 2026-12-01T15:17:19.670Z |
 | go-stdhttp | go-stdhttp-readonly.json | 3 | 44/44 | 1.8.0 | 23 | capability, cases, discovery, session, wire | 2026-12-01T15:17:13Z |
 | go-stdhttp | go-stdhttp.json | 3 | 74/74 | 1.8.0 | 23 | capability, cases, discovery, session, wire | 2026-12-01T15:17:09Z |
-| java-spring | java-spring-readonly.json | 3 | 32/32 | 1.8.0 | 23 | capability, cases, session, wire | 2026-12-01T15:21:13.945Z |
-| java-spring | java-spring.json | 3 | 74/74 | 1.8.0 | 23 | capability, cases, discovery, session, wire | 2026-12-01T15:21:11.111Z |
+| java-spring | java-spring-readonly.json | 3 | 32/32 | 1.8.0 | 23 | capability, cases, session, wire | 2026-12-02T00:48:44.630Z |
+| java-spring | java-spring.json | 3 | 74/74 | 1.8.0 | 23 | capability, cases, discovery, session, wire | 2026-12-02T00:48:41.491Z |
 | next-app-router | next-app-router-readonly.json | 3 | 42/42 | 1.8.0 | 23 | capability, cases, discovery, session, wire | 2026-12-01T15:19:37.277Z |
 | next-app-router | next-app-router.json | 3 | 77/77 | 1.8.0 | 23 | auth, capability, cases, discovery, session, wire | 2026-12-01T15:19:34.639Z |
 | next-app-router-bridge-sim | next-app-router-bridge-sim.json | 3 | 80/80 | 1.8.0 | 23 | absence, auth, browser, capability, cases, discovery, session, wire | 2026-12-01T15:19:34.666Z |

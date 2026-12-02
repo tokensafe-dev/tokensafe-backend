@@ -18,6 +18,7 @@
     "pushCases": "n/a",
     "capabilityCases": "ran",
     "authCases": "n/a",
+    "crossSiteCases": "n/a",
     "absenceCases": "n/a",
     "discoveryCases": "ran",
     "wireCases": "ran",
@@ -398,7 +399,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T15:21:11.111Z",
+  "generatedAt": "2026-12-02T00:48:41.491Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

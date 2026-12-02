@@ -4791,6 +4791,13 @@ public final class OumvSpring {
         // ---- verify
 
         Map<String, Object> verify(Map<String, Object> params) throws RpcException {
+            Object requestedSandbox = params.get("sandbox");
+            if (requestedSandbox instanceof Map && !opts.sandboxRollback) {
+                // Advertised=false means the host has no rollback filter: a sandbox
+                // request must be refused, never silently executed for real.
+                throw RpcException.unsupported("capability_not_advertised",
+                        "verify.sandboxRollback is not advertised; start the sidecar with --sandbox-rollback");
+            }
             Map<String, Object> result = verifyInner(params);
             Object rawSandbox = params.get("sandbox");
             if (!(rawSandbox instanceof Map)) {
