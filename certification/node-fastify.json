@@ -1,10 +1,10 @@
 {
   "adapterName": "node-fastify",
   "framework": "fastify",
-  "specVersion": "1.9.0",
-  "fixtureVersion": 28,
-  "total": 83,
-  "passed": 83,
+  "specVersion": "1.10.0",
+  "fixtureVersion": 29,
+  "total": 84,
+  "passed": 84,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -429,6 +429,11 @@
       "status": "passed"
     },
     {
+      "id": "handshake-runtime-info-workspace-root",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -444,7 +449,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T12:56:53.964Z",
+  "generatedAt": "2026-12-02T17:01:01.977Z",
   "environment": {
     "transport": "http",
     "node": "v22.16.0"

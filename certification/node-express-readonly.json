@@ -1,10 +1,10 @@
 {
   "adapterName": "node-express",
   "framework": "express",
-  "specVersion": "1.9.0",
-  "fixtureVersion": 28,
-  "total": 44,
-  "passed": 44,
+  "specVersion": "1.10.0",
+  "fixtureVersion": 29,
+  "total": 45,
+  "passed": 45,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -234,6 +234,11 @@
       "status": "passed"
     },
     {
+      "id": "handshake-runtime-info-workspace-root",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -249,7 +254,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T12:56:52.629Z",
+  "generatedAt": "2026-12-02T17:01:00.684Z",
   "environment": {
     "transport": "http",
     "node": "v22.16.0"

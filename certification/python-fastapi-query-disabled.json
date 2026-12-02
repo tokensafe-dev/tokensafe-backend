@@ -1,10 +1,10 @@
 {
   "adapterName": "python-fastapi",
   "framework": "fastapi",
-  "specVersion": "1.9.0",
-  "fixtureVersion": 28,
-  "total": 83,
-  "passed": 83,
+  "specVersion": "1.10.0",
+  "fixtureVersion": 29,
+  "total": 84,
+  "passed": 84,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -419,6 +419,11 @@
       "status": "passed"
     },
     {
+      "id": "handshake-runtime-info-workspace-root",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -444,7 +449,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T12:58:17.051Z",
+  "generatedAt": "2026-12-02T17:03:28.402Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

@@ -29,7 +29,7 @@ declare(strict_types=1);
 ini_set('display_errors', 'stderr');
 error_reporting(E_ALL);
 
-const OUMV_PROTOCOL_VERSION = '1.9.0';
+const OUMV_PROTOCOL_VERSION = '1.10.0';
 const OUMV_ADAPTER_NAME = 'oumv-php';
 const OUMV_ADAPTER_VERSION = '0.4.0';
 const OUMV_SOURCE_ADAPTER = 'php-laravel';
@@ -3104,6 +3104,7 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
             ],
             'durationMs' => round($total, 3),
             'scope' => [
+                'dispatch' => $dispatched ? 'http-loopback' : 'in-process',
                 'checked' => oumv_verify_scope_checked($dispatched, $appUrl),
                 'notExecuted' => oumv_verify_scope_not_executed($dispatched),
                 'notSupported' => oumv_verify_scope_not_supported($dispatched),
@@ -3133,6 +3134,7 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
         ],
         'durationMs' => $outcome['durationMs'],
         'scope' => [
+            'dispatch' => $dispatched ? 'http-loopback' : 'in-process',
             'checked' => oumv_verify_scope_checked($dispatched, $appUrl),
             'notExecuted' => oumv_verify_scope_not_executed($dispatched),
             'notSupported' => oumv_verify_scope_not_supported($dispatched),
@@ -4294,7 +4296,7 @@ final class Adapter
         $requestedVersion = trim(oumv_str($params, 'protocolVersion'));
         if ($requestedVersion !== '') {
             [$major, $minor, $ok] = oumv_parse_protocol_version($requestedVersion);
-            if (!$ok || $major !== 1 || $minor > 9) {
+            if (!$ok || $major !== 1 || $minor > 10) {
                 throw new OumvError(
                     -32006,
                     'UNSUPPORTED_CAPABILITY: protocol version ' . $requestedVersion . ' (this runtime serves ' . OUMV_PROTOCOL_VERSION . ')',
@@ -4329,7 +4331,11 @@ final class Adapter
             'protocolVersion' => OUMV_PROTOCOL_VERSION,
             'negotiatedVersion' => $requestedVersion !== '' ? $requestedVersion : OUMV_PROTOCOL_VERSION,
             'profile' => 'backend',
-            'runtimeInfo' => ['name' => OUMV_ADAPTER_NAME, 'version' => OUMV_ADAPTER_VERSION],
+            'runtimeInfo' => [
+                'name' => OUMV_ADAPTER_NAME,
+                'version' => OUMV_ADAPTER_VERSION,
+                'workspaceRoot' => $this->workspace->root,
+            ],
             'capabilities' => $capabilities,
             'sessionId' => $sessionId,
             'ttlSeconds' => $grantedTtl,

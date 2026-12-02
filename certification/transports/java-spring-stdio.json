@@ -1,10 +1,10 @@
 {
   "adapterName": "java-spring",
   "framework": "spring",
-  "specVersion": "1.9.0",
-  "fixtureVersion": 28,
-  "total": 72,
-  "passed": 72,
+  "specVersion": "1.10.0",
+  "fixtureVersion": 29,
+  "total": 73,
+  "passed": 73,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -374,6 +374,11 @@
       "status": "passed"
     },
     {
+      "id": "handshake-runtime-info-workspace-root",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -389,7 +394,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T12:58:43.189Z",
+  "generatedAt": "2026-12-02T17:03:37.950Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

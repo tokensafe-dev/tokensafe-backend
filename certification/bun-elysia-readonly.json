@@ -1,10 +1,10 @@
 {
   "adapterName": "bun-elysia",
   "framework": "elysia",
-  "specVersion": "1.9.0",
-  "fixtureVersion": 28,
-  "total": 49,
-  "passed": 49,
+  "specVersion": "1.10.0",
+  "fixtureVersion": 29,
+  "total": 50,
+  "passed": 50,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -244,6 +244,11 @@
       "status": "passed"
     },
     {
+      "id": "handshake-runtime-info-workspace-root",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -274,7 +279,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T12:57:10.484Z",
+  "generatedAt": "2026-12-02T17:01:55.774Z",
   "environment": {
     "transport": "http",
     "auth": "required",

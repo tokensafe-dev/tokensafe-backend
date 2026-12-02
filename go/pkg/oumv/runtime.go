@@ -527,7 +527,7 @@ func (r *Runtime) Handshake(ctx context.Context, params *protocol.OumvHandshakeP
 	negotiated := protocol.CurrentProtocolVersion
 	if params != nil && strings.TrimSpace(params.ProtocolVersion) != "" {
 		major, minor, ok := parseProtocolVersion(params.ProtocolVersion)
-		if !ok || major != 1 || minor > 9 {
+		if !ok || major != 1 || minor > 10 {
 			return nil, protocol.NewUnsupportedCapabilityError(
 				"protocol version " + params.ProtocolVersion + " (this runtime serves " + protocol.CurrentProtocolVersion + ")",
 			)
@@ -602,8 +602,9 @@ func (r *Runtime) Handshake(ctx context.Context, params *protocol.OumvHandshakeP
 		TTLSeconds:        ttl,
 		RateLimit:         rateLimit,
 		RuntimeInfo: protocol.RuntimeInfo{
-			Name:    r.name,
-			Version: r.version,
+			Name:          r.name,
+			Version:       r.version,
+			WorkspaceRoot: realWorkspace(r.workspaceDir),
 		},
 		Capabilities: caps,
 	}, nil
@@ -2143,6 +2144,7 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 			Timings:    protocol.LatencyBreakdown{TActionMs: total, TTotalMs: total},
 			DurationMs: total,
 			Scope: &protocol.VerifyScope{
+				Dispatch:     "in-process",
 				Checked:      []string{"ordered multi-step dispatch against one application instance"},
 				NotExecuted:  []string{"external processes", "real network", "persistent database state"},
 				NotSupported: []string{"browser/DOM assertions"},
@@ -2175,6 +2177,7 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 		},
 		DurationMs: duration,
 		Scope: &protocol.VerifyScope{
+			Dispatch:     "in-process",
 			Checked:      []string{"in-memory dispatch against the live handler"},
 			NotExecuted:  []string{"external processes", "real network", "persistent database state"},
 			NotSupported: []string{"browser/DOM assertions"},

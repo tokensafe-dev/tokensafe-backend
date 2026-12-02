@@ -53,8 +53,8 @@ def _rpc(application, method, params=None):
 
 def test_handshake_serves_wire_1_8_and_discovers_urls(tmp_path):
     application = _application(tmp_path)
-    handshake = _rpc(application, "oumv/handshake", {"protocolVersion": "1.9.0"})["result"]
-    assert handshake["protocolVersion"] == "1.9.0"
+    handshake = _rpc(application, "oumv/handshake", {"protocolVersion": "1.10.0"})["result"]
+    assert handshake["protocolVersion"] == "1.10.0"
     assert handshake["runtimeInfo"]["framework"] == "django"
     assert "sse" not in handshake["capabilities"]["transports"]
 

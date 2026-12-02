@@ -42,6 +42,9 @@ type LatencyBreakdown struct {
 
 // VerifyScope states what a verification actually covered (spec §4 Pillar 4).
 type VerifyScope struct {
+	// Dispatch is where the verification ran (§4.5, wire 1.10.0):
+	// "in-process" | "http-loopback" | "browser".
+	Dispatch     string   `json:"dispatch"`
 	Checked      []string `json:"checked"`
 	NotExecuted  []string `json:"notExecuted"`
 	NotSupported []string `json:"notSupported"`

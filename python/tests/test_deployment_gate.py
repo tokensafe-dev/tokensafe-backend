@@ -49,7 +49,7 @@ async def test_production_with_token_mounts_and_requires_it(tmp_path, monkeypatc
     assert (await _call(app, "oumv/handshake")).status_code == 401
     ok = await _call(app, "oumv/handshake", headers={"X-OUMV-Session-Token": "session-secret"})
     assert ok.status_code == 200
-    assert ok.json()["result"]["protocolVersion"] == "1.9.0"
+    assert ok.json()["result"]["protocolVersion"] == "1.10.0"
 
 
 @pytest.mark.asyncio

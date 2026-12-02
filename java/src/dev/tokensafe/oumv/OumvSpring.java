@@ -88,9 +88,9 @@ public final class OumvSpring {
 
     static final String NAME = "oumv-java-spring";
     static final String VERSION = "0.4.0";
-    static final String PROTOCOL_VERSION = "1.9.0";
+    static final String PROTOCOL_VERSION = "1.10.0";
     static final int SUPPORTED_MAJOR = 1;
-    static final int SUPPORTED_MINOR_MAX = 9;
+    static final int SUPPORTED_MINOR_MAX = 10;
     static final String PROFILE = "backend";
     static final String FRAMEWORK = "spring";
     static final String[] OBSERVE_LEVELS = { "L0", "L1", "L2", "L3" };
@@ -2691,7 +2691,8 @@ public final class OumvSpring {
                     "ttlSeconds", requestedTtl,
                     "rateLimit", map("requests", Sessions.clampRateLimit(requestedRateLimit),
                             "windowSeconds", Sessions.DEFAULT_RATE_WINDOW_SECONDS),
-                    "runtimeInfo", map("name", NAME, "version", VERSION, "framework", FRAMEWORK),
+                    "runtimeInfo", map("name", NAME, "version", VERSION, "framework", FRAMEWORK,
+                            "workspaceRoot", ws.root.toString()),
                     "capabilities", capabilities);
         }
 
@@ -4970,7 +4971,8 @@ public final class OumvSpring {
                     "browser/DOM assertions",
                     dispatched ? "in-process handler execution" : "in-process handler execution",
                     "rollback"));
-            return map("checked", checked, "notExecuted", notExecuted, "notSupported", notSupported);
+            return map("dispatch", dispatched ? "http-loopback" : "in-process",
+                    "checked", checked, "notExecuted", notExecuted, "notSupported", notSupported);
         }
 
         /** One real HTTP dispatch against the running application (the L4 evidence). */

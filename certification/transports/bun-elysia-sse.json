@@ -1,8 +1,8 @@
 {
   "adapterName": "bun-elysia-sse",
   "framework": "elysia",
-  "specVersion": "1.9.0",
-  "fixtureVersion": 28,
+  "specVersion": "1.10.0",
+  "fixtureVersion": 29,
   "total": 87,
   "passed": 87,
   "failed": 0,
@@ -264,11 +264,6 @@
       "status": "passed"
     },
     {
-      "id": "timeout-answers-runtime-unavailable",
-      "level": 3,
-      "status": "passed"
-    },
-    {
       "id": "sse-state-after-edit",
       "level": 2,
       "status": "passed"
@@ -434,6 +429,11 @@
       "status": "passed"
     },
     {
+      "id": "handshake-runtime-info-workspace-root",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -464,7 +464,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T12:57:06.686Z",
+  "generatedAt": "2026-12-02T17:01:53.051Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

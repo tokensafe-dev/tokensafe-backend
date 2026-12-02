@@ -1,10 +1,10 @@
 {
   "adapterName": "php-laravel",
   "framework": "laravel",
-  "specVersion": "1.9.0",
-  "fixtureVersion": 28,
-  "total": 13,
-  "passed": 13,
+  "specVersion": "1.10.0",
+  "fixtureVersion": 29,
+  "total": 14,
+  "passed": 14,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 1,
@@ -85,9 +85,14 @@
       "id": "http-batch-with-expired-session-rejected",
       "level": 3,
       "status": "passed"
+    },
+    {
+      "id": "handshake-runtime-info-workspace-root",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T12:59:00.142Z",
+  "generatedAt": "2026-12-02T17:03:55.623Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

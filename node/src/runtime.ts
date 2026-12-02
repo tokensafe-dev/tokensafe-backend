@@ -22,7 +22,7 @@ import { SessionRegistry } from './sessions.js';
 import { CancellationRegistry, requestCancelled } from './cancellation.js';
 import type { BrowserBridge, BrowserSnapshot } from './browser/types.js';
 
-export const PROTOCOL_VERSION = '1.9.0';
+export const PROTOCOL_VERSION = '1.10.0';
 
 /**
  * Writes through a same-directory temp file + rename: a concurrent reader sees
@@ -179,6 +179,8 @@ export interface OumvRuntimeOptions {
 }
 
 export interface VerifyScope {
+  /** §4.5 (wire 1.10.0): where the verification actually ran. */
+  dispatch: 'in-process' | 'http-loopback' | 'browser';
   checked: string[];
   notExecuted: string[];
   notSupported: string[];
@@ -286,7 +288,7 @@ export class OumvRuntime {
 
   constructor(options: OumvRuntimeOptions = {}) {
     this.name = options.name || 'tokensafe-node';
-    this.version = options.version || '0.17.3';
+    this.version = options.version || '0.17.4';
     // Canonical root: `resolveWorkspacePath` realpaths the target, so a symlinked
     // root (macOS /var → /private/var) would otherwise leak `../../..` into every
     // reported `path`/`backupPath`.
@@ -446,7 +448,7 @@ export class OumvRuntime {
       const [majorRaw, minorRaw] = requestedVersion.split('.');
       const major = Number(majorRaw);
       const minor = Number(minorRaw);
-      if (!Number.isInteger(major) || !Number.isInteger(minor) || major !== 1 || minor > 9) {
+      if (!Number.isInteger(major) || !Number.isInteger(minor) || major !== 1 || minor > 10) {
         throw unsupported(
           `UNSUPPORTED_CAPABILITY: protocol version ${requestedVersion} (this runtime serves ${PROTOCOL_VERSION})`,
         );
@@ -514,7 +516,7 @@ export class OumvRuntime {
       sessionId: granted.id,
       ttlSeconds: granted.ttlSeconds,
       rateLimit: { requests: granted.limit, windowSeconds: granted.windowSeconds },
-      runtimeInfo: { name: this.name, version: this.version },
+      runtimeInfo: { name: this.name, version: this.version, workspaceRoot: this.workspaceDir },
       capabilities,
     };
   }
@@ -1915,6 +1917,7 @@ export class OumvRuntime {
         timings: { t_action_ms: total, t_total_ms: total },
         durationMs: total,
         scope: {
+          dispatch: 'http-loopback',
           checked: ['ordered multi-step dispatch against one handler'],
           notExecuted: ['external processes', 'persistent database state'],
           notSupported: this.browserBridge ? [] : ['browser/DOM assertions'],
@@ -1936,6 +1939,7 @@ export class OumvRuntime {
       timings: { t_action_ms: dispatched.durationMs, t_total_ms: dispatched.durationMs },
       durationMs: dispatched.durationMs,
       scope: {
+        dispatch: 'http-loopback',
         checked: ['loopback HTTP dispatch against the live handler'],
         notExecuted: ['external processes', 'persistent database state'],
         notSupported: this.browserBridge ? [] : ['browser/DOM assertions'],
@@ -1988,6 +1992,7 @@ export class OumvRuntime {
       },
       durationMs: totalMs,
       scope: {
+        dispatch: 'browser',
         checked: ['browser bridge dispatch (synthetic DOM events)'],
         notExecuted: ['native OS events', 'real network'],
         notSupported: [],
