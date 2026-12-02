@@ -1652,6 +1652,7 @@ public sealed class OumvRuntime
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(timeoutMs);
         var timedOut = false;
+        // §3: an expired budget is -32008 with reason=timeout, never a status field.
         try
         {
             await process.WaitForExitAsync(timeout.Token);
@@ -1673,7 +1674,13 @@ public sealed class OumvRuntime
         var stdout = await stdoutTask;
         var stderr = await stderrTask;
         var diagnostics = ParseDiagnostics(stdout, stderr);
-        var exitCode = timedOut ? -1 : process.ExitCode;
+        if (timedOut)
+        {
+            throw new OumvException(-32008,
+                $"RUNTIME_UNAVAILABLE: build timed out after {timeoutMs} ms",
+                new Dictionary<string, object?> { ["reason"] = "timeout" });
+        }
+        var exitCode = process.ExitCode;
         return OumvJson.Obj(
             ("status", timedOut ? "timeout" : exitCode == 0 ? "passed" : "failed"),
             ("command", command),

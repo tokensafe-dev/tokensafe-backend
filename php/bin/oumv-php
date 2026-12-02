@@ -1420,7 +1420,7 @@ function oumv_backup(Workspace $workspace, SourcePath $source): string
 }
 
 /** @return array{exitCode:int,output:string,durationMs:float} */
-function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $cancelMarker = null): array
+function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $cancelMarker = null, ?float $timeoutSeconds = null): array
 {
     $started = microtime(true);
     $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
@@ -1434,7 +1434,8 @@ function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $canc
     $open = [1 => $pipes[1], 2 => $pipes[2]];
     $output = '';
     $cancelled = false;
-    $deadline = $started + 30.0;
+    $timedOut = false;
+    $deadline = $started + ($timeoutSeconds ?? 30.0);
     while ($open !== [] && microtime(true) < $deadline) {
         // §3 (wire 1.6.0): a cancel marker written by another worker (FPM has no
         // shared memory) terminates the child instead of running to completion.
@@ -1478,9 +1479,17 @@ function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $canc
         }
         fclose($stream);
     }
-    $exitCode = proc_close($process);
+    if (!$cancelled && microtime(true) >= $deadline) {
+        // The loop can stop exactly on the deadline: report it as a timeout, not
+        // as a process that exited on its own.
+        $timedOut = true;
+        $exitCode = -1;
+    } else {
+        $exitCode = proc_close($process);
+    }
     return [
         'exitCode' => $exitCode,
+        'timedOut' => $timedOut,
         'output' => $output,
         'cancelled' => $cancelled,
         'durationMs' => round((microtime(true) - $started) * 1000, 3),
@@ -3630,9 +3639,16 @@ function oumv_build(Workspace $workspace, array $params, string $template): arra
     $cancelMarker = $requestId === ''
         ? null
         : $workspace->root . '/.tokensafe/cancel/' . sha1($sessionId . "\0" . $requestId) . '.cancel';
-    $run = oumv_proc_run(['/bin/sh', '-c', $command], $workspace->root, $cancelMarker);
+    $requestedTimeoutMs = (int) oumv_str($params, 'timeoutMs');
+    $buildTimeout = $requestedTimeoutMs > 0
+        ? max(1.0, min((float) $requestedTimeoutMs, 600000.0) / 1000.0)
+        : 30.0;
+    $run = oumv_proc_run(['/bin/sh', '-c', $command], $workspace->root, $cancelMarker, $buildTimeout);
     if (!empty($run['cancelled'])) {
         throw new OumvError(-32008, 'RUNTIME_UNAVAILABLE: request cancelled', ['reason' => 'cancelled']);
+    }
+    if (!empty($run['timedOut'])) {
+        throw new OumvError(-32008, 'RUNTIME_UNAVAILABLE: build timed out', ['reason' => 'timeout']);
     }
     $diagnostics = [];
     if (($run['exitCode'] ?? -1) !== 0) {

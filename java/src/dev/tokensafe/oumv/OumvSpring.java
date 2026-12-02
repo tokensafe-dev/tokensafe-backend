@@ -3968,9 +3968,8 @@ public final class OumvSpring {
                     }
                 }
                 if (timedOut) {
-                    run.passed = false;
-                    run.exitCode = -1;
-                    run.output = "build timed out after " + effectiveTimeout + " ms";
+                    throw RpcException.runtimeUnavailable("timeout",
+                            "build timed out after " + effectiveTimeout + " ms");
                 } else {
                     run.exitCode = process.exitValue();
                     run.passed = run.exitCode == 0;
