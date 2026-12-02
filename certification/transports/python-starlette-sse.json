@@ -2,9 +2,9 @@
   "adapterName": "python-starlette-sse",
   "framework": "starlette",
   "specVersion": "1.8.0",
-  "fixtureVersion": 24,
-  "total": 79,
-  "passed": 79,
+  "fixtureVersion": 25,
+  "total": 81,
+  "passed": 81,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -124,6 +124,11 @@
       "status": "passed"
     },
     {
+      "id": "idempotency-key-replays",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-returns-real-occ-version",
       "level": 2,
       "status": "passed"
@@ -185,6 +190,11 @@
     },
     {
       "id": "apply-edit-delete",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "rename-over-existing-rejected",
       "level": 2,
       "status": "passed"
     },
@@ -424,7 +434,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:16:13.429Z",
+  "generatedAt": "2026-12-02T02:35:32.480Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

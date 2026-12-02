@@ -2,9 +2,9 @@
   "adapterName": "python-stdio",
   "framework": "python",
   "specVersion": "1.8.0",
-  "fixtureVersion": 24,
-  "total": 60,
-  "passed": 60,
+  "fixtureVersion": 25,
+  "total": 62,
+  "passed": 62,
   "failed": 0,
   "skipped": 0,
   "familyCoverage": {
@@ -142,6 +142,12 @@
       "error": ""
     },
     {
+      "id": "idempotency-key-replays",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
       "id": "apply-edit-returns-real-occ-version",
       "level": 2,
       "status": "passed",
@@ -209,6 +215,12 @@
     },
     {
       "id": "apply-edit-delete",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "rename-over-existing-rejected",
       "level": 2,
       "status": "passed",
       "error": ""
@@ -388,7 +400,7 @@
       "error": ""
     }
   ],
-  "generatedAt": "2026-12-02T02:15:00Z",
+  "generatedAt": "2026-12-02T02:34:49Z",
   "environment": {
     "transport": "stdio",
     "python": "3.13.5"

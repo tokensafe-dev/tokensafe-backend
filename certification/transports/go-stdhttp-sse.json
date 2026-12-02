@@ -2,9 +2,9 @@
   "adapterName": "go-stdhttp-sse",
   "framework": "net/http",
   "specVersion": "1.8.0",
-  "fixtureVersion": 24,
-  "total": 82,
-  "passed": 82,
+  "fixtureVersion": 25,
+  "total": 84,
+  "passed": 84,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -124,6 +124,11 @@
       "status": "passed"
     },
     {
+      "id": "idempotency-key-replays",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-returns-real-occ-version",
       "level": 2,
       "status": "passed"
@@ -185,6 +190,11 @@
     },
     {
       "id": "apply-edit-delete",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "rename-over-existing-rejected",
       "level": 2,
       "status": "passed"
     },
@@ -439,7 +449,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:15:54.768Z",
+  "generatedAt": "2026-12-02T02:35:18.399Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

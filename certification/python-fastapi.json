@@ -2,9 +2,9 @@
   "adapterName": "python-fastapi",
   "framework": "fastapi",
   "specVersion": "1.8.0",
-  "fixtureVersion": 24,
-  "total": 75,
-  "passed": 75,
+  "fixtureVersion": 25,
+  "total": 77,
+  "passed": 77,
   "failed": 0,
   "skipped": 0,
   "familyCoverage": {
@@ -142,6 +142,12 @@
       "error": ""
     },
     {
+      "id": "idempotency-key-replays",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
       "id": "apply-edit-returns-real-occ-version",
       "level": 2,
       "status": "passed",
@@ -215,6 +221,12 @@
     },
     {
       "id": "apply-edit-delete",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "rename-over-existing-rejected",
       "level": 2,
       "status": "passed",
       "error": ""
@@ -478,5 +490,5 @@
       "error": ""
     }
   ],
-  "generatedAt": "2026-12-02T02:14:57Z"
+  "generatedAt": "2026-12-02T02:34:46Z"
 }

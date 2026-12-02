@@ -2,9 +2,9 @@
   "adapterName": "go-stdhttp-ws",
   "framework": "net/http",
   "specVersion": "1.8.0",
-  "fixtureVersion": 24,
-  "total": 67,
-  "passed": 67,
+  "fixtureVersion": 25,
+  "total": 69,
+  "passed": 69,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -124,6 +124,11 @@
       "status": "passed"
     },
     {
+      "id": "idempotency-key-replays",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-returns-real-occ-version",
       "level": 2,
       "status": "passed"
@@ -185,6 +190,11 @@
     },
     {
       "id": "apply-edit-delete",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "rename-over-existing-rejected",
       "level": 2,
       "status": "passed"
     },
@@ -364,7 +374,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:15:52.531Z",
+  "generatedAt": "2026-12-02T02:35:16.169Z",
   "environment": {
     "transport": "ws",
     "profile": "backend",

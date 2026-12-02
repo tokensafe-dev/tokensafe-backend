@@ -2,7 +2,7 @@
   "adapterName": "php-laravel",
   "framework": "laravel",
   "specVersion": "1.8.0",
-  "fixtureVersion": 24,
+  "fixtureVersion": 25,
   "total": 12,
   "passed": 12,
   "failed": 0,
@@ -82,7 +82,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:17:03.421Z",
+  "generatedAt": "2026-12-02T02:36:23.353Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

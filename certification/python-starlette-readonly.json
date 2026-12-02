@@ -2,7 +2,7 @@
   "adapterName": "python-starlette",
   "framework": "starlette",
   "specVersion": "1.8.0",
-  "fixtureVersion": 24,
+  "fixtureVersion": 25,
   "total": 44,
   "passed": 44,
   "failed": 0,
@@ -249,7 +249,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:16:08.631Z",
+  "generatedAt": "2026-12-02T02:35:27.708Z",
   "environment": {
     "transport": "http",
     "profile": "backend",
