@@ -32,6 +32,7 @@ const arg = (name, fallback) => {
 };
 
 const appDir = path.resolve(arg('--app', path.join(here, 'cert-next')));
+const nextVersion = JSON.parse(fs.readFileSync(path.join(appDir, 'node_modules', 'next', 'package.json'), 'utf-8')).version;
 const reportPath = path.resolve(arg('--report', path.join(here, '..', 'certification', 'next-app-router-browser.json')));
 const certifyPath = path.resolve(
   arg('--certify', path.join(here, '..', '..', 'agent-oumv', 'packages', 'conformance', 'dist', 'cli', 'certify.js'))
@@ -40,6 +41,10 @@ const fixturesPath = path.resolve(
   arg('--fixtures', path.join(here, '..', '..', 'agent-oumv', 'fixtures', 'conformance-cases.json'))
 );
 const browserChannel = arg('--channel', 'chrome');
+// §9.2 isolation: the descriptor the discovery case reads is written under this
+// temporary home, never the developer's ~/.tokensafe.
+const discoveryHome = fs.mkdtempSync(path.join(os.tmpdir(), 'oumv-next-descriptor-'));
+process.env.TOKENSAFE_HOME = discoveryHome;
 
 if (!fs.existsSync(path.join(appDir, 'node_modules', 'next'))) {
   console.error(`✗ ${appDir}/node_modules is missing — run certify-next-browser.sh (it installs the fixture app)`);
@@ -100,8 +105,21 @@ const FILES = {
 for (const [name, content] of Object.entries(FILES)) {
   fs.writeFileSync(path.join(appDir, name), content, 'utf-8');
 }
+// §12 path jail: a workspace symlink that resolves outside must be refused.
+const symlinkOutside = path.join(path.dirname(appDir), 'oumv_conformance_outside.txt');
+const symlinkInside = path.join(appDir, '__oumv_conformance_symlink.txt');
+fs.writeFileSync(symlinkOutside, 'SECRET\n');
+try { fs.unlinkSync(symlinkInside); } catch {}
+fs.symlinkSync('../oumv_conformance_outside.txt', symlinkInside);
 fs.rmSync(path.join(appDir, 'rename_target.js'), { force: true });
-for (const name of ['created_new_file.js', 'batch_a.js', 'batch_b.js']) {
+for (const name of [
+  'created_new_file.js',
+  'batch_a.js',
+  'batch_b.js',
+  'missing.js',
+  '__oumv_conformance_duplicate.txt',
+  '__oumv_conformance_bom_crlf.txt',
+]) {
   fs.rmSync(path.join(appDir, name), { force: true });
 }
 
@@ -142,9 +160,39 @@ fs.writeFileSync(markersFile, JSON.stringify(markers, null, 2));
 const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 console.log(`▸ next dev: ${baseUrl}`);
-const nextDev = spawn(process.execPath, [path.join(appDir, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '-p', String(port), '-H', '127.0.0.1'], {
+// §9.2 read-modify-write: seed the sibling frontend profile before the runtime
+// writes its backend entry, so the discovery case can prove it was preserved.
+const seedScript = path.join(path.dirname(path.dirname(fixturesPath)), 'scripts', 'seed-descriptor.mjs');
+if (fs.existsSync(seedScript)) {
+  const seedCode = await run(process.execPath, [
+    seedScript,
+    '--workspace', appDir,
+    '--profile', 'frontend',
+    '--name', 'conformance-frontend',
+    '--home', discoveryHome,
+  ]);
+  if (seedCode !== 0) {
+    console.error('failed to seed the discovery registry');
+    process.exit(2);
+  }
+}
+
+const nextDev = spawn(process.execPath, [
+  path.join(appDir, 'node_modules', 'next', 'dist', 'bin', 'next'),
+  'dev',
+  '--turbopack',
+  '-p',
+  String(port),
+  '-H',
+  '127.0.0.1',
+], {
   cwd: appDir,
-  env: { ...process.env, NODE_ENV: 'development' },
+  env: {
+    ...process.env,
+    NODE_ENV: 'development',
+    TOKENSAFE_HOME: discoveryHome,
+    OUMV_CERT_PUBLIC_URL: `${baseUrl}/api/tokensafe`,
+  },
   stdio: ['ignore', 'inherit', 'inherit'],
 });
 
@@ -182,6 +230,10 @@ try {
     '--min-level',
     '1',
     '--browser',
+    '--discovery-workspace',
+    appDir,
+    '--discovery-home',
+    discoveryHome,
     '--timeout',
     process.env.OUMV_CERT_TIMEOUT || '60000',
   ]);
@@ -193,7 +245,8 @@ try {
       ...(report.environment || {}),
       transport: 'http',
       browser: `${browserChannel} (headless)`,
-      next: '15.5.29 (next dev)',
+      next: `${nextVersion} (next dev --turbopack)`,
+      bundler: 'turbopack',
       runtime: 'next-app-router-route-handler + instrumentation-client',
       note: 'real Chrome tab connected: the instrumentation client registered a bridge session; verify dispatched a synthetic DOM click and L4 traces come from the page',
     };
@@ -202,6 +255,9 @@ try {
   }
   exitCode = code;
 } finally {
+  try { fs.rmSync(discoveryHome, { recursive: true, force: true }); } catch {}
+  try { fs.unlinkSync(symlinkInside); } catch {}
+  try { fs.unlinkSync(symlinkOutside); } catch {}
   await browser?.close().catch(() => undefined);
   nextDev.kill('SIGTERM');
   setTimeout(() => nextDev.kill('SIGKILL'), 5000).unref();
