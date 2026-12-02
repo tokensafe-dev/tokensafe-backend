@@ -527,7 +527,7 @@ func (r *Runtime) Handshake(ctx context.Context, params *protocol.OumvHandshakeP
 	negotiated := protocol.CurrentProtocolVersion
 	if params != nil && strings.TrimSpace(params.ProtocolVersion) != "" {
 		major, minor, ok := parseProtocolVersion(params.ProtocolVersion)
-		if !ok || major != 1 || minor > 8 {
+		if !ok || major != 1 || minor > 9 {
 			return nil, protocol.NewUnsupportedCapabilityError(
 				"protocol version " + params.ProtocolVersion + " (this runtime serves " + protocol.CurrentProtocolVersion + ")",
 			)

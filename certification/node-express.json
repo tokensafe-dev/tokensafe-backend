@@ -1,7 +1,7 @@
 {
   "adapterName": "node-express",
   "framework": "express",
-  "specVersion": "1.8.0",
+  "specVersion": "1.9.0",
   "fixtureVersion": 28,
   "total": 83,
   "passed": 83,
@@ -444,7 +444,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T11:58:08.602Z",
+  "generatedAt": "2026-12-02T12:56:53.866Z",
   "environment": {
     "transport": "http",
     "node": "v22.16.0"

@@ -1,7 +1,7 @@
 {
   "adapterName": "python-fastapi-ws",
   "framework": "fastapi",
-  "specVersion": "1.8.0",
+  "specVersion": "1.9.0",
   "fixtureVersion": 28,
   "total": 75,
   "passed": 75,
@@ -404,7 +404,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T11:58:46.161Z",
+  "generatedAt": "2026-12-02T12:57:35.331Z",
   "environment": {
     "transport": "ws",
     "profile": "backend",

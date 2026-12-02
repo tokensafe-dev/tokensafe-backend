@@ -1,7 +1,7 @@
 {
   "adapterName": "python-fastapi",
   "framework": "fastapi",
-  "specVersion": "1.8.0",
+  "specVersion": "1.9.0",
   "fixtureVersion": 28,
   "total": 46,
   "passed": 46,
@@ -304,5 +304,5 @@
       "error": ""
     }
   ],
-  "generatedAt": "2026-12-02T11:57:59Z"
+  "generatedAt": "2026-12-02T12:56:38Z"
 }

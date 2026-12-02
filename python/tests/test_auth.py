@@ -73,4 +73,4 @@ def test_websocket_refuses_an_unauthenticated_upgrade(client, monkeypatch):
     with client.websocket_connect("/__oumv/rpc", headers={"X-OUMV-Session-Token": TOKEN}) as socket:
         socket.send_json({"jsonrpc": "2.0", "id": 1, "method": "oumv/handshake", "params": {}})
         reply = socket.receive_json()
-        assert reply["result"]["protocolVersion"] == "1.8.0"
+        assert reply["result"]["protocolVersion"] == "1.9.0"

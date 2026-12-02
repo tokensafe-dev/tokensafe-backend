@@ -17,7 +17,7 @@ public sealed class CrossSiteTests : IDisposable
     private const string AllowedOrigin = "https://allowed.example.test";
     private const string Token = "selftest-token";
     private const string Handshake =
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"oumv/handshake\",\"params\":{\"protocolVersion\":\"1.8.0\"}}";
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"oumv/handshake\",\"params\":{\"protocolVersion\":\"1.9.0\"}}";
 
     private readonly string _workspace = Directory.CreateTempSubdirectory("oumv-dotnet-xsite-").FullName;
 

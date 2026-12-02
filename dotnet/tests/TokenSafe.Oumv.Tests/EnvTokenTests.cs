@@ -25,7 +25,7 @@ public sealed class EnvTokenCollection
 public sealed class EnvTokenTests : IDisposable
 {
     private const string Handshake =
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"oumv/handshake\",\"params\":{\"protocolVersion\":\"1.8.0\"}}";
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"oumv/handshake\",\"params\":{\"protocolVersion\":\"1.9.0\"}}";
 
     private readonly string _workspace = Directory.CreateTempSubdirectory("oumv-dotnet-envtoken-").FullName;
     private readonly Dictionary<string, string?> _saved = new();
