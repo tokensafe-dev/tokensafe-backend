@@ -2,9 +2,9 @@
   "adapterName": "php-laravel",
   "framework": "laravel",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 33,
-  "passed": 33,
+  "fixtureVersion": 27,
+  "total": 34,
+  "passed": 34,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -192,9 +192,14 @@
       "id": "rate-limited-answers-retry-after",
       "level": 1,
       "status": "passed"
+    },
+    {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:21:06.901Z",
+  "generatedAt": "2026-12-02T09:51:57.558Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

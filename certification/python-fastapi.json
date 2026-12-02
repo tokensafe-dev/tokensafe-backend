@@ -2,9 +2,9 @@
   "adapterName": "python-fastapi",
   "framework": "fastapi",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 80,
-  "passed": 80,
+  "fixtureVersion": 27,
+  "total": 83,
+  "passed": 83,
   "failed": 0,
   "skipped": 0,
   "familyCoverage": {
@@ -424,6 +424,18 @@
       "error": ""
     },
     {
+      "id": "apply-edit-batch-over-16-rejected",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "apply-edit-patch-target-not-unique",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
       "id": "sandbox-unadvertised-is-rejected",
       "level": 2,
       "status": "passed",
@@ -506,7 +518,13 @@
       "level": 1,
       "status": "passed",
       "error": ""
+    },
+    {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed",
+      "error": ""
     }
   ],
-  "generatedAt": "2026-12-02T09:18:37Z"
+  "generatedAt": "2026-12-02T09:49:53Z"
 }

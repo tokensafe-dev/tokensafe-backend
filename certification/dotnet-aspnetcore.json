@@ -2,9 +2,9 @@
   "adapterName": "dotnet-aspnetcore",
   "framework": "aspnetcore",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 83,
-  "passed": 83,
+  "fixtureVersion": 27,
+  "total": 86,
+  "passed": 86,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -364,6 +364,16 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-batch-over-16-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-patch-target-not-unique",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "discovery-descriptor-registers-backend",
       "level": 1,
       "status": "passed"
@@ -429,6 +439,11 @@
       "status": "passed"
     },
     {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "auth-missing-token-is-refused",
       "level": 1,
       "status": "passed"
@@ -444,7 +459,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:21:19.708Z",
+  "generatedAt": "2026-12-02T09:52:04.294Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

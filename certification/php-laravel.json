@@ -2,9 +2,9 @@
   "adapterName": "php-laravel",
   "framework": "laravel",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 69,
-  "passed": 69,
+  "fixtureVersion": 27,
+  "total": 72,
+  "passed": 72,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -359,6 +359,16 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-batch-over-16-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-patch-target-not-unique",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "stdio-notification-gets-no-response",
       "level": 1,
       "status": "passed"
@@ -372,9 +382,14 @@
       "id": "rate-limited-answers-retry-after",
       "level": 1,
       "status": "passed"
+    },
+    {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:21:03.132Z",
+  "generatedAt": "2026-12-02T09:51:53.854Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

@@ -2,9 +2,9 @@
   "adapterName": "bun-elysia",
   "framework": "elysia",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 48,
-  "passed": 48,
+  "fixtureVersion": 27,
+  "total": 49,
+  "passed": 49,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -254,6 +254,11 @@
       "status": "passed"
     },
     {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "auth-missing-token-is-refused",
       "level": 1,
       "status": "passed"
@@ -269,7 +274,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:19:04.508Z",
+  "generatedAt": "2026-12-02T09:50:20.450Z",
   "environment": {
     "transport": "http",
     "auth": "required",

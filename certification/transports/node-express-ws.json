@@ -2,9 +2,9 @@
   "adapterName": "node-express-ws",
   "framework": "express",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 70,
-  "passed": 70,
+  "fixtureVersion": 27,
+  "total": 73,
+  "passed": 73,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -359,6 +359,16 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-batch-over-16-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-patch-target-not-unique",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "discovery-descriptor-registers-backend",
       "level": 1,
       "status": "passed"
@@ -377,9 +387,14 @@
       "id": "rate-limited-answers-retry-after",
       "level": 1,
       "status": "passed"
+    },
+    {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:18:50.793Z",
+  "generatedAt": "2026-12-02T09:50:06.679Z",
   "environment": {
     "transport": "ws",
     "node": "v22.16.0"

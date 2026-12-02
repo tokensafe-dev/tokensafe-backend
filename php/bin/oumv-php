@@ -3835,6 +3835,9 @@ final class SessionRegistry
     /** @var array<string,array{0:int,1:int,2:int}> limit, windowStartMs, used */
     private static array $budgets = [];
 
+    /** §3: ids closed by oumv/disconnect -> the millisecond their token expires anyway. */
+    private static array $revoked = [];
+
     private string $secret;
     public int $ttl;
 
@@ -3901,10 +3904,32 @@ final class SessionRegistry
         return -1;
     }
 
+    /** Closes a session: a signed token cannot be un-signed, so it is revoked. */
+    public function revoke(string $id): bool
+    {
+        if ($id === '') {
+            return false;
+        }
+        $expiresAt = (int) floor(microtime(true) * 1000) + 86400 * 1000;
+        if (preg_match('/^sess-([0-9a-f]+)-([0-9a-f]+)-/', $id, $matches)) {
+            $expiresAt = (int) hexdec($matches[1]) + ((int) hexdec($matches[2])) * 1000;
+        }
+        self::$revoked[$id] = $expiresAt;
+        unset(self::$budgets[$id]);
+        return true;
+    }
+
     public function validate(string $id): bool
     {
         if ($id === '') {
             return true; // stateless callers are allowed by spec §3
+        }
+        if (isset(self::$revoked[$id])) {
+            $nowMs = (int) floor(microtime(true) * 1000);
+            if ($nowMs <= self::$revoked[$id]) {
+                return false;
+            }
+            unset(self::$revoked[$id]);
         }
         if (!preg_match('/^sess-([0-9a-f]+)-([0-9a-f]+)-([0-9a-f]{8})-([0-9a-f]{16})$/', $id, $matches)) {
             return false;
@@ -4137,7 +4162,8 @@ final class Adapter
             $method = trim($method);
 
             if ($method === 'oumv/disconnect') {
-                $result = ['closed' => false, 'sessionId' => oumv_str($params, 'sessionId')];
+                $sessionId = oumv_str($params, 'sessionId');
+                $result = ['closed' => $this->sessions->revoke($sessionId), 'sessionId' => $sessionId];
                 return $isNotification ? null : oumv_success_envelope($id, $result);
             }
 

@@ -52,6 +52,9 @@ type Case struct {
 	FollowUp *Case `json:"followUp,omitempty"`
 	// TTLSeconds is the lifetime a sessionCase requests from the handshake.
 	TTLSeconds int `json:"ttlSeconds,omitempty"`
+	// Disconnect marks a sessionCase that closes the session with oumv/disconnect
+	// and expects the next call to answer -32011 session_expired.
+	Disconnect bool `json:"disconnect,omitempty"`
 	// RateLimitRequests is the per-session budget a sessionCase requests (wire 1.8.0).
 	RateLimitRequests int `json:"rateLimitRequests,omitempty"`
 	// Requests is how many calls the limited session issues (default: limit + 1).
@@ -184,6 +187,8 @@ type Markers struct {
 	// Fixtures v22: a workspace symlink that resolves outside the root.
 	SymlinkFile    string
 	SymlinkOutside string
+	// Fixtures v27: an unparsed (.txt) file the uniqueness case creates itself.
+	DuplicateFile string
 }
 
 // CaseResult is the outcome of one case.
@@ -271,7 +276,10 @@ func Run(dispatcher Dispatcher, spec Spec, markers Markers, opts ...Option) Repo
 		// Earlier cases legitimately mutate the workspace, so the §4.1 token is
 		// captured just in time, right before the case that references it.
 		if referencesWorkspaceVersion(tc.Params) && wireAtLeast(negotiated, "1.6.0") {
-			markers.WorkspaceVersion = probeWorkspaceVersion(dispatcher)
+			if markers.DuplicateFile == "" {
+		markers.DuplicateFile = "__oumv_conformance_duplicate.txt"
+	}
+	markers.WorkspaceVersion = probeWorkspaceVersion(dispatcher)
 		}
 		result := CaseResult{ID: tc.ID, Level: tc.Level, Status: "passed"}
 
@@ -473,6 +481,39 @@ func Run(dispatcher Dispatcher, spec Spec, markers Markers, opts ...Option) Repo
 							result.Status, result.Error = "failed", errMsg
 						}
 						break
+					}
+				}
+			}
+			report.Cases = append(report.Cases, result)
+			continue
+		}
+		if tc.Disconnect {
+			handshake := dispatch(dispatcher, tc.ID+"-handshake", "oumv/handshake", map[string]interface{}{
+				"protocolVersion": spec.ProtocolVersion,
+			})
+			var granted struct {
+				SessionID string `json:"sessionId"`
+			}
+			if handshake == nil || handshake.Error != nil || handshake.Result == nil {
+				result.Status, result.Error = "failed", "handshake failed"
+			} else {
+				raw, _ := json.Marshal(handshake.Result)
+				_ = json.Unmarshal(raw, &granted)
+				if granted.SessionID == "" {
+					result.Status, result.Error = "failed", "handshake returned no sessionId"
+				} else {
+					closed := dispatch(dispatcher, tc.ID+"-disconnect", "oumv/disconnect", map[string]interface{}{
+						"sessionId": granted.SessionID,
+					})
+					if closed == nil || closed.Error != nil {
+						result.Status, result.Error = "failed", "oumv/disconnect failed"
+					} else {
+						params := markers.substitute(tc.Params)
+						params["sessionId"] = granted.SessionID
+						resp := dispatch(dispatcher, tc.ID, tc.Method, params)
+						if errMsg := check(tc, resp, markers); errMsg != "" {
+							result.Status, result.Error = "failed", errMsg
+						}
 					}
 				}
 			}
@@ -990,6 +1031,7 @@ func (m Markers) substitute(params map[string]interface{}) map[string]interface{
 		"${BOM_CRLF_VERSION}":     m.BomCrlfVersion,
 		"${SYMLINK_FILE}":         m.SymlinkFile,
 		"${SYMLINK_OUTSIDE}":      m.SymlinkOutside,
+		"${DUPLICATE_FILE}":       m.DuplicateFile,
 	}
 	var walk func(value interface{}) interface{}
 	walk = func(value interface{}) interface{} {

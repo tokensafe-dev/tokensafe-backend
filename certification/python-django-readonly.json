@@ -2,9 +2,9 @@
   "adapterName": "python-django",
   "framework": "django",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 45,
-  "passed": 45,
+  "fixtureVersion": 27,
+  "total": 46,
+  "passed": 46,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -252,9 +252,14 @@
       "id": "rate-limited-answers-retry-after",
       "level": 1,
       "status": "passed"
+    },
+    {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:20:15.505Z",
+  "generatedAt": "2026-12-02T09:51:19.547Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

@@ -2,9 +2,9 @@
   "adapterName": "node-stdio",
   "framework": "node",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 66,
-  "passed": 66,
+  "fixtureVersion": 27,
+  "total": 69,
+  "passed": 69,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -344,6 +344,16 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-batch-over-16-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-patch-target-not-unique",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "stdio-notification-gets-no-response",
       "level": 1,
       "status": "passed"
@@ -357,9 +367,14 @@
       "id": "rate-limited-answers-retry-after",
       "level": 1,
       "status": "passed"
+    },
+    {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:18:49.345Z",
+  "generatedAt": "2026-12-02T09:50:05.197Z",
   "environment": {
     "transport": "stdio",
     "node": "v22.16.0"

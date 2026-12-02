@@ -2,9 +2,9 @@
   "adapterName": "python-stdio",
   "framework": "python",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 64,
-  "passed": 64,
+  "fixtureVersion": 27,
+  "total": 67,
+  "passed": 67,
   "failed": 0,
   "skipped": 0,
   "familyCoverage": {
@@ -400,6 +400,18 @@
       "error": ""
     },
     {
+      "id": "apply-edit-batch-over-16-rejected",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "apply-edit-patch-target-not-unique",
+      "level": 2,
+      "status": "passed",
+      "error": ""
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed",
@@ -410,9 +422,15 @@
       "level": 1,
       "status": "passed",
       "error": ""
+    },
+    {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed",
+      "error": ""
     }
   ],
-  "generatedAt": "2026-12-02T09:18:41Z",
+  "generatedAt": "2026-12-02T09:49:57Z",
   "environment": {
     "transport": "stdio",
     "python": "3.13.5"
