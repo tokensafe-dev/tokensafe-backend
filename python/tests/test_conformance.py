@@ -245,7 +245,7 @@ async def test_read_only_conformance_certification(tmp_path, monkeypatch):
 
 def test_fixture_file_has_level_tagged_v6_shape():
     data = json.loads(FIXTURES.read_text(encoding="utf-8"))
-    assert data["fixtureVersion"] == 24
+    assert data["fixtureVersion"] == 25
     assert data["protocolVersion"] == "1.8.0"
     assert sorted(data["levelDefinitions"]) == ["1", "2", "3"]
     # Push cases belong to transport certificates; the native runners assert the
@@ -291,6 +291,7 @@ def test_fixture_file_has_level_tagged_v6_shape():
         "apply-edit-without-version-rejected",
         "create-existing-file-rejected",
         "create-new-file",
+        "idempotency-key-replays",
     ]
     guard = next(c for c in edit_cases if c["id"] == "apply-edit-without-version-rejected")
     assert guard["expectError"]["code"] == -32011

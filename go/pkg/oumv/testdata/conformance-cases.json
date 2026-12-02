@@ -284,6 +284,19 @@
       "requiresCapability": "mutate.occ"
     },
     {
+      "id": "idempotency-key-replays",
+      "level": 2,
+      "method": "oumv/applyEdit",
+      "params": {
+        "path": "${MISSING_FILE}",
+        "mode": "create",
+        "replacement": "${EDIT_CONTENT}",
+        "idempotencyKey": "conformance-replay"
+      },
+      "idempotencyReplay": true,
+      "requiresCapability": "mutate.occ"
+    },
+    {
       "id": "apply-edit-returns-real-occ-version",
       "level": 2,
       "method": "oumv/applyEdit",
@@ -528,6 +541,21 @@
       ],
       "expectValues": {
         "deleted": true
+      },
+      "requiresCapability": "mutate.occ"
+    },
+    {
+      "id": "rename-over-existing-rejected",
+      "level": 2,
+      "method": "oumv/applyEdit",
+      "params": {
+        "path": "${RENAME_SOURCE}",
+        "renameTo": "${FIXTURE_FILE}",
+        "expectedVersion": "${RENAME_VERSION}",
+        "mode": "rename"
+      },
+      "expectError": {
+        "code": -32001
       },
       "requiresCapability": "mutate.occ"
     },
@@ -1563,7 +1591,7 @@
       ]
     }
   ],
-  "fixtureVersion": 24,
+  "fixtureVersion": 25,
   "policyCases": [
     {
       "id": "policy-query-disabled-is-refused",
