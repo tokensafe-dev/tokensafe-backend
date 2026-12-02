@@ -92,7 +92,12 @@ public static class OumvDescriptorRegistry
             },
             ["startedAt"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
         };
-        if (!string.IsNullOrEmpty(options.AuthToken)) backend["sessionToken"] = options.AuthToken;
+        if (!string.IsNullOrEmpty(options.AuthToken))
+        {
+            backend["authToken"] = options.AuthToken;
+            // Legacy alias for one MINOR (§9.2, wire 1.11.0).
+            backend["sessionToken"] = options.AuthToken;
+        }
         registry["backend"] = backend;
         registry["workspaceRoot"] = canonical;
         registry["pid"] = Environment.ProcessId;

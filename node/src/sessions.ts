@@ -7,10 +7,19 @@ export const MAX_RATE_LIMIT_REQUESTS = 10000;
 
 interface SessionState {
   expiresAt: number;
+  /** Wire 1.11.0: sha256 of the auth token the handshake presented. */
+  binding?: string;
   /** 0 means unlimited (a registry that does not enforce a budget). */
   limit: number;
   windowStart: number;
   used: number;
+}
+
+/** SHA-256 of the configured auth token; the empty token maps to ''. */
+export function credentialFingerprint(token: string | null | undefined): string {
+  const value = String(token ?? '');
+  if (!value) return '';
+  return crypto.createHash('sha256').update(value, 'utf-8').digest('hex');
 }
 
 /** A live handshake session (spec §3). Absent ids mean stateless callers. */
@@ -48,7 +57,8 @@ export class SessionRegistry {
    */
   createGranted(
     ttlSeconds: number,
-    requestedLimit = 0
+    requestedLimit = 0,
+    binding = ''
   ): { id: string; ttlSeconds: number; limit: number; windowSeconds: number } {
     const granted = Math.min(Math.max(Math.floor(ttlSeconds), 1), 86400);
     const requested =
@@ -59,6 +69,7 @@ export class SessionRegistry {
     const id = `sess-${crypto.randomBytes(8).toString('hex')}`;
     this.sessions.set(id, {
       expiresAt: Date.now() + granted * 1000,
+      binding,
       limit,
       windowStart: Date.now(),
       used: 0,
@@ -71,10 +82,11 @@ export class SessionRegistry {
    * milliseconds when the window is exhausted, `null` when the call may proceed.
    * Unknown or absent ids have no budget to track.
    */
-  consume(id?: string | null): number | null {
+  consume(id?: string | null, binding = ''): number | null {
     if (!id) return null;
     const state = this.sessions.get(id);
     if (!state || state.limit <= 0) return null;
+    if ((state.binding ?? '') !== binding) return null;
     const now = Date.now();
     if (now > state.expiresAt) return null;
     if (now - state.windowStart >= DEFAULT_RATE_WINDOW_SECONDS * 1000) {
@@ -89,10 +101,15 @@ export class SessionRegistry {
   }
 
   /** Unknown or expired ids are invalid; expiry is enforced on read. */
-  validate(id?: string | null): boolean {
+  validate(id?: string | null, binding = ''): boolean {
     if (!id) return true;
     const state = this.sessions.get(id);
     if (state === undefined) return false;
+    // Wire 1.11.0: a session replayed with a different credential is dead.
+    if ((state.binding ?? '') !== binding) {
+      this.sessions.delete(id);
+      return false;
+    }
     if (Date.now() > state.expiresAt) {
       this.sessions.delete(id);
       return false;

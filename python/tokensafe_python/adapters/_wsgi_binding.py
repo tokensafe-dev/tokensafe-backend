@@ -36,7 +36,7 @@ def expected_auth_token() -> str:
 
 
 def credential_from_environ(environ: Dict[str, Any]) -> str:
-    provided = (environ.get("HTTP_X_OUMV_SESSION_TOKEN") or "").strip()
+    provided = (environ.get("HTTP_X_OUMV_AUTH_TOKEN") or environ.get("HTTP_X_OUMV_SESSION_TOKEN") or "").strip()
     authorization = environ.get("HTTP_AUTHORIZATION") or ""
     if authorization.lower().startswith("bearer "):
         provided = authorization[7:].strip() or provided
@@ -107,7 +107,7 @@ class WSGIBinding:
             "status": "ok",
             "runtime": "tokensafe-python",
             "framework": self.runtime.framework,
-            "protocolVersion": "1.10.0",
+            "protocolVersion": "1.11.0",
             "transports": ["http"],
         }
 

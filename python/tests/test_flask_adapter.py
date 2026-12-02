@@ -24,17 +24,27 @@ def _app(tmp_path, **kwargs):
 
 
 def _rpc(app, method, params=None):
+    body = dict(params or {})
+    # Wire 1.11.0: a metered runtime requires a handshake session on every call.
+    if method not in ("oumv/handshake", "oumv/disconnect") and "sessionId" not in body:
+        handshake = app.test_client().post(
+            "/__oumv/rpc",
+            json={"jsonrpc": "2.0", "id": 0, "method": "oumv/handshake", "params": {}},
+        ).get_json()
+        session_id = (handshake.get("result") or {}).get("sessionId")
+        if session_id:
+            body["sessionId"] = session_id
     response = app.test_client().post(
         "/__oumv/rpc",
-        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": body},
     )
     return response.get_json()
 
 
 def test_handshake_serves_wire_1_8_and_discovers_routes(tmp_path):
     app = _app(tmp_path)
-    handshake = _rpc(app, "oumv/handshake", {"protocolVersion": "1.10.0"})["result"]
-    assert handshake["protocolVersion"] == "1.10.0"
+    handshake = _rpc(app, "oumv/handshake", {"protocolVersion": "1.11.0"})["result"]
+    assert handshake["protocolVersion"] == "1.11.0"
     assert handshake["profile"] == "backend"
     assert handshake["runtimeInfo"]["framework"] == "flask"
     assert handshake["rateLimit"]["requests"] == 600

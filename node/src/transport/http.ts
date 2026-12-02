@@ -53,10 +53,12 @@ export function guardOrigin(policy: OriginPolicy, req: IncomingMessage, res: Ser
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1', 'localhost']);
 
-/** True when the request carries the expected `X-OUMV-Session-Token`/Bearer token. */
+/** True when the request carries the expected auth token (`X-OUMV-Auth-Token`,
+ * the legacy `X-OUMV-Session-Token`, or Bearer). */
 export function isAuthorized(req: IncomingMessage, token: string, requireAuth: boolean): boolean {
   const provided = String(
-    req.headers['x-oumv-session-token'] ??
+    req.headers['x-oumv-auth-token'] ??
+      req.headers['x-oumv-session-token'] ??
       (typeof req.headers.authorization === 'string' && req.headers.authorization.toLowerCase().startsWith('bearer ')
         ? req.headers.authorization.slice(7).trim()
         : '') ??

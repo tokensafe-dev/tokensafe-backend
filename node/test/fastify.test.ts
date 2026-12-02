@@ -65,10 +65,17 @@ describe('Fastify adapter', () => {
   });
 
   it('exposes only application routes in the L1 surface', async () => {
+    // Wire 1.11.0: a metered runtime requires the handshake session on every call.
+    const sessionResponse = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'session', method: 'oumv/handshake', params: { protocolVersion: '1.11.0' } }),
+    });
+    const sessionId = ((await sessionResponse.json()) as any).result.sessionId;
     const response = await fetch(rpcUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'oumv/observe', params: { level: 'L1' } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'oumv/observe', params: { level: 'L1', sessionId } }),
     });
     const endpoints = ((await response.json()) as any).result.data.endpoints;
     const paths = endpoints.map((endpoint: any) => `${endpoint.method} ${endpoint.path}`).sort();
@@ -115,10 +122,11 @@ describe('Fastify adapter', () => {
       await new Promise((resolve) => setTimeout(resolve, 150));
       expect(messages[0].result.profile).toBe('backend');
       expect(messages[0].result.sessionId).toMatch(/^sess-/);
+      const sessionId = messages[0].result.sessionId;
 
       // A notification frame gets no reply: the next message belongs to id=2.
-      socket.send(JSON.stringify({ jsonrpc: '2.0', method: 'oumv/observe', params: { level: 'L0' } }));
-      socket.send(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'oumv/observe', params: { level: 'L0' } }));
+      socket.send(JSON.stringify({ jsonrpc: '2.0', method: 'oumv/observe', params: { level: 'L0', sessionId } }));
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'oumv/observe', params: { level: 'L0', sessionId } }));
       await new Promise((resolve) => setTimeout(resolve, 150));
       const reply = messages.find((message) => message.id === 2);
       expect(reply.result.level).toBe('L0');

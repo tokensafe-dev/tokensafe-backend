@@ -199,12 +199,19 @@ class OrderApiOracle:
             async def tc12():
                 if is_tokensafe:
                     # In TokenSafe: test UARP in-memory simulation / dry-run
+                    # Wire 1.11.0: a metered runtime requires the handshake session.
+                    handshake = await client.post(
+                        "/__oumv/rpc",
+                        json={"jsonrpc": "2.0", "id": 0, "method": "oumv/handshake", "params": {}},
+                    )
+                    session_id = handshake.json()["result"]["sessionId"]
                     rpc_payload = {
                         "jsonrpc": "2.0",
                         "id": 12,
                         "method": "oumv/verify",
                         "params": {
                             "target": "POST /api/orders",
+                            "sessionId": session_id,
                             "payload": {
                                 "idempotency_key": "dryrun_sim_key",
                                 "customer_id": "cust_sim",

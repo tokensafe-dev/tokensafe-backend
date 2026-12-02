@@ -34,13 +34,16 @@ describe('read-only deployment (spec §8.5)', () => {
   });
 
   it('keeps the read surface registered', async () => {
-    const dispatcher = new Dispatcher(createReadOnlyRuntime({ workspaceDir: process.cwd() }));
+    const runtime = createReadOnlyRuntime({ workspaceDir: process.cwd() });
+    const dispatcher = new Dispatcher(runtime);
+    // Wire 1.11.0: a metered runtime requires the handshake session on every call.
+    const sessionId = String((runtime.handshake({}) as any).sessionId);
 
     const observe = await dispatcher.dispatch({
       jsonrpc: '2.0',
       id: 1,
       method: 'oumv/observe',
-      params: { level: 'L0' },
+      params: { level: 'L0', sessionId },
     });
     expect(observe.error).toBeUndefined();
 
@@ -50,7 +53,7 @@ describe('read-only deployment (spec §8.5)', () => {
       jsonrpc: '2.0',
       id: 2,
       method: 'oumv/getSource',
-      params: { path: 'definitely-not-here.js' },
+      params: { path: 'definitely-not-here.js', sessionId },
     });
     expect(source.error?.code).toBe(-32009);
   });
@@ -77,7 +80,12 @@ describe('read-only deployment (spec §8.5)', () => {
       jsonrpc: '2.0',
       id: 1,
       method: 'oumv/applyEdit',
-      params: { path: 'missing.js', replacement: 'x = 1', expectedVersion: 'sha256:' + '0'.repeat(64) },
+      params: {
+        path: 'missing.js',
+        replacement: 'x = 1',
+        expectedVersion: 'sha256:' + '0'.repeat(64),
+        sessionId: handshake.sessionId,
+      },
     });
     expect(response.error?.code).toBe(-32009);
   });

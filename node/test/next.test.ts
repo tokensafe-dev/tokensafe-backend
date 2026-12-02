@@ -116,23 +116,31 @@ describe('Next.js App Router adapter', () => {
         descriptor: false,
         sandbox: CERT_SANDBOX,
       });
-      return handlers
-        .POST(
+      return (async () => {
+        // Wire 1.11.0: a metered runtime requires the handshake session on every call.
+        const handshake = await handlers.POST(
           new Request('http://127.0.0.1/__oumv/rpc', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-OUMV-Session-Token': CERT_TOKEN },
-            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'oumv/observe', params: { level: 'L1' } }),
+            body: JSON.stringify({ jsonrpc: '2.0', id: 'session', method: 'oumv/handshake', params: { protocolVersion: '1.11.0' } }),
           })
-        )
-        .then(async (response) => {
-          expect(response.status).toBe(200);
-          const payload: any = await response.json();
-          const endpoints = payload.result.data.endpoints.map((entry: any) => `${entry.method} ${entry.path}`);
-          expect(endpoints).toContain('GET /api/orders');
-          expect(endpoints).toContain('POST /api/orders');
-          expect(endpoints).toContain('GET /pricing');
-          await handlers.dispose();
-        });
+        );
+        const sessionId = ((await handshake.json()) as any).result.sessionId;
+        const response = await handlers.POST(
+          new Request('http://127.0.0.1/__oumv/rpc', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-OUMV-Session-Token': CERT_TOKEN },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'oumv/observe', params: { level: 'L1', sessionId } }),
+          })
+        );
+        expect(response.status).toBe(200);
+        const payload: any = await response.json();
+        const endpoints = payload.result.data.endpoints.map((entry: any) => `${entry.method} ${entry.path}`);
+        expect(endpoints).toContain('GET /api/orders');
+        expect(endpoints).toContain('POST /api/orders');
+        expect(endpoints).toContain('GET /pricing');
+        await handlers.dispose();
+      })();
     } finally {
       workspace.cleanup();
     }

@@ -26,6 +26,9 @@ func ClampSessionTTL(seconds int) int {
 
 type session struct {
 	expiresAt time.Time
+	// §3 (wire 1.11.0): SHA-256 of the auth token the handshake presented. A later
+	// call that presents a different credential is rejected as session_expired.
+	binding string
 	// §3.2 (wire 1.8.0): per-session request budget. limit == 0 means unlimited.
 	limit       int
 	windowStart time.Time
@@ -88,6 +91,12 @@ func (r *SessionRegistry) CreateWithTTL(seconds int) (string, int) {
 // nothing (<= 0) grants the registry default. It reports the granted limit and
 // window in seconds.
 func (r *SessionRegistry) CreateGranted(ttl time.Duration, requestedLimit int) (string, int, int) {
+	return r.CreateGrantedBound(ttl, requestedLimit, "")
+}
+
+// CreateGrantedBound issues a session bound to the credential fingerprint presented
+// at handshake (wire 1.11.0).
+func (r *SessionRegistry) CreateGrantedBound(ttl time.Duration, requestedLimit int, binding string) (string, int, int) {
 	limit := DefaultRateLimit
 	if requestedLimit > 0 && requestedLimit < limit {
 		limit = requestedLimit
@@ -95,7 +104,7 @@ func (r *SessionRegistry) CreateGranted(ttl time.Duration, requestedLimit int) (
 	if limit > MaxRateLimitRequests {
 		limit = MaxRateLimitRequests
 	}
-	id := r.createWith(ttl, limit)
+	id := r.createWithBound(ttl, limit, binding)
 	return id, limit, DefaultRateWindowSeconds
 }
 
@@ -104,13 +113,20 @@ func (r *SessionRegistry) CreateGranted(ttl time.Duration, requestedLimit int) (
 // the caller must answer -32012 without dispatching the method. An empty or unknown
 // id is allowed — stateless callers have no budget to track.
 func (r *SessionRegistry) Consume(id string) (int, bool) {
+	return r.consumeBound(id, "")
+}
+
+// ConsumeBound charges the budget only to a session issued to the same credential
+// (wire 1.11.0); a mismatched binding has no budget to charge here because
+// ValidateBound already rejected it.
+func (r *SessionRegistry) consumeBound(id string, binding string) (int, bool) {
 	if r == nil || id == "" {
 		return 0, true
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, ok := r.sessions[id]
-	if !ok || r.now().After(s.expiresAt) {
+	if !ok || s.binding != binding || r.now().After(s.expiresAt) {
 		return 0, true
 	}
 	if s.limit <= 0 {
@@ -140,6 +156,10 @@ func (r *SessionRegistry) create(ttl time.Duration) (string, int) {
 }
 
 func (r *SessionRegistry) createWith(ttl time.Duration, limit int) string {
+	return r.createWithBound(ttl, limit, "")
+}
+
+func (r *SessionRegistry) createWithBound(ttl time.Duration, limit int, binding string) string {
 	buf := make([]byte, 8)
 	if _, err := rand.Read(buf); err != nil {
 		// crypto/rand failure is not a reason to break the handshake; fall back to
@@ -149,13 +169,19 @@ func (r *SessionRegistry) createWith(ttl time.Duration, limit int) string {
 	id := "sess-" + hex.EncodeToString(buf)
 
 	r.mu.Lock()
-	r.sessions[id] = session{expiresAt: r.now().Add(ttl), limit: limit, windowStart: r.now()}
+	r.sessions[id] = session{expiresAt: r.now().Add(ttl), binding: binding, limit: limit, windowStart: r.now()}
 	r.mu.Unlock()
 	return id
 }
 
 // Validate reports whether id is a live session. An empty id is accepted (stateless).
 func (r *SessionRegistry) Validate(id string) bool {
+	return r.ValidateBound(id, "")
+}
+
+// ValidateBound also compares the credential fingerprint the session was issued to
+// (wire 1.11.0): a session replayed with a different token is as dead as an unknown id.
+func (r *SessionRegistry) ValidateBound(id string, binding string) bool {
 	if id == "" {
 		return true
 	}
@@ -166,6 +192,10 @@ func (r *SessionRegistry) Validate(id string) bool {
 	defer r.mu.Unlock()
 	s, ok := r.sessions[id]
 	if !ok {
+		return false
+	}
+	if s.binding != binding {
+		delete(r.sessions, id)
 		return false
 	}
 	if r.now().After(s.expiresAt) {

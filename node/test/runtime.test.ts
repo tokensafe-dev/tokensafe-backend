@@ -551,6 +551,7 @@ describe('OumvRuntime core', () => {
       fs.writeFileSync(path.join(workspace.dir, relative), content);
 
       const { Dispatcher } = await import('../src/transport/dispatcher.js');
+      const sessionId = String((runtime.handshake({}) as any).sessionId);
       const response = await new Dispatcher(runtime).dispatch({
         jsonrpc: '2.0',
         id: 7,
@@ -558,6 +559,7 @@ describe('OumvRuntime core', () => {
         params: {
           edits: [{ path: relative, mode: 'replace', replacement: 'export const value = 2;\n', expectedVersion: sha(content) }],
           verify: { target: 'GET /health' },
+          sessionId,
         },
       });
 
@@ -622,15 +624,15 @@ describe('OumvRuntime core', () => {
       expect(error.data.suggestedWindow).toEqual({ startLine: 1, endLine: 4 });
     });
 
-    it('advertises mutate.inlineVerify on 1.10.0 and still refuses 1.11.0', () => {
+    it('advertises mutate.inlineVerify on 1.11.0 and still refuses 1.12.0', () => {
       const runtime = new OumvRuntime({ workspaceDir: process.cwd() });
-      const handshake: any = runtime.handshake({ protocolVersion: '1.10.0' });
-      expect(handshake.protocolVersion).toBe('1.10.0');
+      const handshake: any = runtime.handshake({ protocolVersion: '1.11.0' });
+      expect(handshake.protocolVersion).toBe('1.11.0');
       expect(handshake.runtimeInfo.workspaceRoot).toBeTruthy();
       expect(handshake.capabilities.mutate.inlineVerify).toBe(true);
       expect(handshake.capabilities.sessions.rateLimit).toBe(true);
       expect(handshake.rateLimit).toEqual({ requests: 600, windowSeconds: 60 });
-      expect(() => runtime.handshake({ protocolVersion: '1.11.0' })).toThrowError(/UNSUPPORTED_CAPABILITY/);
+      expect(() => runtime.handshake({ protocolVersion: '1.12.0' })).toThrowError(/UNSUPPORTED_CAPABILITY/);
     });
 
     it('refuses the fourth request in a session that asked for a budget of three', async () => {

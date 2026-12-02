@@ -68,11 +68,20 @@ func TestDispatcherHandshake(t *testing.T) {
 func TestDispatcherObserveL0(t *testing.T) {
 	d := setupTestDispatcher()
 
+	hsResp := d.Handle(context.Background(), []byte(`{"jsonrpc":"2.0","id":"hs","method":"oumv/handshake"}`))
+	if hsResp.Error != nil {
+		t.Fatalf("handshake failed: %v", hsResp.Error)
+	}
+	hs, ok := hsResp.Result.(*protocol.OumvHandshakeResult)
+	if !ok {
+		t.Fatalf("expected *OumvHandshakeResult, got %T", hsResp.Result)
+	}
+
 	req := protocol.OumvRequest{
 		JSONRPC: "2.0",
 		ID:      "obs-1",
 		Method:  protocol.MethodObserve,
-		Params:  json.RawMessage(`{"level":"L0"}`),
+		Params:  json.RawMessage(`{"level":"L0","sessionId":"` + hs.SessionID + `"}`),
 	}
 	reqBytes, _ := json.Marshal(req)
 
@@ -121,7 +130,7 @@ func TestHTTPHandler(t *testing.T) {
 func TestStdioServer(t *testing.T) {
 	d := setupTestDispatcher()
 
-	in := bytes.NewBufferString("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"oumv/observe\",\"params\":{\"level\":\"L0\"}}\n")
+	in := bytes.NewBufferString("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"oumv/handshake\",\"params\":{}}\n")
 	out := &bytes.Buffer{}
 
 	server := transport.NewStdioServer(d, in, out)

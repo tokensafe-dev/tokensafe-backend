@@ -34,7 +34,14 @@ def _client(read_only: bool = True) -> TestClient:
 
 
 def _rpc(client: TestClient, method: str, params: dict) -> dict:
-    response = client.post("/__oumv/rpc", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+    body = dict(params)
+    # Wire 1.11.0: a metered runtime requires a handshake session on every call.
+    if method not in ("oumv/handshake", "oumv/disconnect") and "sessionId" not in body:
+        handshake = client.post("/__oumv/rpc", json={"jsonrpc": "2.0", "id": 0, "method": "oumv/handshake", "params": {}})
+        session_id = (handshake.json().get("result") or {}).get("sessionId")
+        if session_id:
+            body["sessionId"] = session_id
+    response = client.post("/__oumv/rpc", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": body})
     return response.json()
 
 

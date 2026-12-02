@@ -50,7 +50,17 @@ def test_configured_token_is_required_and_fail_closed(client, monkeypatch):
     wrong_scheme = _rpc(client, {"Authorization": "Basic b3Vtdi1ub3QtdGhlLXNjaGVtZQ=="})
     assert wrong_scheme.status_code == 401
 
-    accepted = _rpc(client, {"X-OUMV-Session-Token": TOKEN})
+    session = client.post(
+        "/__oumv/rpc",
+        json={"jsonrpc": "2.0", "id": 0, "method": "oumv/handshake", "params": {}},
+        headers={"X-OUMV-Session-Token": TOKEN},
+    )
+    session_id = session.json()["result"]["sessionId"]
+    accepted = client.post(
+        "/__oumv/rpc",
+        json={"jsonrpc": "2.0", "id": 1, "method": "oumv/observe", "params": {"level": "L0", "sessionId": session_id}},
+        headers={"X-OUMV-Session-Token": TOKEN},
+    )
     assert accepted.status_code == 200
     assert accepted.json()["result"]["level"] == "L0"
 
@@ -73,4 +83,4 @@ def test_websocket_refuses_an_unauthenticated_upgrade(client, monkeypatch):
     with client.websocket_connect("/__oumv/rpc", headers={"X-OUMV-Session-Token": TOKEN}) as socket:
         socket.send_json({"jsonrpc": "2.0", "id": 1, "method": "oumv/handshake", "params": {}})
         reply = socket.receive_json()
-        assert reply["result"]["protocolVersion"] == "1.10.0"
+        assert reply["result"]["protocolVersion"] == "1.11.0"

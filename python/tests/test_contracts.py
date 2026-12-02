@@ -63,9 +63,14 @@ async def test_l2_exposes_declared_operation_contract():
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        handshake = await client.post(
+            "/__oumv/rpc",
+            json={"jsonrpc": "2.0", "id": 0, "method": "oumv/handshake", "params": {}},
+        )
+        session_id = handshake.json()["result"]["sessionId"]
         resp = await client.post(
             "/__oumv/rpc",
-            json={"jsonrpc": "2.0", "id": 1, "method": "oumv/observe", "params": {"level": "L2", "target": "orders.cancel"}},
+            json={"jsonrpc": "2.0", "id": 1, "method": "oumv/observe", "params": {"level": "L2", "target": "orders.cancel", "sessionId": session_id}},
         )
     result = resp.json()["result"]
     assert result["data"]["operation"]["id"] == "orders.cancel"
@@ -76,7 +81,7 @@ async def test_l2_exposes_declared_operation_contract():
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         resp = await client.post(
             "/__oumv/rpc",
-            json={"jsonrpc": "2.0", "id": 2, "method": "oumv/observe", "params": {"level": "L2"}},
+            json={"jsonrpc": "2.0", "id": 2, "method": "oumv/observe", "params": {"level": "L2", "sessionId": session_id}},
         )
     assert resp.json()["error"]["code"] == -32602
 
@@ -88,9 +93,14 @@ async def test_operation_contract_appears_in_causality_graph():
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        handshake = await client.post(
+            "/__oumv/rpc",
+            json={"jsonrpc": "2.0", "id": 0, "method": "oumv/handshake", "params": {}},
+        )
+        session_id = handshake.json()["result"]["sessionId"]
         resp = await client.post(
             "/__oumv/rpc",
-            json={"jsonrpc": "2.0", "id": 1, "method": "causality.query", "params": {"model": "orders.cancel"}},
+            json={"jsonrpc": "2.0", "id": 1, "method": "causality.query", "params": {"model": "orders.cancel", "sessionId": session_id}},
         )
     result = resp.json()["result"]
     assert any(node["id"] == "operation:orders.cancel" for node in result["nodes"])

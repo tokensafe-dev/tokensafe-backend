@@ -36,6 +36,38 @@ func rpcPost(body []byte) *http.Request {
 	return req
 }
 
+// handshakeThroughApp issues a session over the mounted binding (wire 1.11.0:
+// a metered runtime refuses calls without one).
+func handshakeThroughApp(t *testing.T, app http.Handler) string {
+	t.Helper()
+	body, _ := json.Marshal(protocol.NewRequest(900, protocol.MethodHandshake, protocol.OumvHandshakeParams{ProtocolVersion: "1.11.0"}))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, rpcPost(body))
+	var resp protocol.OumvResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	raw, _ := json.Marshal(resp.Result)
+	var granted struct {
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(raw, &granted)
+	if granted.SessionID == "" {
+		t.Fatalf("handshake did not issue a sessionId: %s", rec.Body.String())
+	}
+	return granted.SessionID
+}
+
+// withSession renders typed params as a map carrying the suite's sessionId.
+func withSession(t *testing.T, params interface{}, session string) map[string]interface{} {
+	t.Helper()
+	raw, _ := json.Marshal(params)
+	merged := map[string]interface{}{}
+	_ = json.Unmarshal(raw, &merged)
+	if _, exists := merged["sessionId"]; !exists {
+		merged["sessionId"] = session
+	}
+	return merged
+}
+
 func TestDisabledOUMVReturns404AndKeepsMainAppFunctional(t *testing.T) {
 	cleanEnv(t)
 	// Force production environment where OUMV is disabled by default
@@ -209,8 +241,24 @@ func TestReadOnlyProfileHasNoWritingMethods(t *testing.T) {
 		return &resp
 	}
 
+	handshake := call(0, protocol.MethodHandshake, protocol.OumvHandshakeParams{ProtocolVersion: "1.11.0"})
+	if handshake.Error != nil {
+		t.Fatalf("handshake failed: %+v", handshake.Error)
+	}
+	rawHandshake, _ := json.Marshal(handshake.Result)
+	var granted struct {
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(rawHandshake, &granted)
+	if granted.SessionID == "" {
+		t.Fatal("handshake must issue a sessionId")
+	}
+	callWithSession := func(id int, method string, params interface{}) *protocol.OumvResponse {
+		return call(id, method, withSession(t, params, granted.SessionID))
+	}
+
 	// The handshake says what the registry is: readOnly, no mutate, no verify.
-	handshake := call(1, protocol.MethodHandshake, protocol.OumvHandshakeParams{ProtocolVersion: "1.6.0"})
+	handshake = call(1, protocol.MethodHandshake, protocol.OumvHandshakeParams{ProtocolVersion: "1.6.0"})
 	if handshake.Error != nil {
 		t.Fatalf("handshake failed: %+v", handshake.Error)
 	}
@@ -228,10 +276,10 @@ func TestReadOnlyProfileHasNoWritingMethods(t *testing.T) {
 
 	// Reads stay registered: observe answers, and getSource is registered (a missing
 	// file is RESOURCE_NOT_FOUND, which only a registered method can answer).
-	if resp := call(2, protocol.MethodObserve, protocol.ObserveParams{Level: "L0"}); resp.Error != nil {
+	if resp := callWithSession(2, protocol.MethodObserve, protocol.ObserveParams{Level: "L0"}); resp.Error != nil {
 		t.Fatalf("observe must stay registered in read-only mode, got %+v", resp.Error)
 	}
-	src := call(3, protocol.MethodGetSource, protocol.GetSourceParams{Path: "definitely-not-here.go"})
+	src := callWithSession(3, protocol.MethodGetSource, protocol.GetSourceParams{Path: "definitely-not-here.go"})
 	if src.Error == nil || src.Error.Code == protocol.ErrMethodNotFound {
 		t.Fatalf("getSource must stay registered in read-only mode, got %+v", src.Error)
 	}
@@ -246,7 +294,7 @@ func TestReadOnlyProfileHasNoWritingMethods(t *testing.T) {
 		{protocol.MethodVerify, protocol.VerifyParams{Target: "GET /"}},
 		{protocol.MethodBuild, protocol.BuildParams{Command: "echo ok"}},
 	} {
-		if resp := call(4, tc.method, tc.params); resp.Error == nil || resp.Error.Code != protocol.ErrMethodNotFound {
+		if resp := callWithSession(4, tc.method, tc.params); resp.Error == nil || resp.Error.Code != protocol.ErrMethodNotFound {
 			t.Fatalf("%s must answer -32601 in read-only mode, got %+v", tc.method, resp.Error)
 		}
 	}
@@ -275,9 +323,10 @@ func TestSecurityBoundaryAndSensitivePathProtection(t *testing.T) {
 	})
 
 	// 1. Path traversal attempt (../../etc/passwd)
-	traversalBody, _ := json.Marshal(protocol.NewRequest(1, protocol.MethodGetSource, protocol.GetSourceParams{
+	session := handshakeThroughApp(t, app)
+	traversalBody, _ := json.Marshal(protocol.NewRequest(1, protocol.MethodGetSource, withSession(t, protocol.GetSourceParams{
 		Path: "../../etc/passwd",
-	}))
+	}, session)))
 	reqTrav := rpcPost(traversalBody)
 	recTrav := httptest.NewRecorder()
 	app.ServeHTTP(recTrav, reqTrav)
@@ -289,9 +338,9 @@ func TestSecurityBoundaryAndSensitivePathProtection(t *testing.T) {
 	}
 
 	// 2. Sensitive credential file (.env) access attempt
-	envBody, _ := json.Marshal(protocol.NewRequest(2, protocol.MethodGetSource, protocol.GetSourceParams{
+	envBody, _ := json.Marshal(protocol.NewRequest(2, protocol.MethodGetSource, withSession(t, protocol.GetSourceParams{
 		Path: ".env",
-	}))
+	}, session)))
 	reqEnv := rpcPost(envBody)
 	recEnv := httptest.NewRecorder()
 	app.ServeHTTP(recEnv, reqEnv)

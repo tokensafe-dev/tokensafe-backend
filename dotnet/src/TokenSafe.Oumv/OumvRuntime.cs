@@ -11,7 +11,7 @@ namespace TokenSafe.Oumv;
 /// </summary>
 public sealed class OumvRuntime
 {
-    public const string ProtocolVersion = "1.10.0";
+    public const string ProtocolVersion = "1.11.0";
 
     private readonly OumvOptions _options;
     private readonly SourceEditor _editor;
@@ -182,14 +182,21 @@ public sealed class OumvRuntime
             if (method != "oumv/handshake" && method != "oumv/disconnect")
             {
                 var sessionId = OumvJson.Str(paramsNode["sessionId"]);
-                if (!Sessions.Validate(sessionId))
+                var binding = OumvSessions.Fingerprint(_options.AuthToken);
+                // Wire 1.11.0: a runtime that meters calls requires a session; a
+                // stateless caller cannot be budgeted or deduplicated.
+                if (string.IsNullOrEmpty(sessionId))
+                    throw OumvException.Validation(
+                            "VALIDATION_FAILED: sessionId is required by a runtime that meters calls — run oumv/handshake first",
+                            new Dictionary<string, object?> { ["reason"] = "session_required" });
+                if (!Sessions.Validate(sessionId, binding))
                     throw OumvException.Validation(
                             "VALIDATION_FAILED: unknown or expired sessionId — re-run oumv/handshake",
                             new Dictionary<string, object?> { ["reason"] = "session_expired", ["sessionId"] = sessionId });
                 // §3.2 (wire 1.8.0): the budget is charged after session validation (an
                 // expired session is -32011, never -32012) and before dispatch, so a
                 // refused call never takes effect.
-                var retryAfterMs = Sessions.Consume(sessionId);
+                var retryAfterMs = Sessions.Consume(sessionId, binding);
                 if (retryAfterMs is not null)
                     throw new OumvException(
                         OumvErrorCode.RateLimited,
@@ -289,7 +296,7 @@ public sealed class OumvRuntime
         {
             var parts = requestedVersion.Split('.');
             if (parts.Length < 2 || !int.TryParse(parts[0], out var major) || !int.TryParse(parts[1], out var minor) ||
-                major != 1 || minor > 10)
+                major != 1 || minor > 11)
                 throw OumvException.Unsupported(
                     $"UNSUPPORTED_CAPABILITY: protocol version {requestedVersion} (this runtime serves {ProtocolVersion})",
                     new Dictionary<string, object?> { ["reason"] = "unsupported_version" });
@@ -300,7 +307,7 @@ public sealed class OumvRuntime
         // Wire 1.8.0: the client may ask for a stricter per-session budget; the
         // granted value is what it may rely on.
         var requestedLimit = OumvJson.Int(parameters["rateLimitRequests"]);
-        var session = Sessions.Create(ttl, requestedLimit);
+        var session = Sessions.Create(ttl, requestedLimit, OumvSessions.Fingerprint(_options.AuthToken));
 
         return OumvJson.Obj(
             ("protocolVersion", ProtocolVersion),

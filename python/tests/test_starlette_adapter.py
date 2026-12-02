@@ -49,9 +49,19 @@ def _app() -> Starlette:
 
 
 def _rpc(client: TestClient, method: str, params: dict | None = None, request_id: int = 1) -> dict:
+    body = dict(params or {})
+    # Wire 1.11.0: a metered runtime requires a handshake session on every call.
+    if method not in ("oumv/handshake", "oumv/disconnect") and "sessionId" not in body:
+        handshake = client.post(
+            "/__oumv/rpc",
+            json={"jsonrpc": "2.0", "id": 0, "method": "oumv/handshake", "params": {}},
+        )
+        session_id = (handshake.json().get("result") or {}).get("sessionId")
+        if session_id:
+            body["sessionId"] = session_id
     response = client.post(
         "/__oumv/rpc",
-        json={"jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}},
+        json={"jsonrpc": "2.0", "id": request_id, "method": method, "params": body},
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -194,6 +204,21 @@ def test_auth_token_is_required_when_configured(monkeypatch):
         "/__oumv/rpc",
         headers={"X-OUMV-Session-Token": "starlette-secret"},
         json={"jsonrpc": "2.0", "id": 2, "method": "oumv/observe", "params": {"level": "L0"}},
+    )
+    assert authorized.status_code == 200
+    assert authorized.json()["error"]["code"] == -32011
+
+    # A session issued under the configured token satisfies the metered rule.
+    session_response = client.post(
+        "/__oumv/rpc",
+        headers={"X-OUMV-Session-Token": "starlette-secret"},
+        json={"jsonrpc": "2.0", "id": 3, "method": "oumv/handshake", "params": {}},
+    )
+    session_id = session_response.json()["result"]["sessionId"]
+    authorized = client.post(
+        "/__oumv/rpc",
+        headers={"X-OUMV-Session-Token": "starlette-secret"},
+        json={"jsonrpc": "2.0", "id": 4, "method": "oumv/observe", "params": {"level": "L0", "sessionId": session_id}},
     )
     assert authorized.status_code == 200
     assert authorized.json()["result"]["level"] == "L0"

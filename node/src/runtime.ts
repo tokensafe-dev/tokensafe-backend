@@ -18,11 +18,11 @@ import {
 } from './errors.js';
 import { resolveWorkspacePath, splitSourceTarget } from './paths.js';
 import { buildCommandAllowed } from './env.js';
-import { SessionRegistry } from './sessions.js';
+import { SessionRegistry, credentialFingerprint } from './sessions.js';
 import { CancellationRegistry, requestCancelled } from './cancellation.js';
 import type { BrowserBridge, BrowserSnapshot } from './browser/types.js';
 
-export const PROTOCOL_VERSION = '1.10.0';
+export const PROTOCOL_VERSION = '1.11.0';
 
 /**
  * Writes through a same-directory temp file + rename: a concurrent reader sees
@@ -288,7 +288,7 @@ export class OumvRuntime {
 
   constructor(options: OumvRuntimeOptions = {}) {
     this.name = options.name || 'tokensafe-node';
-    this.version = options.version || '0.17.4';
+    this.version = options.version || '0.17.5';
     // Canonical root: `resolveWorkspacePath` realpaths the target, so a symlinked
     // root (macOS /var → /private/var) would otherwise leak `../../..` into every
     // reported `path`/`backupPath`.
@@ -448,7 +448,7 @@ export class OumvRuntime {
       const [majorRaw, minorRaw] = requestedVersion.split('.');
       const major = Number(majorRaw);
       const minor = Number(minorRaw);
-      if (!Number.isInteger(major) || !Number.isInteger(minor) || major !== 1 || minor > 10) {
+      if (!Number.isInteger(major) || !Number.isInteger(minor) || major !== 1 || minor > 11) {
         throw unsupported(
           `UNSUPPORTED_CAPABILITY: protocol version ${requestedVersion} (this runtime serves ${PROTOCOL_VERSION})`,
         );
@@ -506,7 +506,7 @@ export class OumvRuntime {
     const requestedTtl = Number(params.sessionTtlSeconds);
     const requestedLimit = Number(params.rateLimitRequests);
     const ttl = Number.isFinite(requestedTtl) && requestedTtl > 0 ? requestedTtl : this.sessions.ttlSeconds;
-    const granted = this.sessions.createGranted(ttl, requestedLimit);
+    const granted = this.sessions.createGranted(ttl, requestedLimit, credentialFingerprint(this.authToken));
 
     return {
       protocolVersion: PROTOCOL_VERSION,

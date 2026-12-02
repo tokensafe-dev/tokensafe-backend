@@ -29,6 +29,12 @@ async function rpc(base: string, body: unknown, headers: Record<string, string> 
   return { status: res.status, payload: (await res.json()) as any };
 }
 
+/** Wire 1.11.0: a metered runtime requires the handshake session. */
+async function sessionIdAt(base: string): Promise<string> {
+  const handshake = await rpc(base, { jsonrpc: '2.0', id: 'session', method: 'oumv/handshake', params: {} });
+  return String(handshake.payload.result.sessionId);
+}
+
 describe('Elysia plugin', () => {
   it('mounts the wire, reads the host route table and writes the descriptor', async () => {
     const { adapter, port, workspace, base } = await start();
@@ -39,14 +45,14 @@ describe('Elysia plugin', () => {
 
       const handshake = await rpc(base, { jsonrpc: '2.0', id: 1, method: 'oumv/handshake', params: {} });
       expect(handshake.status).toBe(200);
-      expect(handshake.payload.result.protocolVersion).toBe('1.10.0');
+      expect(handshake.payload.result.protocolVersion).toBe('1.11.0');
       expect(handshake.payload.result.capabilities.transports).toEqual(['http', 'sse', 'ws']);
 
       const observe = await rpc(base, {
         jsonrpc: '2.0',
         id: 2,
         method: 'oumv/observe',
-        params: { level: 'L1' },
+        params: { level: 'L1', sessionId: await sessionIdAt(base) },
       });
       const routes = (observe.payload.result.data.endpoints ?? []).map((e: any) => e.path ?? e.route);
       expect(routes).toContain('/api/v1/orders');
@@ -163,7 +169,7 @@ describe('Elysia plugin', () => {
         jsonrpc: '2.0',
         id: 4,
         method: 'oumv/verify',
-        params: { target: 'POST /api/v1/orders', payload: { sku: 'x' } },
+        params: { target: 'POST /api/v1/orders', payload: { sku: 'x' }, sessionId: await sessionIdAt(base) },
       });
       expect(verify.payload.result.statusCode).toBe(201);
       expect(verify.payload.result.status).toBe('passed');

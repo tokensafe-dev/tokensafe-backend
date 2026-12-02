@@ -32,7 +32,7 @@ HOSTS_ENV = "OUMV_ALLOWED_HOSTS"
 AUTH_TOKEN_ENV = "TOKENSAFE_OUMV_AUTH_TOKEN"
 
 ALLOW_METHODS = "POST, OPTIONS, GET"
-ALLOW_HEADERS = "Content-Type, Authorization, X-OUMV-Session-Token, Last-Event-ID"
+ALLOW_HEADERS = "Content-Type, Authorization, X-OUMV-Auth-Token, X-OUMV-Session-Token, Last-Event-ID"
 
 ORIGIN_REASON = "origin_not_allowed"
 HOST_REASON = "host_not_allowed"

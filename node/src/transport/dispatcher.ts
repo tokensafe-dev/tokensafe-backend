@@ -1,4 +1,5 @@
 import { ERROR_CODES, OumvError, invalidParams, validationFailed } from '../errors.js';
+import { credentialFingerprint } from '../sessions.js';
 import type { OumvRuntime } from '../runtime.js';
 
 export interface JsonRpcRequest {
@@ -63,8 +64,20 @@ export class Dispatcher {
       return success(id, { closed: this.runtime.sessions.delete(params.sessionId) });
     }
 
+    // Wire 1.11.0: a runtime that meets calls (rateLimit/idempotency) cannot enforce
+    // its budget on a stateless caller, so the session is mandatory.
+    if (method !== 'oumv/handshake' && method !== 'handshake' && !params.sessionId) {
+      return failure(
+        id,
+        ERROR_CODES.VALIDATION_FAILED,
+        'VALIDATION_FAILED: sessionId is required by a runtime that meters calls — run oumv/handshake first',
+        { reason: 'session_required' }
+      );
+    }
+
+    const binding = credentialFingerprint(this.runtime.authToken);
     if (method !== 'oumv/handshake' && method !== 'handshake' && params.sessionId) {
-      if (!this.runtime.sessions.validate(String(params.sessionId))) {
+      if (!this.runtime.sessions.validate(String(params.sessionId), binding)) {
         return failure(
           id,
           ERROR_CODES.VALIDATION_FAILED,
@@ -75,7 +88,7 @@ export class Dispatcher {
       // §3.2 (wire 1.8.0): the budget is charged after session validation (an expired
       // session is -32011, never -32012) and before dispatch, so a refused call never
       // takes effect.
-      const retryAfterMs = this.runtime.sessions.consume(String(params.sessionId));
+      const retryAfterMs = this.runtime.sessions.consume(String(params.sessionId), binding);
       if (retryAfterMs !== null) {
         return failure(
           id,

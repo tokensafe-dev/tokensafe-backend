@@ -142,7 +142,7 @@ export function createElysiaPlugin(options: ElysiaAdapterOptions = {}): ElysiaAd
           name: runtime.name,
           version: runtime.version,
           url: publicUrl,
-          ...(token ? { sessionToken: token } : {}),
+          ...(token ? { authToken: token } : {}),
           workspace: workspaceDir,
           capabilities: { observeLevels: ['L0', 'L1', 'L2', 'L3', 'L4'], transports: ['http', 'sse', 'ws'] },
           startedAt: new Date().toISOString(),

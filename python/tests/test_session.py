@@ -48,13 +48,15 @@ async def test_unknown_session_is_rejected_with_reason():
 
 
 @pytest.mark.asyncio
-async def test_stateless_calls_are_allowed():
+async def test_stateless_calls_are_refused():
+    # Wire 1.11.0: a runtime that meters calls requires a session, so a stateless
+    # caller cannot silently skip the per-session budget.
     app = FastAPI()
     mount_tokensafe(app, auto_discover=False)
 
     body = await _rpc(app, "oumv/observe", {"level": "L1"})
-    assert not body.get("error")
-    assert body["result"]["level"] == "L1"
+    assert body["error"]["code"] == -32011
+    assert body["error"]["data"]["reason"] == "session_required"
 
 
 @pytest.mark.asyncio

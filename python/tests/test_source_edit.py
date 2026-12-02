@@ -33,6 +33,15 @@ def _sha256_of(path) -> str:
 async def _rpc(app, method: str, params: dict) -> dict:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Wire 1.11.0: a metered runtime requires a handshake session on every call.
+        if method not in ("oumv/handshake", "oumv/disconnect") and "sessionId" not in params:
+            handshake = await client.post(
+                "/__oumv/rpc",
+                json={"jsonrpc": "2.0", "id": 0, "method": "oumv/handshake", "params": {}},
+            )
+            session_id = (handshake.json().get("result") or {}).get("sessionId")
+            if session_id:
+                params = {**params, "sessionId": session_id}
         resp = await client.post(
             "/__oumv/rpc",
             json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},

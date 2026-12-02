@@ -113,7 +113,7 @@ export async function registerTokensafe(
       name: runtime.name,
       version: runtime.version,
       url: options.publicUrl,
-      ...(options.authToken ? { sessionToken: options.authToken } : {}),
+      ...(options.authToken ? { authToken: options.authToken } : {}),
       workspace: runtime.workspaceDir,
       capabilities: { observeLevels: ['L0', 'L1', 'L2', 'L3', 'L4'], transports: ['http', 'sse'] },
       startedAt: new Date().toISOString(),

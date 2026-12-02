@@ -216,7 +216,16 @@ class OUMVRuntime:
 
         async def wrapper(**kwargs):
             session_id = kwargs.get("sessionId")
-            if method != "oumv/handshake" and method != "oumv/disconnect" and not self.sessions.validate(session_id):
+            binding = self.credential_binding()
+            # Wire 1.11.0: the rate-limit and idempotency features make the session
+            # mandatory — a stateless caller cannot be budgeted or deduplicated.
+            if method != "oumv/handshake" and method != "oumv/disconnect" and not session_id:
+                raise OumvError(
+                    VALIDATION_FAILED,
+                    "VALIDATION_FAILED: sessionId is required by a runtime that meters calls — run oumv/handshake first",
+                    data={"reason": "session_required"},
+                )
+            if method != "oumv/handshake" and method != "oumv/disconnect" and not self.sessions.validate(session_id, binding):
                 raise OumvError(
                     VALIDATION_FAILED,
                     "VALIDATION_FAILED: unknown or expired sessionId — re-run oumv/handshake",
@@ -226,7 +235,7 @@ class OUMVRuntime:
             # expired session is -32011, never -32012) and before the handler runs, so a
             # refused call never takes effect.
             if method != "oumv/handshake" and method != "oumv/disconnect":
-                retry_after_ms = self.sessions.consume(session_id)
+                retry_after_ms = self.sessions.consume(session_id, binding)
                 if retry_after_ms is not None:
                     raise OumvError(
                         RATE_LIMITED,
@@ -242,7 +251,13 @@ class OUMVRuntime:
             start = time.perf_counter()
             error = ""
             try:
-                result = await handler(**kwargs)
+                if method.startswith("oumv/"):
+                    result = await handler(**kwargs)
+                else:
+                    # Extension methods have explicit signatures: the §2.1 envelope
+                    # fields are not part of their params (wire 1.11.0).
+                    envelope = {"sessionId", "requestId", "timeoutMs", "idempotencyKey"}
+                    result = await handler(**{k: v for k, v in kwargs.items() if k not in envelope})
             except OumvError as exc:
                 error = exc.message
                 raise
@@ -398,6 +413,13 @@ class OUMVRuntime:
             result["symbol"] = symbol
         return result
 
+    def credential_binding(self) -> str:
+        """SHA-256 of the configured auth token; the empty token maps to "" (wire 1.11.0)."""
+        token = (os.environ.get("TOKENSAFE_OUMV_AUTH_TOKEN") or "").strip()
+        if not token:
+            return ""
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
     async def handle_handshake(self, **kwargs) -> Dict[str, Any]:
         """UARP / OUMV Protocol Handshake (session lifecycle & capability negotiation)."""
         # §11: serve our own MINOR and every earlier one; another MAJOR is -32006,
@@ -409,10 +431,10 @@ class OUMVRuntime:
                 major, minor = int(parts[0]), int(parts[1])
             except (IndexError, ValueError):
                 raise OumvError(UNSUPPORTED_CAPABILITY, f"UNSUPPORTED_CAPABILITY: protocol version {requested_version!r}")
-            if major != 1 or minor > 10:
+            if major != 1 or minor > 11:
                 raise OumvError(
                     UNSUPPORTED_CAPABILITY,
-                    f"UNSUPPORTED_CAPABILITY: protocol version {requested_version} (this runtime serves 1.10.0)",
+                    f"UNSUPPORTED_CAPABILITY: protocol version {requested_version} (this runtime serves 1.11.0)",
                 )
         requested_ttl = kwargs.get("sessionTtlSeconds")
         try:
@@ -420,7 +442,7 @@ class OUMVRuntime:
         except (TypeError, ValueError):
             requested_ttl = None
         requested_rate_limit = kwargs.get("rateLimitRequests")
-        session_id = self.sessions.create(requested_ttl, requested_rate_limit)
+        session_id = self.sessions.create(requested_ttl, requested_rate_limit, self.credential_binding())
         granted_ttl = self.sessions.granted_ttl(requested_ttl)
         granted_rate_limit = clamp_rate_limit(requested_rate_limit)
         caps = {
@@ -483,9 +505,9 @@ class OUMVRuntime:
         if req_formats:
             caps["observe"]["formats"] = [fmt for fmt in caps["observe"]["formats"] if fmt in req_formats]
         return {
-            "protocolVersion": "1.10.0",
+            "protocolVersion": "1.11.0",
         # Both sides speak the older of the two when the MINOR is served.
-        "negotiatedVersion": requested_version or "1.10.0",
+        "negotiatedVersion": requested_version or "1.11.0",
             "profile": "backend",
             "sessionId": session_id,
             "ttlSeconds": granted_ttl,

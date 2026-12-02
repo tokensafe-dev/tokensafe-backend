@@ -39,7 +39,7 @@ func TestHandshakeIssuesSession(t *testing.T) {
 	if res.Profile != "backend" {
 		t.Fatalf("expected profile=backend, got %q", res.Profile)
 	}
-	if !rt.ValidateSession(res.SessionID) {
+	if !rt.ValidateSession(res.SessionID, "") {
 		t.Fatal("issued session must validate")
 	}
 }
@@ -64,7 +64,7 @@ func TestUnknownSessionIsRejectedWithReason(t *testing.T) {
 	}
 }
 
-func TestStatelessCallsWithoutSessionAreAllowed(t *testing.T) {
+func TestMeteredCallsRequireASession(t *testing.T) {
 	rt := oumv.NewRuntime(oumv.Config{Name: "sessions", Runtime: oumv.DefaultDevelopmentRuntimeConfig()})
 	dispatcher := transport.NewDispatcher(rt)
 
@@ -72,8 +72,28 @@ func TestStatelessCallsWithoutSessionAreAllowed(t *testing.T) {
 	resp := dispatcher.Dispatch(context.Background(), &protocol.OumvRequest{
 		JSONRPC: "2.0", ID: "1", Method: "oumv/observe", Params: params,
 	})
-	if resp.Error != nil {
-		t.Fatalf("stateless observe must be allowed, got %v", resp.Error)
+	if resp.Error == nil {
+		t.Fatal("a metered runtime must refuse a stateless call")
+	}
+	if resp.Error.Code != protocol.ErrValidationFailed {
+		t.Fatalf("expected -32011, got %d", resp.Error.Code)
+	}
+	data, _ := resp.Error.Data.(map[string]string)
+	if data["reason"] != "session_required" {
+		t.Fatalf("expected data.reason=session_required, got %v", resp.Error.Data)
+	}
+}
+
+// TestSessionIsBoundToTheCredential proves wire 1.11.0: a session issued to one
+// auth token never validates under another, so a leaked sessionId is useless.
+func TestSessionIsBoundToTheCredential(t *testing.T) {
+	registry := oumv.NewSessionRegistry(time.Hour)
+	id, _, _ := registry.CreateGrantedBound(time.Hour, 0, "fingerprint-a")
+	if !registry.ValidateBound(id, "fingerprint-a") {
+		t.Fatal("the issuing credential must validate its own session")
+	}
+	if registry.ValidateBound(id, "fingerprint-b") {
+		t.Fatal("a different credential must not validate the session")
 	}
 }
 
@@ -89,7 +109,7 @@ func TestDisconnectEndsSession(t *testing.T) {
 	if resp.Error != nil {
 		t.Fatalf("disconnect failed: %v", resp.Error)
 	}
-	if rt.ValidateSession(session) {
+	if rt.ValidateSession(session, "") {
 		t.Fatal("session must be invalid after disconnect")
 	}
 }

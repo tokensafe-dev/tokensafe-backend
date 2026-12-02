@@ -29,7 +29,7 @@ declare(strict_types=1);
 ini_set('display_errors', 'stderr');
 error_reporting(E_ALL);
 
-const OUMV_PROTOCOL_VERSION = '1.10.0';
+const OUMV_PROTOCOL_VERSION = '1.11.0';
 const OUMV_ADAPTER_NAME = 'oumv-php';
 const OUMV_ADAPTER_VERSION = '0.4.0';
 const OUMV_SOURCE_ADAPTER = 'php-laravel';
@@ -3867,13 +3867,13 @@ final class SessionRegistry
         return (int) min(min($requested, self::MAX_RATE_LIMIT_REQUESTS), self::RATE_LIMIT);
     }
 
-    public function create(int $requestedTtl = 0, int $requestedLimit = 0): string
+    public function create(int $requestedTtl = 0, int $requestedLimit = 0, string $binding = ''): string
     {
         // Milliseconds, not seconds: a 1-second TTL must really expire after ~1s.
         $issued = (int) floor(microtime(true) * 1000);
         $ttl = self::clampTtl($requestedTtl);
         $nonce = bin2hex(random_bytes(4));
-        $signature = $this->signature($issued, $ttl, $nonce);
+        $signature = $this->signature($issued, $ttl, $nonce, $binding);
         $id = 'sess-' . dechex($issued) . '-' . dechex($ttl) . '-' . $nonce . '-' . $signature;
         self::$budgets[$id] = [self::clampRateLimit($requestedLimit), $issued, 0];
         return $id;
@@ -3921,10 +3921,10 @@ final class SessionRegistry
         return true;
     }
 
-    public function validate(string $id): bool
+    public function validate(string $id, string $binding = ''): bool
     {
         if ($id === '') {
-            return true; // stateless callers are allowed by spec §3
+            return true; // stateless callers are allowed only without a metered runtime
         }
         if (isset(self::$revoked[$id])) {
             $nowMs = (int) floor(microtime(true) * 1000);
@@ -3938,16 +3938,18 @@ final class SessionRegistry
         }
         $issued = (int) hexdec($matches[1]);
         $ttl = (int) hexdec($matches[2]);
-        if (!hash_equals($this->signature($issued, $ttl, $matches[3]), $matches[4])) {
+        if (!hash_equals($this->signature($issued, $ttl, $matches[3], $binding), $matches[4])) {
             return false;
         }
         $nowMs = (int) floor(microtime(true) * 1000);
         return ($nowMs - $issued) <= $ttl * 1000;
     }
 
-    private function signature(int $issued, int $ttl, string $nonce): string
+    private function signature(int $issued, int $ttl, string $nonce, string $binding = ''): string
     {
-        return substr(hash_hmac('sha256', $issued . '|' . $ttl . '|' . $nonce, $this->secret), 0, 16);
+        // Wire 1.11.0: the credential fingerprint is part of the signed payload, so a
+        // session replayed with a different auth token fails the signature.
+        return substr(hash_hmac('sha256', $issued . '|' . $ttl . '|' . $nonce . '|' . $binding, $this->secret), 0, 16);
     }
 }
 
@@ -4115,6 +4117,13 @@ final class Adapter
     private string $cancelDir = '';
     private string $lastRequestId = '';
 
+    /** Wire 1.11.0: sha256 of the configured auth token; empty when none is set. */
+    public function credentialBinding(): string
+    {
+        $token = isset($this->options['token']) && is_string($this->options['token']) ? $this->options['token'] : '';
+        return $token === '' ? '' : hash('sha256', $token);
+    }
+
     /** @param array<string,mixed> $options */
     public function __construct(Workspace $workspace, array $options, string $transport)
     {
@@ -4178,7 +4187,16 @@ final class Adapter
 
             if ($method !== 'oumv/handshake') {
                 $sessionId = oumv_str($params, 'sessionId');
-                if (!$this->sessions->validate($sessionId)) {
+                // Wire 1.11.0: a runtime that meters calls requires a session; a
+                // stateless caller cannot be budgeted or deduplicated.
+                if ($method !== 'oumv/disconnect' && $sessionId === '') {
+                    throw new OumvError(
+                        -32011,
+                        'VALIDATION_FAILED: sessionId is required by a runtime that meters calls — run oumv/handshake first',
+                        ['reason' => 'session_required']
+                    );
+                }
+                if (!$this->sessions->validate($sessionId, $this->credentialBinding())) {
                     throw new OumvError(
                         -32011,
                         'VALIDATION_FAILED: unknown or expired sessionId — re-run oumv/handshake',
@@ -4296,7 +4314,7 @@ final class Adapter
         $requestedVersion = trim(oumv_str($params, 'protocolVersion'));
         if ($requestedVersion !== '') {
             [$major, $minor, $ok] = oumv_parse_protocol_version($requestedVersion);
-            if (!$ok || $major !== 1 || $minor > 10) {
+            if (!$ok || $major !== 1 || $minor > 11) {
                 throw new OumvError(
                     -32006,
                     'UNSUPPORTED_CAPABILITY: protocol version ' . $requestedVersion . ' (this runtime serves ' . OUMV_PROTOCOL_VERSION . ')',
@@ -4313,7 +4331,7 @@ final class Adapter
 
         $grantedTtl = SessionRegistry::clampTtl(oumv_int($params, 'sessionTtlSeconds', 0));
         $grantedRateLimit = SessionRegistry::clampRateLimit(oumv_int($params, 'rateLimitRequests', 0));
-        $sessionId = $this->sessions->create($grantedTtl, $grantedRateLimit);
+        $sessionId = $this->sessions->create($grantedTtl, $grantedRateLimit, $this->credentialBinding());
         if (($this->options['register'] ?? false) && $this->transport === 'http') {
             try {
                 oumv_write_registry($this->workspace, [
@@ -4675,7 +4693,7 @@ function oumv_http_cross_site(array $options): array
 function oumv_http_authorize(array $options): array
 {
     $expected = isset($options['token']) && is_string($options['token']) ? $options['token'] : '';
-    $provided = (string) ($_SERVER['HTTP_X_OUMV_SESSION_TOKEN'] ?? '');
+    $provided = (string) ($_SERVER['HTTP_X_OUMV_AUTH_TOKEN'] ?? $_SERVER['HTTP_X_OUMV_SESSION_TOKEN'] ?? '');
     if ($provided === '') {
         $authorization = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
         if (preg_match('/^Bearer\s+(.+)$/i', $authorization, $matches)) {
@@ -4753,7 +4771,7 @@ function oumv_serve_http(Adapter $adapter, array $options): void
     if ($method === 'OPTIONS') {
         header('Allow: POST, OPTIONS');
         header('Access-Control-Allow-Methods: POST, OPTIONS');
-        header('Access-Control-Allow-Headers: Content-Type, X-OUMV-Session-Token, Authorization');
+        header('Access-Control-Allow-Headers: Content-Type, X-OUMV-Auth-Token, X-OUMV-Session-Token, Authorization');
         http_response_code(204);
         return;
     }
@@ -4896,7 +4914,7 @@ Usage:
 Options:
   --root <dir>           workspace root to scan (default: the current directory)
   --stdio                serve newline-delimited JSON-RPC on stdin/stdout
-  --token <token>        require X-OUMV-Session-Token / Authorization: Bearer on HTTP
+  --token <token>        require X-OUMV-Auth-Token / X-OUMV-Session-Token / Bearer on HTTP
   --allowed-origins <l>  comma-separated browser origins accepted besides loopback
                          (env OUMV_ALLOWED_ORIGINS)
   --allowed-hosts <l>    comma-separated Host names a tokenless sidecar answers besides

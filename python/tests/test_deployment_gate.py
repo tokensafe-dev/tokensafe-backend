@@ -18,9 +18,20 @@ def _app(tmp_path):
 async def _call(app, method, params=None, *, headers=None, client=("127.0.0.1", 1234)):
     transport = httpx.ASGITransport(app=app, client=client)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        body = dict(params or {})
+        # Wire 1.11.0: a metered runtime requires a handshake session on every call.
+        if method not in ("oumv/handshake", "oumv/disconnect") and "sessionId" not in body:
+            handshake = await http.post(
+                "/__oumv/rpc",
+                json={"jsonrpc": "2.0", "id": 0, "method": "oumv/handshake", "params": {}},
+                headers=headers or {},
+            )
+            session_id = (handshake.json().get("result") or {}).get("sessionId")
+            if session_id:
+                body["sessionId"] = session_id
         response = await http.post(
             "/__oumv/rpc",
-            json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
+            json={"jsonrpc": "2.0", "id": 1, "method": method, "params": body},
             headers=headers or {},
         )
         return response
@@ -49,7 +60,7 @@ async def test_production_with_token_mounts_and_requires_it(tmp_path, monkeypatc
     assert (await _call(app, "oumv/handshake")).status_code == 401
     ok = await _call(app, "oumv/handshake", headers={"X-OUMV-Session-Token": "session-secret"})
     assert ok.status_code == 200
-    assert ok.json()["result"]["protocolVersion"] == "1.10.0"
+    assert ok.json()["result"]["protocolVersion"] == "1.11.0"
 
 
 @pytest.mark.asyncio

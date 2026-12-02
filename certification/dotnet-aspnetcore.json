@@ -1,10 +1,10 @@
 {
   "adapterName": "dotnet-aspnetcore",
   "framework": "aspnetcore",
-  "specVersion": "1.10.0",
-  "fixtureVersion": 29,
-  "total": 87,
-  "passed": 87,
+  "specVersion": "1.11.0",
+  "fixtureVersion": 30,
+  "total": 89,
+  "passed": 89,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -284,6 +284,11 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-batch-stale-lease-refused",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "preview-edit-does-not-write",
       "level": 3,
       "status": "passed"
@@ -444,6 +449,11 @@
       "status": "passed"
     },
     {
+      "id": "session-required-when-rate-limited",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "disconnected-session-is-rejected",
       "level": 1,
       "status": "passed"
@@ -464,7 +474,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T17:04:06.584Z",
+  "generatedAt": "2026-12-02T21:48:10.091Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

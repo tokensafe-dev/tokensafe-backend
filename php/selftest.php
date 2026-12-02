@@ -39,7 +39,31 @@ if (!is_resource($process)) {
 $stderrPath = sys_get_temp_dir() . '/oumv-selftest-' . getmypid() . '.err';
 $stderrSink = fopen($stderrPath, 'w');
 
+$rpcSessionId = null;
+
 function rpc(string $method, array $params = []): array
+{
+    // Wire 1.11.0: a metered runtime requires the handshake session on every call.
+    global $pipes, $rpcSessionId;
+    if ($method !== 'oumv/handshake' && $method !== 'oumv/disconnect' && !array_key_exists('sessionId', $params)) {
+        if ($rpcSessionId === null) {
+            $handshake = rpcRaw('oumv/handshake', []);
+            $rpcSessionId = (string) ($handshake['result']['sessionId'] ?? '');
+        }
+        if ($rpcSessionId !== '') {
+            $params['sessionId'] = $rpcSessionId;
+        }
+    }
+    return rpcRaw($method, $params);
+}
+
+function rpcSession(): string
+{
+    global $rpcSessionId;
+    return (string) $rpcSessionId;
+}
+
+function rpcRaw(string $method, array $params = []): array
 {
     global $pipes;
     static $id = 0;
@@ -168,7 +192,7 @@ if (($argv[3] ?? '') === '--symfony') {
 $handshake = rpc('oumv/handshake', ['protocolVersion' => '1.0.0']);
 $hs = result($handshake);
 check('handshake returns result', isset($handshake['result']));
-check('handshake protocolVersion is 1.10.0', ($hs['protocolVersion'] ?? '') === '1.10.0', (string) ($hs['protocolVersion'] ?? ''));
+check('handshake protocolVersion is 1.11.0', ($hs['protocolVersion'] ?? '') === '1.11.0', (string) ($hs['protocolVersion'] ?? ''));
 check('handshake runtimeInfo carries workspaceRoot', ($hs['runtimeInfo']['workspaceRoot'] ?? '') !== '', (string) ($hs['runtimeInfo']['workspaceRoot'] ?? ''));
 check('handshake profile is backend', ($hs['profile'] ?? '') === 'backend');
 check('handshake names runtimeInfo', ($hs['runtimeInfo']['name'] ?? '') === 'oumv-php' && ($hs['runtimeInfo']['version'] ?? '') !== '');
@@ -177,11 +201,11 @@ check('handshake advertises L0-L3 only', ($hs['capabilities']['observe']['levels
 check('handshake does not advertise causality', ($hs['capabilities']['understand']['causality'] ?? true) === false);
 check('handshake advertises OCC + syntaxGuard', ($hs['capabilities']['mutate']['occ'] ?? false) === true && ($hs['capabilities']['mutate']['syntaxGuard'] ?? false) === true);
 check('handshake advertises mutate.inlineVerify', ($hs['capabilities']['mutate']['inlineVerify'] ?? false) === true);
-check('handshake accepts a 1.6.0 client', (result(rpc('oumv/handshake', ['protocolVersion' => '1.6.0']))['protocolVersion'] ?? '') === '1.10.0');
+check('handshake accepts a 1.6.0 client', (result(rpc('oumv/handshake', ['protocolVersion' => '1.6.0']))['protocolVersion'] ?? '') === '1.11.0');
 
 $badVersion = rpc('oumv/handshake', ['protocolVersion' => '9.9.9']);
 check('handshake rejects MAJOR 9 with -32006', errorCode($badVersion) === -32006, (string) errorCode($badVersion));
-check('handshake rejects MINOR 11 with -32006', errorCode(rpc('oumv/handshake', ['protocolVersion' => '1.11.0'])) === -32006);
+check('handshake rejects MINOR 12 with -32006', errorCode(rpc('oumv/handshake', ['protocolVersion' => '1.12.0'])) === -32006);
 $narrowed = result(rpc('oumv/handshake', ['protocolVersion' => '1.1.0', 'requestedCapabilities' => ['observe' => ['levels' => ['L1', 'L2'], 'formats' => ['json']]]]));
 check('handshake narrows requested observe levels', ($narrowed['capabilities']['observe']['levels'] ?? []) === ['L1', 'L2']);
 
@@ -308,7 +332,7 @@ check('allowlisted build runs', ($allowedBuild['status'] ?? '') === 'passed');
 // the build runs; the child is terminated and the request answers -32008.
 $cancelRequest = 'op-cancel-' . getmypid();
 $cancelMarkerDir = $root . '/.tokensafe/cancel';
-$cancelMarker = $cancelMarkerDir . '/' . sha1("\0" . $cancelRequest) . '.cancel';
+$cancelMarker = $cancelMarkerDir . '/' . sha1(rpcSession() . "\0" . $cancelRequest) . '.cancel';
 exec(sprintf(
     '%s -r %s > /dev/null 2>&1 &',
     escapeshellarg($phpBinary),
@@ -351,13 +375,17 @@ $openEditClient = static function () use ($phpBinary, $adapter, $root): array {
         'params' => ['protocolVersion' => '1.10.0'],
     ]) . "\n");
     fflush($pipes[0]);
-    fgets($pipes[1]);
-    return [$proc, $pipes];
+    $handshakeRaw = fgets($pipes[1]);
+    $handshakeReply = json_decode((string) $handshakeRaw, true);
+    $sessionId = (string) ($handshakeReply['result']['sessionId'] ?? '');
+    return [$proc, $pipes, $sessionId];
 };
 $first = $openEditClient();
 $second = $openEditClient();
 foreach ([$first, $second] as $client) {
-    fwrite($client[1][0], $concurrentEdit);
+    $payload = json_decode($concurrentEdit, true);
+    $payload['params']['sessionId'] = $client[2];
+    fwrite($client[1][0], json_encode($payload, JSON_UNESCAPED_SLASHES) . "\n");
     fflush($client[1][0]);
 }
 $firstResponse = json_decode((string) fgets($first[1][1]), true);
@@ -714,7 +742,7 @@ if (is_resource($roProcess)) {
 
     $roEdit = $roRpc(2, 'oumv/applyEdit', ['path' => 'routes/web.php', 'replacement' => 'x', 'expectedVersion' => 'deadbeef']);
     check('read-only applyEdit under stdio is -32601', errorCode($roEdit) === -32601, (string) errorCode($roEdit));
-    $roObserve = $roRpc(3, 'oumv/observe', ['level' => 'L0']);
+    $roObserve = $roRpc(3, 'oumv/observe', ['level' => 'L0', 'sessionId' => (string) ($roHandshake['result']['sessionId'] ?? '')]);
     check('read-only observe still answers under stdio', isset($roObserve['result']));
 
     fclose($roPipes[0]);

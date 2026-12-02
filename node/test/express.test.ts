@@ -18,6 +18,17 @@ describe('Express adapter', () => {
   let discovery: { home: string; cleanup: () => void };
   const certSandbox = createCertSandbox();
 
+  // Wire 1.11.0: a metered runtime requires the handshake session on every call.
+  async function issueSession(): Promise<string> {
+    const response = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'session', method: 'oumv/handshake', params: { protocolVersion: '1.11.0' } }),
+    });
+    const body = (await response.json()) as any;
+    return String(body.result?.sessionId ?? '');
+  }
+
   beforeAll(async () => {
     workspace = createWorkspace();
     discovery = prepareDiscovery(workspace.dir);
@@ -81,13 +92,14 @@ describe('Express adapter', () => {
   );
 
   it('answers JSON-RPC batches and skips notifications', async () => {
+    const sessionId = await issueSession();
     const response = await fetch(rpcUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify([
         { jsonrpc: '2.0', id: 1, method: 'oumv/handshake', params: {} },
-        { jsonrpc: '2.0', method: 'oumv/observe', params: { level: 'L0' } },
-        { jsonrpc: '2.0', id: 2, method: 'oumv/observe', params: { level: 'L0' } },
+        { jsonrpc: '2.0', method: 'oumv/observe', params: { level: 'L0', sessionId } },
+        { jsonrpc: '2.0', id: 2, method: 'oumv/observe', params: { level: 'L0', sessionId } },
       ]),
     });
     const body = (await response.json()) as any[];
@@ -177,6 +189,7 @@ describe('Express adapter', () => {
   });
 
   it('runs verify under the DB sandbox and restores the probe state', async () => {
+    const sessionId = await issueSession();
     const response = await fetch(rpcUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -184,7 +197,7 @@ describe('Express adapter', () => {
         jsonrpc: '2.0',
         id: 1,
         method: 'oumv/verify',
-        params: { target: 'POST /__oumv_sandbox_probe', sandbox: { mode: 'rollback' } },
+        params: { target: 'POST /__oumv_sandbox_probe', sandbox: { mode: 'rollback' }, sessionId },
       }),
     });
     const body = (await response.json()) as any;
@@ -200,6 +213,7 @@ describe('Express adapter', () => {
     const content = 'export const value = 1;\n';
     fs.writeFileSync(path.join(workspace.dir, relative), content);
 
+    const sessionId = await issueSession();
     const response = await fetch(rpcUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -213,6 +227,7 @@ describe('Express adapter', () => {
           replacement: 'export const value = 2;\n',
           expectedVersion: sha(content),
           verify: { target: 'GET /api/orders' },
+          sessionId,
         },
       }),
     });

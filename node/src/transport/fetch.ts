@@ -44,6 +44,7 @@ export function isAuthorizedFetchRequest(request: Request, token: string): boole
   if (!token) return true;
   const authorization = request.headers.get('authorization') ?? '';
   const provided =
+    request.headers.get('x-oumv-auth-token') ??
     request.headers.get('x-oumv-session-token') ??
     (authorization.toLowerCase().startsWith('bearer ') ? authorization.slice(7).trim() : '');
   return Boolean(provided) && tokensEqual(provided as string, token);

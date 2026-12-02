@@ -23,11 +23,25 @@ PYTHON_ROOT = Path(__file__).resolve().parents[1]
 @pytest.mark.asyncio
 async def test_serve_answers_requests_and_skips_notifications(tmp_path):
     runtime = OUMVRuntime(project_root=str(tmp_path))
+
+    # Wire 1.11.0: establish the session first — the stdio stream cannot learn an id
+    # issued by a frame it has not answered yet.
+    handshake_lines = iter(
+        [json.dumps({"jsonrpc": "2.0", "id": 1, "method": "oumv/handshake", "params": {}}) + "\n", ""]
+    )
+
+    async def read_handshake() -> str:
+        return next(handshake_lines, "")
+
+    handshake_output = io.StringIO()
+    await serve(runtime, writer=handshake_output, readline=read_handshake)
+    handshake = json.loads(handshake_output.getvalue().splitlines()[0])
+    session_id = handshake["result"]["sessionId"]
+
     lines = iter(
         [
-            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "oumv/handshake", "params": {}}) + "\n",
-            json.dumps({"jsonrpc": "2.0", "method": "oumv/observe", "params": {"level": "L0"}}) + "\n",
-            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "oumv/observe", "params": {"level": "L0"}}) + "\n",
+            json.dumps({"jsonrpc": "2.0", "method": "oumv/observe", "params": {"level": "L0", "sessionId": session_id}}) + "\n",
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "oumv/observe", "params": {"level": "L0", "sessionId": session_id}}) + "\n",
             "{not json}\n",
             "",
         ]
@@ -38,7 +52,7 @@ async def test_serve_answers_requests_and_skips_notifications(tmp_path):
 
     output = io.StringIO()
     await serve(runtime, writer=output, readline=readline)
-    responses = [json.loads(line) for line in output.getvalue().splitlines()]
+    responses = [handshake] + [json.loads(line) for line in output.getvalue().splitlines()]
 
     assert len(responses) == 3
     assert responses[0]["result"]["profile"] == "backend"

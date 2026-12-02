@@ -13,6 +13,9 @@ export interface RuntimeDescriptor {
   name: string;
   version: string;
   url: string;
+  /** Canonical name (wire 1.11.0): the auth token this runtime requires. */
+  authToken?: string;
+  /** Legacy alias written beside it for one MINOR (§9.2). */
   sessionToken?: string;
   workspace?: string;
   capabilities: { observeLevels: string[]; transports: string[] };
@@ -50,7 +53,9 @@ export function writeDescriptor(workspaceDir: string, descriptor: RuntimeDescrip
   const file = descriptorPath(workspaceDir, home);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const registry = readRegistry(file);
-  registry.backend = descriptor;
+  const entry = { ...descriptor };
+  if (descriptor.authToken && !entry.sessionToken) entry.sessionToken = descriptor.authToken;
+  registry.backend = entry;
   registry.workspaceRoot = fs.existsSync(workspaceDir) ? fs.realpathSync(workspaceDir) : path.resolve(workspaceDir);
   registry.pid = process.pid;
   registry.updatedAt = Date.now();

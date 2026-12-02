@@ -286,7 +286,7 @@ func runWireCase(
 		request.Header.Set(key, value)
 	}
 	if options.Wire.Token != "" {
-		request.Header.Set("X-OUMV-Session-Token", options.Wire.Token)
+		request.Header.Set("X-OUMV-Auth-Token", options.Wire.Token)
 	}
 	response, err := client.Do(request)
 	if err != nil {

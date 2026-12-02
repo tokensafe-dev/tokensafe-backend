@@ -77,7 +77,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-OUMV-Session-Token")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-OUMV-Auth-Token, X-OUMV-Session-Token")
 
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
