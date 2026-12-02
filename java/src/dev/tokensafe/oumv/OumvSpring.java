@@ -301,6 +301,13 @@ public final class OumvSpring {
         boolean version;
         boolean descriptor = true;
         boolean readOnly;
+    /**
+     * The host application actually mounts OumvSandboxFilter. Only then may the
+     * handshake advertise verify.sandboxRollback: the capability is a promise
+     * that a dry-run probe is rolled back by the application, and the sidecar
+     * cannot observe a servlet filter from another process.
+     */
+    boolean sandboxRollback;
         String host = "127.0.0.1";
         int port = 7331;
         String token;
@@ -366,6 +373,7 @@ public final class OumvSpring {
                 "                            (default: resolved from the verify target)",
                 "  --verify-timeout-ms <n>   verification timeout (default 120000)",
                 "  --app-url <base>          running application base URL (e.g. http://127.0.0.1:8080):",
+                "  --sandbox-rollback        the application mounts OumvSandboxFilter; advertise verify.sandboxRollback",
                 "                            verify dispatches endpoint targets over HTTP and records",
                 "                            each real response as an L4 trace",
                 "  --db <jdbc-url>           read-only database for oumv/query (§14.2); the driver",
@@ -449,6 +457,9 @@ public final class OumvSpring {
                     case "--read-only":
                         o.readOnly = true;
                         break;
+                    case "--sandbox-rollback":
+                        o.sandboxRollback = true;
+                        break;
                     case "--version":
                         o.version = true;
                         break;
@@ -474,6 +485,11 @@ public final class OumvSpring {
             }
             if (o.buildAllowlist == null) {
                 o.buildAllowlist = System.getenv("TOKENSAFE_OUMV_BUILD_ALLOWLIST");
+            }
+            if (!o.sandboxRollback) {
+                String raw = System.getenv("TOKENSAFE_OUMV_SANDBOX_ROLLBACK");
+                o.sandboxRollback = raw != null
+                        && ("1".equals(raw.trim()) || "true".equalsIgnoreCase(raw.trim()));
             }
             return o;
         }
@@ -2661,7 +2677,11 @@ public final class OumvSpring {
             } else {
                 capabilities.put("mutate", map("occ", true, "syntaxGuard", true, "multiFile", true,
                         "preview", true, "inlineVerify", true));
-                capabilities.put("verify", map("multiMetric", true, "build", true, "sandboxRollback", true));
+                // Advertise the rollback only when the host mounted the filter:
+                // claiming it without one made sandbox verify look supported while
+                // the application actually committed the probe.
+                capabilities.put("verify", map("multiMetric", true, "build", true,
+                        "sandboxRollback", opts.sandboxRollback));
             }
             return map(
                     "protocolVersion", PROTOCOL_VERSION,

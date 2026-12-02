@@ -240,6 +240,7 @@ node "$OUMV/scripts/seed-descriptor.mjs" --workspace "$WORK/app-http" --profile 
 java --class-path "$JDBC_CLASSPATH" "$ADAPTER" --root "$WORK/app-http" --port 0 \
   --verify-file "$VERIFY_FILE" --verify-cmd "javac -d $WORK/classes-http {file}" \
   --app-url "$APP_URL" --db "jdbc:sqlite:$WORK/oumv-cert-http.db" \
+  --sandbox-rollback \
   >"$WORK/http.out" 2>"$WORK/http.err" &
 SERVER_PID=$!
 for _ in $(seq 1 100); do
