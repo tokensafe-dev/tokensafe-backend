@@ -7,6 +7,7 @@ import (
 	"reflect"
 	stdruntime "runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -44,49 +45,63 @@ func Mount(r *gin.Engine, rt *oumv.Runtime, opts ...Options) {
 
 	// 1. Introspect all registered routes for L1 Surface. When the handler func is
 	// available, register its source location too, so observe L3 also accepts the
-	// endpoint target (e.g. "POST /api/products").
-	for _, route := range r.Routes() {
-		if route.Path == rpcPath {
-			continue
+	// endpoint target (e.g. "POST /api/products"). Mount may run before the routes
+	// are registered (the injector anchors it at router construction so the trace
+	// middleware reaches every handler), so the capture is repeated on the first
+	// request that sees a larger route table.
+	var routeMu sync.Mutex
+	knownRoutes := -1
+	captureRoutes := func() {
+		routes := r.Routes()
+		if len(routes) == knownRoutes {
+			return
 		}
-		if route.HandlerFunc != nil {
-			pc := reflect.ValueOf(route.HandlerFunc).Pointer()
-			if fn := stdruntime.FuncForPC(pc); fn != nil {
-				file, line := fn.FileLine(pc)
-				rt.RegisterRouteSource(route.Method, route.Path, route.Handler, file, line)
+		knownRoutes = len(routes)
+		for _, route := range routes {
+			if route.Path == rpcPath {
 				continue
 			}
+			if route.HandlerFunc != nil {
+				pc := reflect.ValueOf(route.HandlerFunc).Pointer()
+				if fn := stdruntime.FuncForPC(pc); fn != nil {
+					file, line := fn.FileLine(pc)
+					rt.RegisterRouteSource(route.Method, route.Path, route.Handler, file, line)
+					continue
+				}
+			}
+			rt.RegisterRoute(route.Method, route.Path, route.Handler)
 		}
-		rt.RegisterRoute(route.Method, route.Path, route.Handler)
 	}
+	captureRoutes()
 
-	// 2. Trace middleware: records every request execution (L4 evidence for Understand causality).
-	// Gin freezes a route's handler chain at registration, so a middleware added here only
-	// reaches routes registered afterwards. Install it only when Mount runs before routing;
-	// otherwise the caller must wrap the engine: http.ListenAndServe(addr, oumv.TraceHandler(rt, engine)).
-	if len(r.Routes()) == 0 {
-		r.Use(func(c *gin.Context) {
-			start := time.Now()
-			c.Next()
-			route := c.FullPath()
-			if route == "" {
-				route = c.Request.URL.Path
-			}
-			errMsg := ""
-			if len(c.Errors) > 0 {
-				errMsg = c.Errors.String()
-			}
-			rt.RecordTrace(
-				c.Request.Method,
-				c.Request.URL.Path,
-				route,
-				c.HandlerName(),
-				c.Writer.Status(),
-				float64(time.Since(start).Microseconds())/1000.0,
-				errMsg,
-			)
-		})
-	}
+	// 2. Trace middleware: records every request execution (L4 evidence for
+	// Understand causality). Gin freezes a route's handler chain at registration,
+	// so the injector mounts the runtime at router construction; a late manual
+	// mount still gets traces only for routes registered afterwards.
+	r.Use(func(c *gin.Context) {
+		routeMu.Lock()
+		captureRoutes()
+		routeMu.Unlock()
+		start := time.Now()
+		c.Next()
+		route := c.FullPath()
+		if route == "" {
+			route = c.Request.URL.Path
+		}
+		errMsg := ""
+		if len(c.Errors) > 0 {
+			errMsg = c.Errors.String()
+		}
+		rt.RecordTrace(
+			c.Request.Method,
+			c.Request.URL.Path,
+			route,
+			c.HandlerName(),
+			c.Writer.Status(),
+			float64(time.Since(start).Microseconds())/1000.0,
+			errMsg,
+		)
+	})
 
 	// 3. Wire the engine for in-memory oumv/verify (no extra configuration needed).
 	rt.SetHandler(r)

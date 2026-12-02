@@ -102,7 +102,19 @@ public final class Selftest {
                 "--root", root.toString(),
                 "--stdio",
                 "--verify-file", verifyFile.toString(),
-                "--verify-cmd", "javac -d " + quote(classes.toString()) + " {file}")) {
+                "--verify-cmd", "javac -d " + quote(classes.toString()) + " {file}",
+                "--sandbox-rollback")) {
+            // Without the flag the capability must be absent: the sidecar cannot see the
+            // application's filter, so it must not promise a rollback it cannot verify.
+            try (Client plain = new Client(
+                    "java", adapter.toString(),
+                    "--root", root.toString(),
+                    "--stdio")) {
+                Map<String, Object> plainHandshake = result(
+                        plain.call("oumv/handshake", OumvSpring.map("protocolVersion", "1.8.0")), "handshake");
+                checkEquals(deep(plainHandshake, "capabilities", "verify", "sandboxRollback"), Boolean.FALSE,
+                        "without --sandbox-rollback the handshake does not claim verify.sandboxRollback");
+            }
             run(client, root);
         }
 

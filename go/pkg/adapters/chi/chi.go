@@ -8,12 +8,25 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/db"
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/oumv"
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/transport"
 )
+
+// statusWriter keeps the response status for the L4 trace without buffering the body.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
 
 // Options defines configuration for the Chi OUMV adapter.
 type Options struct {
@@ -40,34 +53,76 @@ func Mount(r chi.Router, rt *oumv.Runtime, opts ...Options) error {
 		rpcPath = opts[0].RPCPath
 	}
 
-	// 1. Walk the route tree and populate L1 Surface
-	walkErr := chi.Walk(r, func(method, route string, handler http.Handler, middlewares ...func(http.Handler) http.Handler) error {
-		// Avoid registering the internal OUMV endpoint in the business surface
-		if route == rpcPath {
-			return nil
-		}
-
-		handlerName := "Handler"
-		if handler != nil {
-			handlerName = runtime.FuncForPC(reflect.ValueOf(handler).Pointer()).Name()
-		}
-
-		mwNames := make([]string, len(middlewares))
-		for i, mw := range middlewares {
-			fnName := runtime.FuncForPC(reflect.ValueOf(mw).Pointer()).Name()
-			if fnName != "" {
-				mwNames[i] = fnName
-			} else {
-				mwNames[i] = fmt.Sprintf("Middleware#%d", i+1)
+	// 1. Walk the route tree and populate L1 Surface. The injector anchors Mount at
+	// router construction (middleware is frozen at route registration), so the walk
+	// is repeated on the first request that sees a larger route table.
+	var routeMu sync.Mutex
+	knownRoutes := -1
+	captureRoutes := func() error {
+		routes := 0
+		walkErr := chi.Walk(r, func(method, route string, handler http.Handler, middlewares ...func(http.Handler) http.Handler) error {
+			routes++
+			// Avoid registering the internal OUMV endpoint in the business surface
+			if route == rpcPath {
+				return nil
 			}
+
+			handlerName := "Handler"
+			if handler != nil {
+				handlerName = runtime.FuncForPC(reflect.ValueOf(handler).Pointer()).Name()
+			}
+
+			mwNames := make([]string, len(middlewares))
+			for i, mw := range middlewares {
+				fnName := runtime.FuncForPC(reflect.ValueOf(mw).Pointer()).Name()
+				if fnName != "" {
+					mwNames[i] = fnName
+				} else {
+					mwNames[i] = fmt.Sprintf("Middleware#%d", i+1)
+				}
+			}
+
+			rt.RegisterRoute(method, route, handlerName, mwNames...)
+			return nil
+		})
+		if walkErr == nil {
+			knownRoutes = routes
 		}
-
-		rt.RegisterRoute(method, route, handlerName, mwNames...)
-		return nil
-	})
-
-	if walkErr != nil {
 		return walkErr
+	}
+
+	if walkErr := captureRoutes(); walkErr != nil {
+		return walkErr
+	}
+
+	// 1b. L4 traces: chi freezes the handler chain at registration, so this
+	// middleware only covers routes registered after Mount. The injector places
+	// Mount right after chi.NewRouter() for that reason; a late manual mount is
+	// still supported, just without L4 (chi panics if Use follows registration).
+	if knownRoutes <= 0 {
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				routeMu.Lock()
+				_ = captureRoutes()
+				routeMu.Unlock()
+				start := time.Now()
+				status := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+				next.ServeHTTP(status, req)
+				pattern := chi.RouteContext(req.Context()).RoutePattern()
+				if pattern == "" {
+					pattern = req.URL.Path
+				}
+				rt.RecordTrace(
+					req.Method,
+					req.URL.Path,
+					pattern,
+					"Handler",
+					status.status,
+					float64(time.Since(start).Microseconds())/1000.0,
+					"",
+				)
+			})
+		})
 	}
 
 	// 2. Wire the router for in-memory oumv/verify (no extra configuration needed).
