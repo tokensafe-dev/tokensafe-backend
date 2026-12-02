@@ -4,6 +4,9 @@ import { createNextRouteHandlers } from 'tokensafe-backend-node';
 // advertises mutate.ephemeralDispatch / verify.surfaceDiff while a page is up.
 const handlers = createNextRouteHandlers({
   workspaceDir: process.cwd(),
+  // The browser certificate runs the discovery family: the runtime writes its
+  // §9.2 descriptor once this URL is known.
+  publicUrl: process.env.OUMV_CERT_PUBLIC_URL,
   bridge: true,
   verifyFetch: async (request) => {
     const url = new URL(request.url);
