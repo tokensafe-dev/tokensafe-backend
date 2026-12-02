@@ -2,7 +2,7 @@
   "adapterName": "python-fastapi-sse",
   "framework": "fastapi",
   "specVersion": "1.8.0",
-  "fixtureVersion": 27,
+  "fixtureVersion": 28,
   "total": 90,
   "passed": 90,
   "failed": 0,
@@ -479,7 +479,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:50:45.859Z",
+  "generatedAt": "2026-12-02T11:58:49.693Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

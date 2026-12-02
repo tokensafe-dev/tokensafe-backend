@@ -2,7 +2,7 @@
   "adapterName": "go-stdhttp-ws",
   "framework": "net/http",
   "specVersion": "1.8.0",
-  "fixtureVersion": 27,
+  "fixtureVersion": 28,
   "total": 75,
   "passed": 75,
   "failed": 0,
@@ -404,7 +404,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:50:31.612Z",
+  "generatedAt": "2026-12-02T11:58:35.983Z",
   "environment": {
     "transport": "ws",
     "profile": "backend",

@@ -77,6 +77,7 @@ def load_reports() -> list[tuple[str, dict]]:
         if not path.name.endswith("-sim.json")
         and not path.name.endswith("-readonly.json")
         and not path.name.endswith("-query-disabled.json")
+        and not path.name.endswith("-production.json")
     ]
     if not reports:
         raise SystemExit(f"no committed reports in {REPORTS}")

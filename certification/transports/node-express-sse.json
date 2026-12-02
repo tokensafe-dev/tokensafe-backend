@@ -2,7 +2,7 @@
   "adapterName": "node-express-sse",
   "framework": "express",
   "specVersion": "1.8.0",
-  "fixtureVersion": 27,
+  "fixtureVersion": 28,
   "total": 85,
   "passed": 85,
   "failed": 0,
@@ -454,7 +454,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:50:04.232Z",
+  "generatedAt": "2026-12-02T11:58:08.807Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

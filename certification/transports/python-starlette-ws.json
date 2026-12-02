@@ -2,7 +2,7 @@
   "adapterName": "python-starlette-ws",
   "framework": "starlette",
   "specVersion": "1.8.0",
-  "fixtureVersion": 27,
+  "fixtureVersion": 28,
   "total": 75,
   "passed": 75,
   "failed": 0,
@@ -404,7 +404,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:50:57.620Z",
+  "generatedAt": "2026-12-02T11:59:02.528Z",
   "environment": {
     "transport": "ws",
     "profile": "backend",

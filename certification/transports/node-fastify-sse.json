@@ -2,7 +2,7 @@
   "adapterName": "node-fastify-sse",
   "framework": "fastify",
   "specVersion": "1.8.0",
-  "fixtureVersion": 27,
+  "fixtureVersion": 28,
   "total": 85,
   "passed": 85,
   "failed": 0,
@@ -454,7 +454,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:50:09.334Z",
+  "generatedAt": "2026-12-02T11:58:13.931Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

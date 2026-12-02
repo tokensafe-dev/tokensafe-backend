@@ -2,7 +2,7 @@
   "adapterName": "dotnet-aspnetcore-sse",
   "framework": "aspnetcore",
   "specVersion": "1.8.0",
-  "fixtureVersion": 27,
+  "fixtureVersion": 28,
   "total": 87,
   "passed": 87,
   "failed": 0,
@@ -464,7 +464,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:52:08.125Z",
+  "generatedAt": "2026-12-02T12:00:15.620Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

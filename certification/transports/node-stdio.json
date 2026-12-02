@@ -2,7 +2,7 @@
   "adapterName": "node-stdio",
   "framework": "node",
   "specVersion": "1.8.0",
-  "fixtureVersion": 27,
+  "fixtureVersion": 28,
   "total": 69,
   "passed": 69,
   "failed": 0,
@@ -374,7 +374,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:50:05.197Z",
+  "generatedAt": "2026-12-02T11:58:09.787Z",
   "environment": {
     "transport": "stdio",
     "node": "v22.16.0"
