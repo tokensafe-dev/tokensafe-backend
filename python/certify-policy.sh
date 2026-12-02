@@ -52,7 +52,8 @@ printf 'value = 2\n' > "$WORKSPACE/conformance_rename_source.py"
 mkdir -p "$REPORT_DIR"
 seed_descriptor
 ( export TOKENSAFE_CERT_WORKSPACE="$WORKSPACE" TOKENSAFE_OUMV_AUTH_TOKEN="$CERT_TOKEN" \
-    TOKENSAFE_CERT_QUERY_DISABLED=1 TOKENSAFE_CERT_PORT="$PORT"; cd "$HERE"; \
+    TOKENSAFE_CERT_QUERY_DISABLED=1 TOKENSAFE_CERT_PORT="$PORT" \
+    TOKENSAFE_OUMV_BUILD_ALLOWLIST="${TOKENSAFE_OUMV_BUILD_ALLOWLIST:-sleep 2}"; cd "$HERE"; \
   exec "$PYTHON" -m uvicorn cert_app:app --host 127.0.0.1 --port "$PORT" --log-level warning ) \
   >"$WORKSPACE/uvicorn.log" 2>&1 &
 SERVER_PID=$!
@@ -66,7 +67,7 @@ done
 echo "▸ certifying the §14.2 workspace policy (permissions.query=false)"
 node "$CERTIFY" --adapter python-fastapi --framework fastapi --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
-  --markers "@$MARKERS" --fixtures "$FIXTURES" --policy \
+  --markers "@$MARKERS" --fixtures "$FIXTURES" --policy --timeout-cases \
   --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --report "$REPORT_DIR/python-fastapi-query-disabled.json" --min-level 1
 check_sandbox_row "$WORKSPACE/cert.sqlite"

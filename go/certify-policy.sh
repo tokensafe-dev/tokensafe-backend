@@ -61,6 +61,9 @@ echo "▸ building certserver"
 ( cd "$REPO/go" && go build -o "$BUILD_DIR/certserver" ./cmd/certserver )
 
 echo "▸ certifying the §14.2 workspace policy (query disabled)"
+TOKENSAFE_CONFORMANCE_TIMEOUT_CASES=1
+TOKENSAFE_OUMV_BUILD_ALLOWLIST="${TOKENSAFE_OUMV_BUILD_ALLOWLIST:-sleep 2}"
+export TOKENSAFE_CONFORMANCE_TIMEOUT_CASES TOKENSAFE_OUMV_BUILD_ALLOWLIST
 TOKENSAFE_CERT_QUERY_DISABLED=1 TOKENSAFE_OUMV_APP_URL="http://127.0.0.1:$PORT" "$BUILD_DIR/certserver" \
   -addr "127.0.0.1:$PORT" -workspace "$WORKSPACE" -token "$CERT_TOKEN" \
   >"$WORKSPACE/certserver.log" 2>&1 &
@@ -74,7 +77,7 @@ done
 
 node "$CERTIFY" --adapter go-stdhttp --framework net/http --profile backend \
   --url "http://127.0.0.1:$PORT/__oumv/rpc" --token "$CERT_TOKEN" \
-  --markers "@$MARKERS" --fixtures "$FIXTURES" --policy \
+  --markers "@$MARKERS" --fixtures "$FIXTURES" --policy --timeout-cases \
   --discovery-workspace "$WORKSPACE" --discovery-home "$TOKENSAFE_HOME" \
   --report "$REPORT_DIR/go-stdhttp-query-disabled.json" --min-level 1
 echo "✓ policy certificate written to $REPORT_DIR"
