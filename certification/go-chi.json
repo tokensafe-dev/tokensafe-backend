@@ -3,8 +3,8 @@
   "framework": "chi",
   "specVersion": "1.8.0",
   "fixtureVersion": 25,
-  "total": 77,
-  "passed": 77,
+  "total": 78,
+  "passed": 78,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -348,6 +348,11 @@
       "status": "passed"
     },
     {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "discovery-descriptor-registers-backend",
       "level": 1,
       "status": "passed"
@@ -413,5 +418,5 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:34:36Z"
+  "generatedAt": "2026-12-02T02:59:06Z"
 }

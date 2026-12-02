@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Revision v1.29: exercise the opt-in timeout family and the slow allowlisted build.
+export TOKENSAFE_CONFORMANCE_TIMEOUT_CASES=1
+export TOKENSAFE_OUMV_BUILD_ALLOWLIST="${TOKENSAFE_OUMV_BUILD_ALLOWLIST:-sleep 2}"
+
 #
 # Produces the Starlette certificates: boots cert_app_starlette under uvicorn
 # (the Starlette adapter with a SQLite sandbox discovered from app.state), points

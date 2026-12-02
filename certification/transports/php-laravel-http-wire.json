@@ -3,8 +3,8 @@
   "framework": "laravel",
   "specVersion": "1.8.0",
   "fixtureVersion": 25,
-  "total": 12,
-  "passed": 12,
+  "total": 13,
+  "passed": 13,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 1,
@@ -24,6 +24,11 @@
     {
       "id": "handshake-negotiates-capabilities",
       "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
       "status": "passed"
     },
     {
@@ -82,7 +87,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:36:23.353Z",
+  "generatedAt": "2026-12-02T03:01:19.020Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

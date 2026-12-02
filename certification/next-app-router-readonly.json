@@ -239,7 +239,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:34:55.274Z",
+  "generatedAt": "2026-12-02T02:59:26.982Z",
   "environment": {
     "transport": "http",
     "runtime": "next-app-router-route-handler",

@@ -3,8 +3,8 @@
   "framework": "spring",
   "specVersion": "1.8.0",
   "fixtureVersion": 25,
-  "total": 66,
-  "passed": 66,
+  "total": 67,
+  "passed": 67,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -249,6 +249,11 @@
       "status": "passed"
     },
     {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-batch-applies-all",
       "level": 3,
       "status": "passed"
@@ -359,7 +364,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:36:09.141Z",
+  "generatedAt": "2026-12-02T03:01:01.898Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

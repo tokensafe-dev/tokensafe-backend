@@ -22,6 +22,9 @@ from sqlalchemy import create_engine, text
 from tokensafe_python import conformance
 from tokensafe_python.adapters.fastapi import mount_tokensafe
 
+
+# The timeout family needs a slow command the host allowlists.
+os.environ.setdefault("TOKENSAFE_OUMV_BUILD_ALLOWLIST", "sleep 2")
 FIXTURES = Path(__file__).parent / "conformance-cases.json"
 EDIT_TARGET = "conformance_edit_target.py"
 EDIT_ORIGINAL = b"value = 41\n"
@@ -179,6 +182,7 @@ async def test_conformance_certification(tmp_path, monkeypatch):
                     "base_url": f"http://127.0.0.1:{port}/__oumv/rpc",
                 },
                 wire={"url": f"http://127.0.0.1:{port}/__oumv/rpc"},
+                timeout_cases=True,
             )
     finally:
         await _stop_server(server, task)
@@ -228,6 +232,7 @@ async def test_read_only_conformance_certification(tmp_path, monkeypatch):
                     "base_url": f"http://127.0.0.1:{port}/__oumv/rpc",
                 },
                 wire={"url": f"http://127.0.0.1:{port}/__oumv/rpc"},
+                timeout_cases=True,
             )
     finally:
         await _stop_server(server, task)

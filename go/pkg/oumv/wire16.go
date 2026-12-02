@@ -344,15 +344,18 @@ func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*pro
 			r.appendEvent("diagnostic", diag)
 		}
 	}
+	// §3 revision v1.29: an expired budget is the protocol error -32008 with
+	// reason=timeout, never a build verdict the caller might act on.
+	if runCtx.Err() == context.DeadlineExceeded {
+		return nil, &protocol.OumvError{
+			Code:    protocol.ErrRuntimeUnavailable,
+			Message: fmt.Sprintf("RUNTIME_UNAVAILABLE: build timed out after %d ms", params.TimeoutMs),
+			Data:    map[string]string{"reason": "timeout"},
+		}
+	}
 	status := "passed"
 	if runErr != nil {
 		status = "failed"
-		if ctxErr := runCtx.Err(); ctxErr != nil && ctxErr == context.DeadlineExceeded {
-			diagnostics = append(diagnostics, protocol.BuildDiagnostic{
-				Severity: "error", Source: "build", Tool: fields[0],
-				Message: fmt.Sprintf("build timed out after %d ms", params.TimeoutMs), Reason: "timeout",
-			})
-		}
 	}
 	return &protocol.BuildResult{
 		Status:      status,

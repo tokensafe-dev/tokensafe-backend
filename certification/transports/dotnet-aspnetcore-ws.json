@@ -3,8 +3,8 @@
   "framework": "aspnetcore",
   "specVersion": "1.8.0",
   "fixtureVersion": 25,
-  "total": 69,
-  "passed": 69,
+  "total": 70,
+  "passed": 70,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -254,6 +254,11 @@
       "status": "passed"
     },
     {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "ws-state-notification",
       "level": 2,
       "status": "passed"
@@ -374,7 +379,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:36:38.589Z",
+  "generatedAt": "2026-12-02T03:01:37.628Z",
   "environment": {
     "transport": "ws",
     "profile": "backend",

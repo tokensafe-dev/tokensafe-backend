@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Revision v1.29: exercise the opt-in timeout family and the slow allowlisted build.
+export TOKENSAFE_CONFORMANCE_TIMEOUT_CASES=1
+export TOKENSAFE_OUMV_BUILD_ALLOWLIST="${TOKENSAFE_OUMV_BUILD_ALLOWLIST:-sleep 2}"
+
 #
 # Re-certify the JDK-only Spring adapter against the language-neutral OUMV
 # fixtures (spec §10) and validate the produced report against

@@ -3,8 +3,8 @@
   "framework": "aspnetcore",
   "specVersion": "1.8.0",
   "fixtureVersion": 25,
-  "total": 80,
-  "passed": 80,
+  "total": 81,
+  "passed": 81,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -254,6 +254,11 @@
       "status": "passed"
     },
     {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "verify-sandbox-rolls-back",
       "level": 2,
       "status": "passed"
@@ -429,7 +434,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:36:33.125Z",
+  "generatedAt": "2026-12-02T03:01:30.095Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

@@ -13,6 +13,9 @@ from tokensafe_python import conformance
 from tokensafe_python.core.runtime import OUMVRuntime
 from tokensafe_python.stdio import serve
 
+
+# The timeout family needs a slow command the host allowlists.
+os.environ.setdefault("TOKENSAFE_OUMV_BUILD_ALLOWLIST", "sleep 2")
 FIXTURES = Path(__file__).parent / "conformance-cases.json"
 PYTHON_ROOT = Path(__file__).resolve().parents[1]
 

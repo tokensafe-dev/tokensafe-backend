@@ -3,8 +3,8 @@
   "framework": "starlette",
   "specVersion": "1.8.0",
   "fixtureVersion": 25,
-  "total": 77,
-  "passed": 77,
+  "total": 78,
+  "passed": 78,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -254,6 +254,11 @@
       "status": "passed"
     },
     {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "verify-sandbox-rolls-back",
       "level": 2,
       "status": "passed"
@@ -414,7 +419,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:35:25.376Z",
+  "generatedAt": "2026-12-02T03:00:07.228Z",
   "environment": {
     "transport": "http",
     "profile": "backend",
