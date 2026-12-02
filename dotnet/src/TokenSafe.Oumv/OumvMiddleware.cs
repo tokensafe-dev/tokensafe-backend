@@ -264,7 +264,8 @@ public sealed class OumvMiddleware
     {
         var expected = _runtime.Options.AuthToken;
         if (string.IsNullOrEmpty(expected)) return true;
-        var provided = context.Request.Headers["X-OUMV-Session-Token"].ToString();
+        var provided = context.Request.Headers["X-OUMV-Auth-Token"].ToString();
+        if (string.IsNullOrEmpty(provided)) provided = context.Request.Headers["X-OUMV-Session-Token"].ToString();
         if (string.IsNullOrEmpty(provided))
         {
             var authorization = context.Request.Headers.Authorization.ToString();

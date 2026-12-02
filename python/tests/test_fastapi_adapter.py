@@ -43,6 +43,15 @@ def test_app():
     return app
 
 
+async def _session(client) -> str:
+    """Issues a handshake session for the wire 1.11.0 metered-call rule."""
+    response = await client.post(
+        "/__oumv/rpc",
+        json={"jsonrpc": "2.0", "id": "session", "method": "oumv/handshake", "params": {}},
+    )
+    return str((response.json().get("result") or {}).get("sessionId") or "")
+
+
 @pytest.mark.asyncio
 async def test_fastapi_health(test_app):
     transport = httpx.ASGITransport(app=test_app)
@@ -60,11 +69,12 @@ async def test_fastapi_health(test_app):
 async def test_fastapi_state_read(test_app):
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        session_id = await _session(client)
         req_payload = {
             "jsonrpc": "2.0",
             "id": 100,
             "method": "state.read",
-            "params": {"scope": "all"}
+            "params": {"scope": "all", "sessionId": session_id}
         }
         resp = await client.post("/__oumv/rpc", json=req_payload)
         assert resp.status_code == 200
@@ -86,11 +96,12 @@ async def test_fastapi_state_read(test_app):
 async def test_fastapi_causality_query(test_app):
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        session_id = await _session(client)
         req_payload = {
             "jsonrpc": "2.0",
             "id": 101,
             "method": "causality.query",
-            "params": {"endpoint": "/items"}
+            "params": {"endpoint": "/items", "sessionId": session_id}
         }
         resp = await client.post("/__oumv/rpc", json=req_payload)
         assert resp.status_code == 200
@@ -104,6 +115,7 @@ async def test_fastapi_causality_query(test_app):
 async def test_fastapi_mutation_simulate_and_verify(test_app):
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        session_id = await _session(client)
         # 1. Simulate POST /items
         sim_payload = {
             "jsonrpc": "2.0",
@@ -115,7 +127,8 @@ async def test_fastapi_mutation_simulate_and_verify(test_app):
                     "path": "/items",
                     "method": "POST",
                     "body": {"name": "Gaming Laptop", "price": 1499.99}
-                }
+                },
+                "sessionId": session_id,
             }
         }
         resp = await client.post("/__oumv/rpc", json=sim_payload)
@@ -140,7 +153,8 @@ async def test_fastapi_mutation_simulate_and_verify(test_app):
                     {"target": "response.name", "operator": "eq", "expected": "Gaming Laptop"},
                     {"target": "response.price", "operator": "gt", "expected": 1000.0}
                 ],
-                "context": sim_res
+                "context": sim_res,
+                "sessionId": session_id,
             }
         }
         assert_resp = await client.post("/__oumv/rpc", json=assert_payload)
@@ -163,14 +177,15 @@ async def test_fastapi_oumv_standard_protocol(test_app):
         )
         assert hs_resp.status_code == 200
         hs_data = hs_resp.json()["result"]
-        assert hs_data["protocolVersion"] == "1.10.0"
+        assert hs_data["protocolVersion"] == "1.11.0"
         assert hs_data["runtimeInfo"]["name"] == "tokensafe-python"
         assert "L0" in hs_data["capabilities"]["observe"]["levels"]
+        session_id = hs_data["sessionId"]
 
         # 2. oumv/observe L0 (Pulse)
         obs_resp = await client.post(
             "/__oumv/rpc",
-            json={"jsonrpc": "2.0", "id": 2, "method": "oumv/observe", "params": {"level": "L0"}},
+            json={"jsonrpc": "2.0", "id": 2, "method": "oumv/observe", "params": {"level": "L0", "sessionId": session_id}},
         )
         assert obs_resp.status_code == 200
         obs_data = obs_resp.json()["result"]
@@ -181,7 +196,7 @@ async def test_fastapi_oumv_standard_protocol(test_app):
         # 3. oumv/observe L1 (Surface)
         obs_l1_resp = await client.post(
             "/__oumv/rpc",
-            json={"jsonrpc": "2.0", "id": 3, "method": "oumv/observe", "params": {"level": "L1"}},
+            json={"jsonrpc": "2.0", "id": 3, "method": "oumv/observe", "params": {"level": "L1", "sessionId": session_id}},
         )
         assert obs_l1_resp.status_code == 200
         l1_data = obs_l1_resp.json()["result"]
@@ -190,7 +205,7 @@ async def test_fastapi_oumv_standard_protocol(test_app):
         # 4. oumv/understand (Causality)
         und_resp = await client.post(
             "/__oumv/rpc",
-            json={"jsonrpc": "2.0", "id": 4, "method": "oumv/understand", "params": {"query": "causality", "target": "POST /items"}},
+            json={"jsonrpc": "2.0", "id": 4, "method": "oumv/understand", "params": {"query": "causality", "target": "POST /items", "sessionId": session_id}},
         )
         assert und_resp.status_code == 200
         und_data = und_resp.json()["result"]
@@ -209,7 +224,8 @@ async def test_fastapi_oumv_standard_protocol(test_app):
                         "path": "/items",
                         "method": "POST",
                         "body": {"name": "Test Item", "price": 49.99},
-                    }
+                    },
+                    "sessionId": session_id,
                 },
             },
         )

@@ -46,6 +46,19 @@ public sealed class RuntimeTests : IDisposable
 
     private async Task<JsonNode?> Call(string method, JsonObject parameters)
     {
+        // Wire 1.11.0: a metered runtime requires a handshake session on every call.
+        if (method != "oumv/handshake" && method != "oumv/disconnect" && parameters["sessionId"] is null)
+        {
+            var session = await _runtime.HandleAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = "session",
+                ["method"] = "oumv/handshake",
+                ["params"] = new JsonObject(),
+            });
+            var sessionId = session?["result"]?["sessionId"]?.GetValue<string>();
+            if (!string.IsNullOrEmpty(sessionId)) parameters["sessionId"] = sessionId;
+        }
         var request = new JsonObject
         {
             ["jsonrpc"] = "2.0",
@@ -75,14 +88,29 @@ public sealed class RuntimeTests : IDisposable
             new ServiceCollection().BuildServiceProvider(),
             _time);
 
-        async Task<JsonNode?> Send(string method, JsonObject parameters) =>
-            await runtime.HandleAsync(new JsonObject
+        async Task<JsonNode?> Send(string method, JsonObject parameters)
+        {
+            // Wire 1.11.0: a metered runtime requires a handshake session on every call.
+            if (method != "oumv/handshake" && method != "oumv/disconnect" && parameters["sessionId"] is null)
+            {
+                var session = await runtime.HandleAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = "session",
+                    ["method"] = "oumv/handshake",
+                    ["params"] = new JsonObject(),
+                });
+                var sessionId = session?["result"]?["sessionId"]?.GetValue<string>();
+                if (!string.IsNullOrEmpty(sessionId)) parameters["sessionId"] = sessionId;
+            }
+            return await runtime.HandleAsync(new JsonObject
             {
                 ["jsonrpc"] = "2.0",
                 ["id"] = 1,
                 ["method"] = method,
                 ["params"] = parameters,
             });
+        }
 
         var handshake = await Send("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.6.0" });
         var capabilities = handshake!["result"]!["capabilities"]!;
@@ -717,13 +745,7 @@ public sealed class RuntimeTests : IDisposable
             NoDbSandbox.Instance,
             services,
             _time);
-        var response = await runtime.HandleAsync(new JsonObject
-        {
-            ["jsonrpc"] = "2.0",
-            ["id"] = 1,
-            ["method"] = "oumv/build",
-            ["params"] = new JsonObject(),
-        });
+        var response = await Send(runtime, "oumv/build", new JsonObject());
         var result = response?["result"];
         Assert.Equal("passed", result?["status"]?.GetValue<string>());
         Assert.Equal("echo oumv-build-ok", result?["command"]?.GetValue<string>());
@@ -853,19 +875,19 @@ public sealed class RuntimeTests : IDisposable
     }
 
     [Fact]
-    public async Task Handshake_advertises_inline_verify_and_accepts_wire_1_9()
+    public async Task Handshake_advertises_inline_verify_and_accepts_wire_1_11()
     {
-        var response = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.10.0" });
+        var response = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.11.0" });
         Assert.False(string.IsNullOrWhiteSpace(
             response["result"]!["runtimeInfo"]!["workspaceRoot"]!.GetValue<string>()));
         Assert.Null(response!["error"]);
-        Assert.Equal("1.10.0", response["result"]!["protocolVersion"]!.GetValue<string>());
+        Assert.Equal("1.11.0", response["result"]!["protocolVersion"]!.GetValue<string>());
         Assert.True(response["result"]!["capabilities"]!["mutate"]!["inlineVerify"]!.GetValue<bool>());
         Assert.True(response["result"]!["capabilities"]!["sessions"]!["rateLimit"]!.GetValue<bool>());
         Assert.Equal(600, response["result"]!["rateLimit"]!["requests"]!.GetValue<int>());
         Assert.Equal(60, response["result"]!["rateLimit"]!["windowSeconds"]!.GetValue<int>());
 
-        var future = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.11.0" });
+        var future = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.12.0" });
         Assert.Equal(OumvErrorCode.UnsupportedCapability, ErrorCode(future));
     }
 
@@ -965,14 +987,29 @@ public sealed class RuntimeTests : IDisposable
         new ServiceCollection().BuildServiceProvider(),
         _time);
 
-    private static Task<JsonNode?> Send(OumvRuntime runtime, string method, JsonObject parameters) =>
-        runtime.HandleAsync(new JsonObject
+    private static async Task<JsonNode?> Send(OumvRuntime runtime, string method, JsonObject parameters)
+    {
+        // Wire 1.11.0: a metered runtime requires a handshake session on every call.
+        if (method != "oumv/handshake" && method != "oumv/disconnect" && parameters["sessionId"] is null)
+        {
+            var session = await runtime.HandleAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = "session",
+                ["method"] = "oumv/handshake",
+                ["params"] = new JsonObject(),
+            });
+            var sessionId = session?["result"]?["sessionId"]?.GetValue<string>();
+            if (!string.IsNullOrEmpty(sessionId)) parameters["sessionId"] = sessionId;
+        }
+        return await runtime.HandleAsync(new JsonObject
         {
             ["jsonrpc"] = "2.0",
             ["id"] = 1,
             ["method"] = method,
             ["params"] = parameters,
         });
+    }
 
     private static RouteEndpoint Probe(string target, RequestDelegate handler)
     {
@@ -1022,14 +1059,29 @@ public sealed class RuntimeTests : IDisposable
             new ServiceCollection().BuildServiceProvider(),
             _time);
 
-        async Task<JsonNode?> Send(string method, JsonObject parameters) =>
-            await runtime.HandleAsync(new JsonObject
+        async Task<JsonNode?> Send(string method, JsonObject parameters)
+        {
+            // Wire 1.11.0: a metered runtime requires a handshake session on every call.
+            if (method != "oumv/handshake" && method != "oumv/disconnect" && parameters["sessionId"] is null)
+            {
+                var session = await runtime.HandleAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = "session",
+                    ["method"] = "oumv/handshake",
+                    ["params"] = new JsonObject(),
+                });
+                var sessionId = session?["result"]?["sessionId"]?.GetValue<string>();
+                if (!string.IsNullOrEmpty(sessionId)) parameters["sessionId"] = sessionId;
+            }
+            return await runtime.HandleAsync(new JsonObject
             {
                 ["jsonrpc"] = "2.0",
                 ["id"] = 1,
                 ["method"] = method,
                 ["params"] = parameters,
             });
+        }
 
         var handshake = await Send("oumv/handshake", new JsonObject());
         var sessionId = handshake!["result"]!["sessionId"]!.GetValue<string>();

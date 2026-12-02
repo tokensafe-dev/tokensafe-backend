@@ -68,6 +68,9 @@ type Case struct {
 	Parallel *ParallelSpec `json:"parallel,omitempty"`
 	// IdempotencyReplay sends the same request twice; results must match.
 	IdempotencyReplay bool `json:"idempotencyReplay,omitempty"`
+	// OmitSession marks a sessionCase that calls WITHOUT the issued sessionId and
+	// expects -32011 session_required (revision v1.36, wire 1.11.0).
+	OmitSession bool `json:"omitSession,omitempty"`
 }
 
 // ParallelSpec is the concurrency shape of a fixture case.
@@ -228,6 +231,57 @@ type Dispatcher interface {
 	Dispatch(ctx context.Context, req *protocol.OumvRequest) *protocol.OumvResponse
 }
 
+// injectedSession carries the suite's handshake sessionId into every dispatched
+// request (wire 1.11.0), the same way the TypeScript runner does: a runtime that
+// meters calls requires it. A request naming its own sessionId keeps it.
+type injectedSession struct {
+	inner     Dispatcher
+	sessionID string
+}
+
+func (s injectedSession) Dispatch(ctx context.Context, req *protocol.OumvRequest) *protocol.OumvResponse {
+	if req == nil || s.sessionID == "" || req.Method == "oumv/handshake" || req.Method == "oumv/disconnect" {
+		return s.inner.Dispatch(ctx, req)
+	}
+	params := map[string]interface{}{}
+	if len(req.Params) > 0 {
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			return s.inner.Dispatch(ctx, req)
+		}
+	}
+	if _, exists := params["sessionId"]; exists {
+		return s.inner.Dispatch(ctx, req)
+	}
+	params["sessionId"] = s.sessionID
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return s.inner.Dispatch(ctx, req)
+	}
+	clone := *req
+	clone.Params = raw
+	return s.inner.Dispatch(ctx, &clone)
+}
+
+// handshakeSession issues one session for the whole suite; empty when the runtime
+// issues none (an older or stateless runtime).
+func handshakeSession(d Dispatcher, protocolVersion string) string {
+	resp := dispatch(d, "conformance-session", "oumv/handshake", map[string]interface{}{"protocolVersion": protocolVersion})
+	if resp == nil || resp.Error != nil || resp.Result == nil {
+		return ""
+	}
+	raw, err := json.Marshal(resp.Result)
+	if err != nil {
+		return ""
+	}
+	var granted struct {
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal(raw, &granted) != nil {
+		return ""
+	}
+	return granted.SessionID
+}
+
 // LoadCases reads a fixture file.
 func LoadCases(path string) (Spec, error) {
 	var spec Spec
@@ -266,6 +320,12 @@ func Run(dispatcher Dispatcher, spec Spec, markers Markers, opts ...Option) Repo
 	// ordered case may carry RequiresCapability too (a read-only runtime, §8.5,
 	// has no mutating methods at all, so those cases are not part of its report).
 	capabilities := advertisedCapabilities(dispatcher)
+	// Wire 1.11.0: a metered runtime requires a session, so the suite issues one and
+	// dispatches every case through it. SessionCases that prove the refusal use raw.
+	rawDispatcher := dispatcher
+	if sessionID := handshakeSession(rawDispatcher, spec.ProtocolVersion); sessionID != "" {
+		dispatcher = injectedSession{inner: rawDispatcher, sessionID: sessionID}
+	}
 	for _, tc := range spec.Cases {
 		if tc.MinWireVersion != "" && !wireAtLeast(negotiated, tc.MinWireVersion) {
 			continue
@@ -428,6 +488,15 @@ func Run(dispatcher Dispatcher, spec Spec, markers Markers, opts ...Option) Repo
 			continue
 		}
 		result := CaseResult{ID: tc.ID, Level: tc.Level, Status: "passed"}
+		// Wire 1.11.0: the runtime must refuse a metered call without a sessionId.
+		if tc.OmitSession {
+			resp := dispatch(rawDispatcher, tc.ID, tc.Method, markers.substitute(tc.Params))
+			if errMsg := check(tc, resp, markers); errMsg != "" {
+				result.Status, result.Error = "failed", errMsg
+			}
+			report.Cases = append(report.Cases, result)
+			continue
+		}
 		if tc.RateLimitRequests > 0 {
 			// §3.2 (wire 1.8.0): the session answers the granted budget and refuses
 			// the next call with -32012 + data.reason=rate_limited.

@@ -527,7 +527,7 @@ func (r *Runtime) Handshake(ctx context.Context, params *protocol.OumvHandshakeP
 	negotiated := protocol.CurrentProtocolVersion
 	if params != nil && strings.TrimSpace(params.ProtocolVersion) != "" {
 		major, minor, ok := parseProtocolVersion(params.ProtocolVersion)
-		if !ok || major != 1 || minor > 10 {
+		if !ok || major != 1 || minor > 11 {
 			return nil, protocol.NewUnsupportedCapabilityError(
 				"protocol version " + params.ProtocolVersion + " (this runtime serves " + protocol.CurrentProtocolVersion + ")",
 			)
@@ -586,7 +586,7 @@ func (r *Runtime) Handshake(ctx context.Context, params *protocol.OumvHandshakeP
 		if params != nil && params.RateLimitRequests != nil {
 			requested = *params.RateLimitRequests
 		}
-		id, limit, window := r.sessions.CreateGranted(time.Duration(grantedTTL)*time.Second, requested)
+		id, limit, window := r.sessions.CreateGrantedBound(time.Duration(grantedTTL)*time.Second, requested, r.CredentialBinding())
 		sessionID = id
 		ttl = grantedTTL
 		rateLimit = &protocol.RateLimitGrant{Requests: limit, WindowSeconds: window}
@@ -1927,13 +1927,14 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 	}, nil
 }
 
-// ValidateSession reports whether a handshake-issued session is still live.
-// An empty id is accepted: stateless callers are allowed by spec §3.
-func (r *Runtime) ValidateSession(id string) bool {
+// ValidateSession reports whether a handshake-issued session is still live and was
+// issued to the credential presented now (wire 1.11.0). An empty id is accepted:
+// stateless callers are allowed only by a runtime without a session registry.
+func (r *Runtime) ValidateSession(id string, binding string) bool {
 	if r == nil || r.sessions == nil {
 		return id == ""
 	}
-	return r.sessions.Validate(id)
+	return r.sessions.ValidateBound(id, binding)
 }
 
 // Disconnect closes a session (oumv/disconnect).
@@ -1946,11 +1947,26 @@ func (r *Runtime) Disconnect(id string) bool {
 
 // ConsumeRequest charges one request to the session's §3.2 budget (wire 1.8.0) and
 // reports (retryAfterMs, allowed). A runtime without a registry enforces no limit.
-func (r *Runtime) ConsumeRequest(id string) (int, bool) {
+func (r *Runtime) ConsumeRequest(id string, binding string) (int, bool) {
 	if r == nil || r.sessions == nil {
 		return 0, true
 	}
-	return r.sessions.Consume(id)
+	return r.sessions.consumeBound(id, binding)
+}
+
+// CredentialBinding is the fingerprint of the runtime's configured auth token; a
+// session issued to one token never validates under another (wire 1.11.0).
+func (r *Runtime) CredentialBinding() string {
+	if r == nil {
+		return ""
+	}
+	return protocol.CredentialFingerprint(r.config.Security.AuthToken)
+}
+
+// RequiresSession reports whether this runtime meters calls, and therefore requires
+// a handshake sessionId on every non-handshake method (wire 1.11.0).
+func (r *Runtime) RequiresSession() bool {
+	return r != nil && r.sessions != nil
 }
 
 // SetHandler wires the application router so oumv/verify can dispatch actions

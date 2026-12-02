@@ -152,7 +152,7 @@ def expected_auth_token() -> str:
 
 
 def credential_from_headers(headers) -> str:
-    provided = (headers.get("x-oumv-session-token") or "").strip()
+    provided = (headers.get("x-oumv-auth-token") or headers.get("x-oumv-session-token") or "").strip()
     auth = headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
         provided = auth[7:].strip() or provided

@@ -129,7 +129,15 @@ def test_asgi_loopback_origin_accepted_and_reflected(asgi):
     assert preflight.headers["vary"] == "Origin"
     assert "POST" in preflight.headers["access-control-allow-methods"]
 
-    response = asgi.post("/__oumv/rpc", json=RPC, headers={"Origin": origin})
+    # Wire 1.11.0: the metered observe carries the handshake session (same Origin).
+    handshake = asgi.post(
+        "/__oumv/rpc",
+        json={"jsonrpc": "2.0", "id": "session", "method": "oumv/handshake", "params": {}},
+        headers={"Origin": origin},
+    )
+    session_id = handshake.json()["result"]["sessionId"]
+    rpc = {**RPC, "params": {**(RPC.get("params") or {}), "sessionId": session_id}}
+    response = asgi.post("/__oumv/rpc", json=rpc, headers={"Origin": origin})
     assert response.status_code == 200
     assert response.json()["result"]["level"] == "L0"
     assert response.headers["access-control-allow-origin"] == origin

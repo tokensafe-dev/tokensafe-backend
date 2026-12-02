@@ -39,6 +39,10 @@ func Credential(r *http.Request) string {
 		token = strings.TrimSpace(authHeader)
 	}
 	if token == "" {
+		token = strings.TrimSpace(r.Header.Get("X-OUMV-Auth-Token"))
+	}
+	if token == "" {
+		// Legacy spelling, accepted as an alias for the next MAJOR (§2.2).
 		token = strings.TrimSpace(r.Header.Get("X-OUMV-Session-Token"))
 	}
 	return token

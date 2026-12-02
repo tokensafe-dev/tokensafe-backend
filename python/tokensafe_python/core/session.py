@@ -41,26 +41,32 @@ class SessionRegistry:
         self._sessions: Dict[str, float] = {}
         # sessionId -> [limit, window_start, used]
         self._budgets: Dict[str, list] = {}
+        # §3 (wire 1.11.0): sessionId -> sha256 of the auth token presented at handshake.
+        self._bindings: Dict[str, str] = {}
 
-    def create(self, ttl_seconds: Optional[int] = None, rate_limit_requests: Optional[int] = None) -> str:
+    def create(self, ttl_seconds: Optional[int] = None, rate_limit_requests: Optional[int] = None, binding: str = "") -> str:
         """Issues a session; a requested lifetime and budget are clamped, not trusted."""
         ttl = self.ttl if ttl_seconds is None else clamp_ttl(ttl_seconds)
         session_id = "sess-" + secrets.token_hex(8)
         self._sessions[session_id] = time.time() + ttl
         self._budgets[session_id] = [clamp_rate_limit(rate_limit_requests), time.time(), 0]
+        self._bindings[session_id] = binding
         return session_id
 
     def granted_ttl(self, requested: Optional[int]) -> int:
         """The lifetime the runtime answers for a request (spec §3, wire 1.5.0)."""
         return self.ttl if requested is None else clamp_ttl(requested)
 
-    def consume(self, session_id: Optional[str]) -> Optional[int]:
+    def consume(self, session_id: Optional[str], binding: str = "") -> Optional[int]:
         """Charges one request to the session budget (§3.2).
 
         Returns the retry hint in milliseconds when the window is exhausted, ``None``
-        when the call may proceed. Unknown or absent ids have no budget to track.
+        when the call may proceed. Unknown, absent or differently-bound ids have no
+        budget to track.
         """
         if not session_id:
+            return None
+        if self._bindings.get(session_id, "") != binding:
             return None
         budget = self._budgets.get(session_id)
         if budget is None:
@@ -78,15 +84,22 @@ class SessionRegistry:
         self._budgets[session_id] = [limit, window_start, used + 1]
         return None
 
-    def validate(self, session_id: Optional[str]) -> bool:
+    def validate(self, session_id: Optional[str], binding: str = "") -> bool:
         if not session_id:
-            return True  # stateless callers are allowed
+            return True  # stateless callers are allowed only without a metered runtime
         expires_at = self._sessions.get(session_id)
         if expires_at is None:
+            return False
+        # Wire 1.11.0: a session replayed with a different credential is dead.
+        if self._bindings.get(session_id, "") != binding:
+            self._sessions.pop(session_id, None)
+            self._budgets.pop(session_id, None)
+            self._bindings.pop(session_id, None)
             return False
         if time.time() > expires_at:
             self._sessions.pop(session_id, None)
             self._budgets.pop(session_id, None)
+            self._bindings.pop(session_id, None)
             return False
         return True
 
@@ -94,6 +107,7 @@ class SessionRegistry:
         if not session_id:
             return False
         self._budgets.pop(session_id, None)
+        self._bindings.pop(session_id, None)
         return self._sessions.pop(session_id, None) is not None
 
     def count(self) -> int:
@@ -151,6 +165,8 @@ def write_descriptor(
         "name": name,
         "version": version,
         "url": url,
+        "authToken": session_token,
+        # Legacy alias for one MINOR (§9.2, wire 1.11.0).
         "sessionToken": session_token,
         "workspace": os.path.realpath(project_root),
         "capabilities": {

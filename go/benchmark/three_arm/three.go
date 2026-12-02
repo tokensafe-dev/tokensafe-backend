@@ -233,13 +233,25 @@ func runOUMVArm(app *tokensafe_go.TokenSafeApp) ([]Turn, float64, error) {
 		return envelope.Result, nil
 	}
 
-	if _, err := call("handshake", "oumv/handshake", map[string]interface{}{"protocolVersion": "1.1.0"}); err != nil {
+	hs, err := call("handshake", "oumv/handshake", map[string]interface{}{"protocolVersion": "1.11.0"})
+	if err != nil {
 		return nil, wall, err
+	}
+	// Wire 1.11.0: a metered runtime requires the handshake session on every call.
+	var granted struct {
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(hs, &granted)
+	withSession := func(params map[string]interface{}) map[string]interface{} {
+		if granted.SessionID != "" {
+			params["sessionId"] = granted.SessionID
+		}
+		return params
 	}
 
 	// L1 gives the agent the surface; the first endpoint becomes the target for the
 	// remaining steps, so the harness works against any sandbox shape.
-	surface, err := call("surface", "oumv/observe", map[string]interface{}{"level": "L1"})
+	surface, err := call("surface", "oumv/observe", withSession(map[string]interface{}{"level": "L1"}))
 	if err != nil {
 		return nil, wall, err
 	}
@@ -260,13 +272,13 @@ func runOUMVArm(app *tokensafe_go.TokenSafeApp) ([]Turn, float64, error) {
 	first := observed.Data.Endpoints[0]
 	target := fmt.Sprintf("%s %s", strings.ToUpper(first.Method), first.Path)
 
-	if _, err := call("contract", "oumv/observe", map[string]interface{}{"level": "L2", "target": target}); err != nil {
+	if _, err := call("contract", "oumv/observe", withSession(map[string]interface{}{"level": "L2", "target": target})); err != nil {
 		return nil, wall, err
 	}
-	if _, err := call("impact", "oumv/understand", map[string]interface{}{"query": "impact", "target": target}); err != nil {
+	if _, err := call("impact", "oumv/understand", withSession(map[string]interface{}{"query": "impact", "target": target})); err != nil {
 		return nil, wall, err
 	}
-	if _, err := call("verify", "oumv/verify", map[string]interface{}{"target": target, "action": "benchmark-probe"}); err != nil {
+	if _, err := call("verify", "oumv/verify", withSession(map[string]interface{}{"target": target, "action": "benchmark-probe"})); err != nil {
 		return nil, wall, err
 	}
 	return turns, wall, nil

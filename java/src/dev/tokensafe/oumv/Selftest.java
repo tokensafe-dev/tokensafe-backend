@@ -383,7 +383,7 @@ public final class Selftest {
         // ---- handshake -------------------------------------------------
         Map<String, Object> handshake = client.call("oumv/handshake", OumvSpring.map("protocolVersion", "1.0.0"));
         Map<String, Object> handshakeResult = result(handshake, "handshake");
-        check("1.10.0".equals(handshakeResult.get("protocolVersion")), "handshake serves protocol 1.9.0");
+        check("1.11.0".equals(handshakeResult.get("protocolVersion")), "handshake serves protocol 1.11.0");
         check("backend".equals(handshakeResult.get("profile")), "handshake profile is backend");
         check(handshakeResult.get("sessionId") instanceof String, "handshake issues a sessionId");
         String sessionId = String.valueOf(handshakeResult.get("sessionId"));
@@ -920,6 +920,7 @@ public final class Selftest {
         final BufferedWriter writer;
         final BufferedReader reader;
         long nextId = 1;
+        String sessionId;
 
         Client(String... command) throws IOException {
             // The adapter runs as a child JVM: give it the same classpath this test
@@ -944,6 +945,33 @@ public final class Selftest {
         }
 
         Map<String, Object> call(String method, Map<String, Object> params) throws IOException {
+            // Wire 1.11.0: a metered runtime requires the handshake session on every call.
+            Map<String, Object> effective = new java.util.LinkedHashMap<>(
+                    params == null ? java.util.Map.of() : params);
+            if (!method.equals("oumv/handshake") && !method.equals("oumv/disconnect")
+                    && !effective.containsKey("sessionId")) {
+                String issued = ensureSession();
+                if (issued != null && !issued.isEmpty()) {
+                    effective.put("sessionId", issued);
+                }
+            }
+            return rawCall(method, effective);
+        }
+
+        String ensureSession() throws IOException {
+            if (sessionId != null) {
+                return sessionId;
+            }
+            Map<String, Object> handshake = rawCall("oumv/handshake", OumvSpring.map());
+            Object result = handshake.get("result");
+            if (result instanceof Map<?, ?> map && map.get("sessionId") instanceof String issued) {
+                sessionId = issued;
+            }
+            return sessionId;
+        }
+
+        /** Sends a frame exactly as asked — used by the session/refusal checks. */
+        Map<String, Object> rawCall(String method, Map<String, Object> params) throws IOException {
             Map<String, Object> request = OumvSpring.map(
                     "jsonrpc", "2.0", "id", nextId++, "method", method, "params", params);
             writer.write(OumvSpring.Json.stringify(request));

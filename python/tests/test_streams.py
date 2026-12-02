@@ -69,9 +69,16 @@ def test_websocket_notification_gets_no_reply():
     mount_tokensafe(app, auto_discover=False)
 
     with TestClient(app).websocket_connect("/__oumv/rpc") as ws:
-        ws.send_json({"jsonrpc": "2.0", "method": "oumv/observe", "params": {"level": "L0"}})
-        ws.send_json({"jsonrpc": "2.0", "id": 2, "method": "oumv/observe", "params": {"level": "L1"}})
+        # Wire 1.11.0: a metered runtime requires the handshake session.
+        ws.send_json({"jsonrpc": "2.0", "id": 1, "method": "oumv/handshake", "params": {}})
+        session_id = ws.receive_json()["result"]["sessionId"]
+        ws.send_json({"jsonrpc": "2.0", "method": "oumv/observe", "params": {"level": "L0", "sessionId": session_id}})
+        ws.send_json({"jsonrpc": "2.0", "id": 2, "method": "oumv/observe", "params": {"level": "L1", "sessionId": session_id}})
         reply = ws.receive_json()
+        # Server-initiated frames (e.g. notifications/oumv.trace from the dispatched
+        # notification) are not replies; the first frame carrying an id belongs to id=2.
+        while "id" not in reply:
+            reply = ws.receive_json()
 
     # The notification must not consume a frame: the first reply belongs to id=2.
     assert reply["id"] == 2

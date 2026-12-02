@@ -1,10 +1,10 @@
 {
   "adapterName": "php-laravel",
   "framework": "laravel",
-  "specVersion": "1.10.0",
-  "fixtureVersion": 29,
-  "total": 73,
-  "passed": 73,
+  "specVersion": "1.11.0",
+  "fixtureVersion": 30,
+  "total": 75,
+  "passed": 75,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -279,6 +279,11 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-batch-stale-lease-refused",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "preview-edit-does-not-write",
       "level": 3,
       "status": "passed"
@@ -389,12 +394,17 @@
       "status": "passed"
     },
     {
+      "id": "session-required-when-rate-limited",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "disconnected-session-is-rejected",
       "level": 1,
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T17:03:53.759Z",
+  "generatedAt": "2026-12-02T21:49:12.659Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

@@ -19,7 +19,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 
-SPEC_VERSION = "1.10.0"
+SPEC_VERSION = "1.11.0"
 
 
 @dataclass
@@ -775,6 +775,23 @@ async def run_conformance(
     # has no mutating methods, so those cases are not part of its report).
     capabilities: Dict[str, Any] = handshake_result.get("capabilities") or {}
 
+    # Wire 1.11.0: a runtime that meters calls requires the handshake session on
+    # every request. The wrapper carries the suite session; a request naming its own
+    # sessionId (the session family) keeps it, and the omitSession probe bypasses it.
+    raw_post = post
+    suite_session_id = str(handshake_result.get("sessionId") or "")
+
+    async def _session_post(method: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        if (
+            suite_session_id
+            and method not in ("oumv/handshake", "oumv/disconnect")
+            and "sessionId" not in params
+        ):
+            params = {**params, "sessionId": suite_session_id}
+        return await raw_post(method, params)
+
+    post = _session_post
+
     for case in spec["cases"]:
         # stdio is a single stream with one reader; concurrent requests cannot be
         # framed there, so the parallel OCC case runs only on HTTP/WS transports.
@@ -950,6 +967,14 @@ async def run_conformance(
         if not _capability_enabled(capabilities, str(case.get("requiresCapability") or "")):
             continue
         outcome = {"id": case["id"], "level": case["level"], "status": "passed", "error": ""}
+        # Wire 1.11.0: the runtime must refuse a metered call without a sessionId.
+        if case.get("omitSession"):
+            body = await raw_post(case["method"], markers.substitute(case.get("params", {})))
+            message = _check(case, body, markers)
+            if message:
+                outcome["status"], outcome["error"] = "failed", message
+            results.append(outcome)
+            continue
         if case.get("rateLimitRequests"):
             outcome = await _run_rate_limit_case(case, post, spec, markers)
             results.append(outcome)

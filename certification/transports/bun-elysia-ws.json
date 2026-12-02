@@ -1,10 +1,10 @@
 {
   "adapterName": "bun-elysia-ws",
   "framework": "elysia",
-  "specVersion": "1.10.0",
-  "fixtureVersion": 29,
-  "total": 76,
-  "passed": 76,
+  "specVersion": "1.11.0",
+  "fixtureVersion": 30,
+  "total": 77,
+  "passed": 77,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -264,11 +264,6 @@
       "status": "passed"
     },
     {
-      "id": "timeout-answers-runtime-unavailable",
-      "level": 3,
-      "status": "passed"
-    },
-    {
       "id": "ws-state-notification",
       "level": 2,
       "status": "passed"
@@ -285,6 +280,11 @@
     },
     {
       "id": "apply-edit-batch-is-atomic",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-batch-stale-lease-refused",
       "level": 3,
       "status": "passed"
     },
@@ -404,12 +404,17 @@
       "status": "passed"
     },
     {
+      "id": "session-required-when-rate-limited",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "disconnected-session-is-rejected",
       "level": 1,
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T17:18:26.031Z",
+  "generatedAt": "2026-12-02T21:46:40.795Z",
   "environment": {
     "transport": "ws",
     "runtime": "bun 1.3.10"

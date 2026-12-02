@@ -33,7 +33,7 @@ func TestBatchReturnsOrderedArray(t *testing.T) {
 	handler := newBatchHandler(t)
 	body := `[
 	  {"jsonrpc":"2.0","id":1,"method":"oumv/handshake","params":{}},
-	  {"jsonrpc":"2.0","id":2,"method":"oumv/observe","params":{"level":"L1"}}
+	  {"jsonrpc":"2.0","id":2,"method":"oumv/handshake","params":{}}
 	]`
 	rec := post(t, handler, body)
 	if rec.Code != http.StatusOK {

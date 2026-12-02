@@ -1,10 +1,10 @@
 {
   "adapterName": "next-app-router-browser",
   "framework": "nextjs",
-  "specVersion": "1.9.0",
-  "fixtureVersion": 28,
-  "total": 83,
-  "passed": 83,
+  "specVersion": "1.11.0",
+  "fixtureVersion": 30,
+  "total": 86,
+  "passed": 86,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -274,6 +274,11 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-batch-stale-lease-refused",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "preview-edit-does-not-write",
       "level": 3,
       "status": "passed"
@@ -414,12 +419,22 @@
       "status": "passed"
     },
     {
+      "id": "handshake-runtime-info-workspace-root",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
     },
     {
       "id": "rate-limited-answers-retry-after",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "session-required-when-rate-limited",
       "level": 1,
       "status": "passed"
     },
@@ -444,7 +459,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T13:02:46.982Z",
+  "generatedAt": "2026-12-02T21:50:10.527Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

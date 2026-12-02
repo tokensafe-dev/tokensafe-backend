@@ -88,9 +88,9 @@ public final class OumvSpring {
 
     static final String NAME = "oumv-java-spring";
     static final String VERSION = "0.4.0";
-    static final String PROTOCOL_VERSION = "1.10.0";
+    static final String PROTOCOL_VERSION = "1.11.0";
     static final int SUPPORTED_MAJOR = 1;
-    static final int SUPPORTED_MINOR_MAX = 10;
+    static final int SUPPORTED_MINOR_MAX = 11;
     static final String PROFILE = "backend";
     static final String FRAMEWORK = "spring";
     static final String[] OBSERVE_LEVELS = { "L0", "L1", "L2", "L3" };
@@ -2236,6 +2236,8 @@ public final class OumvSpring {
         final Map<String, Long> expiries = new ConcurrentHashMap<>();
         /** §3.2 (wire 1.8.0): sessionId -> {limit, windowStartMs, used}. */
         final Map<String, long[]> budgets = new ConcurrentHashMap<>();
+        /** §3 (wire 1.11.0): sessionId -> sha256 of the auth token presented at handshake. */
+        final Map<String, String> bindings = new ConcurrentHashMap<>();
         final long ttlSeconds;
 
         static final int DEFAULT_RATE_LIMIT = 600;
@@ -2264,17 +2266,47 @@ public final class OumvSpring {
         }
 
         String create(long requestedTtl, long requestedLimit) {
+            return create(requestedTtl, requestedLimit, "");
+        }
+
+        /** SHA-256 of the configured auth token; the empty token maps to "". */
+        static String fingerprint(String token) {
+            if (token == null || token.isEmpty()) {
+                return "";
+            }
+            try {
+                byte[] hash = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
+                StringBuilder out = new StringBuilder(hash.length * 2);
+                for (byte value : hash) {
+                    out.append(String.format("%02x", value));
+                }
+                return out.toString();
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        String create(long requestedTtl, long requestedLimit, String binding) {
             String id = "sess-" + randomHex(8);
             long granted = Math.max(1, Math.min(86400, requestedTtl <= 0 ? ttlSeconds : requestedTtl));
             // Millisecond precision: a 1-second TTL must actually expire after ~1s.
             expiries.put(id, System.currentTimeMillis() + granted * 1000L);
             budgets.put(id, new long[] { clampRateLimit(requestedLimit), System.currentTimeMillis(), 0 });
+            bindings.put(id, binding == null ? "" : binding);
             return id;
         }
 
         /** Reports the retry hint in ms when the budget is exhausted, -1 when allowed. */
         long consume(String id) {
+            return consume(id, "");
+        }
+
+        /** Reports the retry hint in ms when the budget is exhausted, -1 when allowed. */
+        long consume(String id, String binding) {
             if (blank(id)) {
+                return -1;
+            }
+            if (!binding.equals(bindings.getOrDefault(id, ""))) {
                 return -1;
             }
             long[] budget = budgets.get(id);
@@ -2305,6 +2337,10 @@ public final class OumvSpring {
         }
 
         boolean validate(String id) {
+            return validate(id, "");
+        }
+
+        boolean validate(String id, String binding) {
             if (blank(id)) {
                 return true;
             }
@@ -2312,9 +2348,17 @@ public final class OumvSpring {
             if (expiry == null) {
                 return false;
             }
+            // Wire 1.11.0: a session replayed with a different credential is dead.
+            if (!binding.equals(bindings.getOrDefault(id, ""))) {
+                expiries.remove(id);
+                budgets.remove(id);
+                bindings.remove(id);
+                return false;
+            }
             if (System.currentTimeMillis() > expiry) {
                 expiries.remove(id);
                 budgets.remove(id);
+                bindings.remove(id);
                 return false;
             }
             return true;
@@ -2325,6 +2369,7 @@ public final class OumvSpring {
                 return false;
             }
             budgets.remove(id);
+            bindings.remove(id);
             return expiries.remove(id) != null;
         }
     }
@@ -2606,7 +2651,15 @@ public final class OumvSpring {
 
         void requireSession(Map<String, Object> params) throws RpcException {
             String sessionId = str(params, "sessionId");
-            if (!blank(sessionId) && !sessions.validate(sessionId)) {
+            String binding = Sessions.fingerprint(opts.token);
+            // Wire 1.11.0: a runtime that meters calls requires a session; a
+            // stateless caller cannot be budgeted or deduplicated.
+            if (blank(sessionId)) {
+                throw RpcException.validation("session_required",
+                        "sessionId is required by a runtime that meters calls; run oumv/handshake first",
+                        map());
+            }
+            if (!sessions.validate(sessionId, binding)) {
                 throw RpcException.validation("session_expired",
                         "unknown or expired sessionId " + sessionId + "; re-run oumv/handshake",
                         map("sessionId", sessionId));
@@ -2615,7 +2668,7 @@ public final class OumvSpring {
             // expired session is -32011, never -32012) and before dispatch, so a
             // refused call never takes effect.
             if (!blank(sessionId)) {
-                long retryAfterMs = sessions.consume(sessionId);
+                long retryAfterMs = sessions.consume(sessionId, binding);
                 if (retryAfterMs >= 0) {
                     throw RpcException.rateLimited(
                             "per-session request limit exhausted; retry after " + retryAfterMs + "ms",
@@ -2654,7 +2707,7 @@ public final class OumvSpring {
             }
             long requestedTtl = Sessions.clampTtl(intParam(params, "sessionTtlSeconds", 0));
             long requestedRateLimit = intParam(params, "rateLimitRequests", 0);
-            String sessionId = sessions.create(requestedTtl, requestedRateLimit);
+            String sessionId = sessions.create(requestedTtl, requestedRateLimit, Sessions.fingerprint(opts.token));
             Map<String, Object> capabilities = map(
                     "observe", map("levels", levels, "formats", list("json")),
                     // Causality is advertised only when a real dispatch can be observed:
@@ -5424,7 +5477,7 @@ public final class OumvSpring {
                 if ("OPTIONS".equalsIgnoreCase(httpMethod)) {
                     Headers headers = exchange.getResponseHeaders();
                     headers.set("Allow", "POST, OPTIONS");
-                    headers.set("Access-Control-Allow-Headers", "Content-Type, X-OUMV-Session-Token, Authorization");
+                    headers.set("Access-Control-Allow-Headers", "Content-Type, X-OUMV-Auth-Token, X-OUMV-Session-Token, Authorization");
                     headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
                     exchange.sendResponseHeaders(204, -1);
                     return;
@@ -5509,7 +5562,11 @@ public final class OumvSpring {
         }
 
         boolean authorized(HttpExchange exchange) {
-            String provided = exchange.getRequestHeaders().getFirst("X-OUMV-Session-Token");
+            String provided = exchange.getRequestHeaders().getFirst("X-OUMV-Auth-Token");
+            if (provided == null) {
+                // Legacy spelling, accepted as an alias until the next MAJOR (§2.2).
+                provided = exchange.getRequestHeaders().getFirst("X-OUMV-Session-Token");
+            }
             if (provided == null) {
                 String authorization = exchange.getRequestHeaders().getFirst("Authorization");
                 if (authorization != null && authorization.toLowerCase(Locale.ROOT).startsWith("bearer ")) {
@@ -5596,6 +5653,8 @@ public final class OumvSpring {
                             "readOnly", opts.readOnly),
                     "startedAt", DateTimeFormatter.ISO_INSTANT.format(Instant.now()));
             if (opts.token != null) {
+                descriptor.put("authToken", opts.token);
+                // Legacy alias for one MINOR (§9.2, wire 1.11.0).
                 descriptor.put("sessionToken", opts.token);
             }
             registry.put("backend", descriptor);

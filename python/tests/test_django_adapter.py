@@ -29,32 +29,42 @@ def _application(tmp_path, **kwargs):
 def _rpc(application, method, params=None):
     import json
 
-    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode()
-    captured = {}
+    def call(rpc_method, rpc_params):
+        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": rpc_method, "params": rpc_params or {}}).encode()
+        captured = {}
 
-    def start_response(status, headers):
-        captured["status"] = status
+        def start_response(status, headers):
+            captured["status"] = status
 
-    environ = {
-        "REQUEST_METHOD": "POST",
-        "PATH_INFO": "/__oumv/rpc",
-        "CONTENT_TYPE": "application/json",
-        "CONTENT_LENGTH": str(len(payload)),
-        "wsgi.input": __import__("io").BytesIO(payload),
-        "wsgi.url_scheme": "http",
-        "SERVER_NAME": "testserver",
-        "SERVER_PORT": "80",
-        # HTTP/1.1 always carries Host; the guard now refuses a request without it.
-        "HTTP_HOST": "127.0.0.1:8000",
-    }
-    body = b"".join(application(environ, start_response))
-    return json.loads(body.decode())
+        environ = {
+            "REQUEST_METHOD": "POST",
+            "PATH_INFO": "/__oumv/rpc",
+            "CONTENT_TYPE": "application/json",
+            "CONTENT_LENGTH": str(len(payload)),
+            "wsgi.input": __import__("io").BytesIO(payload),
+            "wsgi.url_scheme": "http",
+            "SERVER_NAME": "testserver",
+            "SERVER_PORT": "80",
+            # HTTP/1.1 always carries Host; the guard now refuses a request without it.
+            "HTTP_HOST": "127.0.0.1:8000",
+        }
+        body = b"".join(application(environ, start_response))
+        return json.loads(body.decode())
+
+    body = dict(params or {})
+    # Wire 1.11.0: a metered runtime requires a handshake session on every call.
+    if method not in ("oumv/handshake", "oumv/disconnect") and "sessionId" not in body:
+        handshake = call("oumv/handshake", {})
+        session_id = (handshake.get("result") or {}).get("sessionId")
+        if session_id:
+            body["sessionId"] = session_id
+    return call(method, body)
 
 
 def test_handshake_serves_wire_1_8_and_discovers_urls(tmp_path):
     application = _application(tmp_path)
-    handshake = _rpc(application, "oumv/handshake", {"protocolVersion": "1.10.0"})["result"]
-    assert handshake["protocolVersion"] == "1.10.0"
+    handshake = _rpc(application, "oumv/handshake", {"protocolVersion": "1.11.0"})["result"]
+    assert handshake["protocolVersion"] == "1.11.0"
     assert handshake["runtimeInfo"]["framework"] == "django"
     assert "sse" not in handshake["capabilities"]["transports"]
 

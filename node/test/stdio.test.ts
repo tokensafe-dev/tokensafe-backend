@@ -71,18 +71,23 @@ describe('stdio transport (§2.5)', () => {
     const attachment = attachStdio(runtime, { input, output });
 
     try {
+      // Wire 1.11.0: establish the session first — a metered runtime refuses
+      // stateless calls, and a batch cannot learn an id issued inside itself.
+      input.write(JSON.stringify({ jsonrpc: '2.0', id: 'session', method: 'oumv/handshake', params: {} }) + '\n');
+      await waitFor(() => lines.length === 1);
+      const sessionId = lines[0].result.sessionId;
       input.write(
         JSON.stringify([
-          { jsonrpc: '2.0', id: 1, method: 'oumv/handshake', params: {} },
-          { jsonrpc: '2.0', method: 'oumv/observe', params: { level: 'L0' } },
-          { jsonrpc: '2.0', id: 2, method: 'oumv/observe', params: { level: 'L0' } },
+          { jsonrpc: '2.0', id: 1, method: 'oumv/observe', params: { level: 'L0', sessionId } },
+          { jsonrpc: '2.0', method: 'oumv/observe', params: { level: 'L0', sessionId } },
+          { jsonrpc: '2.0', id: 2, method: 'oumv/observe', params: { level: 'L0', sessionId } },
         ]) + '\n'
       );
-      await waitFor(() => lines.length === 1);
-      expect(Array.isArray(lines[0])).toBe(true);
-      expect(lines[0]).toHaveLength(2);
-      expect(lines[0][0].id).toBe(1);
-      expect(lines[0][1].result.level).toBe('L0');
+      await waitFor(() => lines.length === 2);
+      expect(Array.isArray(lines[1])).toBe(true);
+      expect(lines[1]).toHaveLength(2);
+      expect(lines[1][0].id).toBe(1);
+      expect(lines[1][1].result.level).toBe('L0');
     } finally {
       attachment.close();
       await runtime.dispose();

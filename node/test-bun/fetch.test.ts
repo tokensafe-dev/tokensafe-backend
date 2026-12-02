@@ -34,7 +34,7 @@ describe('fetch binding (spec §2.2)', () => {
     expect(res.status).toBe(204);
     expect(res.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
     expect(res.headers.get('vary')).toBe('Origin');
-    expect(res.headers.get('access-control-allow-headers')).toContain('X-OUMV-Session-Token');
+    expect(res.headers.get('access-control-allow-headers')).toContain('X-OUMV-Auth-Token');
   });
 
   it('dispatches a single request and answers 200 with the result', async () => {
@@ -42,7 +42,7 @@ describe('fetch binding (spec §2.2)', () => {
     const res = await rpc(handlers, handshake);
     expect(res.status).toBe(200);
     const payload = (await res.json()) as any;
-    expect(payload.result.protocolVersion).toBe('1.10.0');
+    expect(payload.result.protocolVersion).toBe('1.11.0');
     expect(typeof payload.result.sessionId).toBe('string');
   });
 

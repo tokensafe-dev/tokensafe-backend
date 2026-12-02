@@ -179,7 +179,7 @@ export function createNextRouteHandlers(options: NextAdapterOptions = {}): NextR
       name: runtime.name,
       version: runtime.version,
       url: options.publicUrl,
-      ...(token ? { sessionToken: token } : {}),
+      ...(token ? { authToken: token } : {}),
       workspace: workspaceDir,
       capabilities: { observeLevels: ['L0', 'L1', 'L2', 'L3', 'L4'], transports: ['http', 'sse'] },
       ...(bridge ? { frontend: { bridge: true, clientPath: '/api/tokensafe/bridge?client=1' } } : {}),

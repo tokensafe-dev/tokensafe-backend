@@ -1,10 +1,10 @@
 {
   "adapterName": "node-express-sse",
   "framework": "express",
-  "specVersion": "1.10.0",
-  "fixtureVersion": 29,
-  "total": 86,
-  "passed": 86,
+  "specVersion": "1.11.0",
+  "fixtureVersion": 30,
+  "total": 87,
+  "passed": 87,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -264,11 +264,6 @@
       "status": "passed"
     },
     {
-      "id": "timeout-answers-runtime-unavailable",
-      "level": 3,
-      "status": "passed"
-    },
-    {
       "id": "sse-state-after-edit",
       "level": 2,
       "status": "passed"
@@ -285,6 +280,11 @@
     },
     {
       "id": "apply-edit-batch-is-atomic",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-batch-stale-lease-refused",
       "level": 3,
       "status": "passed"
     },
@@ -439,6 +439,11 @@
       "status": "passed"
     },
     {
+      "id": "session-required-when-rate-limited",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "disconnected-session-is-rejected",
       "level": 1,
       "status": "passed"
@@ -459,7 +464,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T17:01:02.131Z",
+  "generatedAt": "2026-12-02T21:45:28.198Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

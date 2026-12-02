@@ -56,14 +56,26 @@ func (d *Dispatcher) Handle(ctx context.Context, reqBytes []byte) *protocol.Oumv
 
 // sessionAware is implemented by runtimes that issue handshake sessions.
 type sessionAware interface {
-	ValidateSession(id string) bool
+	ValidateSession(id string, binding string) bool
 	Disconnect(id string) bool
+}
+
+// credentialBound is implemented by runtimes that bind sessions to their configured
+// auth token (wire 1.11.0). A runtime with one token reports its fingerprint.
+type credentialBound interface {
+	CredentialBinding() string
+}
+
+// sessionMetered is implemented by runtimes whose rate limit/idempotency makes a
+// sessionId mandatory on every non-handshake method (wire 1.11.0).
+type sessionMetered interface {
+	RequiresSession() bool
 }
 
 // rateLimited is implemented by runtimes that enforce the §3.2 per-session request
 // budget (wire 1.8.0). ConsumeRequest reports (retryAfterMs, allowed).
 type rateLimited interface {
-	ConsumeRequest(id string) (int, bool)
+	ConsumeRequest(id string, binding string) (int, bool)
 }
 
 func sessionIDFromParams(raw json.RawMessage) string {
@@ -82,6 +94,9 @@ func sessionIDFromParams(raw json.RawMessage) string {
 // EndSession closes the session a streaming connection was bound to (spec §2.4:
 // closing the socket ends the session). Returns false for an unknown or empty id.
 func (d *Dispatcher) EndSession(id string) bool {
+	if d == nil || d.adapter == nil {
+		return false
+	}
 	if sessions, ok := d.adapter.(sessionAware); ok && id != "" {
 		return sessions.Disconnect(id)
 	}
@@ -112,13 +127,28 @@ func (d *Dispatcher) Dispatch(ctx context.Context, req *protocol.OumvRequest) (r
 
 	if sessions, ok := d.adapter.(sessionAware); ok {
 		sessionID := sessionIDFromParams(req.Params)
+		binding := ""
+		if bound, ok := d.adapter.(credentialBound); ok {
+			binding = bound.CredentialBinding()
+		}
 
 		if req.Method == protocol.MethodDisconnect {
 			closed := sessions.Disconnect(sessionID)
 			return protocol.NewSuccessResponse(req.ID, map[string]interface{}{"closed": closed})
 		}
 
-		if req.Method != protocol.MethodHandshake && !sessions.ValidateSession(sessionID) {
+		// Wire 1.11.0: a runtime that meters calls cannot enforce its budget on a
+		// stateless caller, so the session is mandatory, not advisory.
+		if req.Method != protocol.MethodHandshake && sessionID == "" {
+			if metered, ok := d.adapter.(sessionMetered); ok && metered.RequiresSession() {
+				return protocol.NewErrorResponse(req.ID, protocol.NewValidationFailedError(
+					"VALIDATION_FAILED: sessionId is required by a runtime that meters calls — run oumv/handshake first",
+					map[string]string{"reason": "session_required"},
+				))
+			}
+		}
+
+		if req.Method != protocol.MethodHandshake && !sessions.ValidateSession(sessionID, binding) {
 			return protocol.NewErrorResponse(req.ID, protocol.NewValidationFailedError(
 				"VALIDATION_FAILED: unknown or expired sessionId — re-run oumv/handshake",
 				map[string]string{"reason": "session_expired", "sessionId": sessionID},
@@ -130,7 +160,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, req *protocol.OumvRequest) (r
 		// takes effect. Handshake itself is never charged.
 		if req.Method != protocol.MethodHandshake && req.Method != protocol.MethodDisconnect {
 			if limiter, ok := d.adapter.(rateLimited); ok {
-				if retryAfterMs, allowed := limiter.ConsumeRequest(sessionID); !allowed {
+				if retryAfterMs, allowed := limiter.ConsumeRequest(sessionID, binding); !allowed {
 					return protocol.NewErrorResponse(req.ID, protocol.NewRateLimitedError(
 						"RATE_LIMITED: per-session request limit exhausted — retry after the hint",
 						map[string]interface{}{"reason": "rate_limited", "retryAfterMs": retryAfterMs},

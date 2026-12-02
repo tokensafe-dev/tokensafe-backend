@@ -202,6 +202,8 @@ public sealed class OumvSessions
     private sealed class State
     {
         public DateTimeOffset ExpiresAt { get; init; }
+        /// <summary>Wire 1.11.0: SHA-256 of the auth token presented at handshake.</summary>
+        public string Binding { get; init; } = "";
         public int Limit { get; init; }
         public DateTimeOffset WindowStart { get; set; }
         public int Used { get; set; }
@@ -222,15 +224,23 @@ public sealed class OumvSessions
 
     public static int Clamp(int seconds) => Math.Clamp(seconds, MinTtlSeconds, MaxTtlSeconds);
 
+    /// <summary>SHA-256 of the configured auth token; the empty token maps to "".</summary>
+    public static string Fingerprint(string? token)
+    {
+        if (string.IsNullOrEmpty(token)) return "";
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(token));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
     /// <summary>A requested budget only ever tightens the default (§3.2).</summary>
     public static int ClampRateLimit(int? requested) =>
         requested is null or <= 0
             ? DefaultRateLimit
             : Math.Min(Math.Clamp(requested.Value, 1, MaxRateLimitRequests), DefaultRateLimit);
 
-    public string Create(int ttlSeconds) => Create(ttlSeconds, null).Id;
+    public string Create(int ttlSeconds) => Create(ttlSeconds, null, "").Id;
 
-    public (string Id, int TtlSeconds, int RateLimit) Create(int ttlSeconds, int? requestedRateLimit)
+    public (string Id, int TtlSeconds, int RateLimit) Create(int ttlSeconds, int? requestedRateLimit, string binding = "")
     {
         var granted = Clamp(ttlSeconds);
         var limit = ClampRateLimit(requestedRateLimit);
@@ -239,6 +249,7 @@ public sealed class OumvSessions
         _sessions[id] = new State
         {
             ExpiresAt = now.AddSeconds(granted),
+            Binding = binding,
             Limit = limit,
             WindowStart = now,
             Used = 0,
@@ -250,10 +261,11 @@ public sealed class OumvSessions
     /// Charges one request to the session budget. Returns the retry hint in
     /// milliseconds when the window is exhausted, null when the call may proceed.
     /// </summary>
-    public int? Consume(string? id)
+    public int? Consume(string? id, string binding = "")
     {
         if (string.IsNullOrEmpty(id)) return null;
         if (!_sessions.TryGetValue(id, out var state)) return null;
+        if (state.Binding != binding) return null;
         var now = _time.GetUtcNow();
         if (now > state.ExpiresAt || state.Limit <= 0) return null;
         if ((now - state.WindowStart).TotalSeconds >= DefaultRateWindowSeconds)
@@ -270,10 +282,16 @@ public sealed class OumvSessions
         return null;
     }
 
-    public bool Validate(string? id)
+    public bool Validate(string? id, string binding = "")
     {
-        if (string.IsNullOrEmpty(id)) return true; // stateless callers are allowed
+        if (string.IsNullOrEmpty(id)) return true; // stateless callers are allowed only without a meter
         if (!_sessions.TryGetValue(id, out var state)) return false;
+        // Wire 1.11.0: a session replayed with a different credential is dead.
+        if (state.Binding != binding)
+        {
+            _sessions.TryRemove(id, out _);
+            return false;
+        }
         if (_time.GetUtcNow() > state.ExpiresAt)
         {
             _sessions.TryRemove(id, out _);

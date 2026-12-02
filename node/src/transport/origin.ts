@@ -41,7 +41,7 @@ export interface OriginPolicy {
   check(origin: string | string[] | null | undefined, host: string | string[] | null | undefined): OriginVerdict;
 }
 
-export const CORS_ALLOW_HEADERS = 'Content-Type, Authorization, X-OUMV-Session-Token, Last-Event-ID';
+export const CORS_ALLOW_HEADERS = 'Content-Type, Authorization, X-OUMV-Auth-Token, X-OUMV-Session-Token, Last-Event-ID';
 export const CORS_ALLOW_METHODS = 'GET, POST, OPTIONS';
 
 /** Splits a comma-separated env value into trimmed, non-empty entries. */
