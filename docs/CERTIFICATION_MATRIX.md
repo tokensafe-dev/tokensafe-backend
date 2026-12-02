@@ -14,7 +14,7 @@ Do not edit by hand; re-run the certifier and the script instead.
 | go-chi | go-chi.json | 3 | 78/78 | 1.8.0 | 25 | capability, cases, discovery, session, wire | 2026-12-02T02:59:06Z |
 | go-gin | go-gin-readonly.json | 3 | 44/44 | 1.8.0 | 25 | capability, cases, discovery, session, wire | 2026-12-02T02:59:10Z |
 | go-gin | go-gin.json | 3 | 78/78 | 1.8.0 | 25 | capability, cases, discovery, session, wire | 2026-12-02T02:59:04Z |
-| go-stdhttp | go-stdhttp-query-disabled.json | 3 | 78/78 | 1.8.0 | 25 | capability, cases, discovery, policy, session, wire | 2026-12-02T03:00:49.243Z |
+| go-stdhttp | go-stdhttp-query-disabled.json | 3 | 78/78 | 1.8.0 | 25 | capability, cases, discovery, policy, session, wire | 2026-12-02T03:12:41.492Z |
 | go-stdhttp | go-stdhttp-readonly.json | 3 | 44/44 | 1.8.0 | 25 | capability, cases, discovery, session, wire | 2026-12-02T02:59:13Z |
 | go-stdhttp | go-stdhttp.json | 3 | 78/78 | 1.8.0 | 25 | capability, cases, discovery, session, wire | 2026-12-02T02:59:08Z |
 | java-spring | java-spring-readonly.json | 3 | 32/32 | 1.8.0 | 25 | capability, cases, session, wire | 2026-12-02T03:01:10.189Z |
@@ -31,7 +31,7 @@ Do not edit by hand; re-run the certifier and the script instead.
 | python-django | python-django-query-disabled.json | 3 | 78/78 | 1.8.0 | 25 | capability, cases, discovery, policy, session, wire | 2026-12-02T03:00:38.273Z |
 | python-django | python-django-readonly.json | 3 | 44/44 | 1.8.0 | 25 | capability, cases, discovery, session, wire | 2026-12-02T03:00:34.834Z |
 | python-django | python-django.json | 3 | 78/78 | 1.8.0 | 25 | capability, cases, discovery, session, wire | 2026-12-02T03:00:32.515Z |
-| python-fastapi | python-fastapi-query-disabled.json | 3 | 78/78 | 1.8.0 | 25 | capability, cases, discovery, policy, session, wire | 2026-12-02T03:00:52.439Z |
+| python-fastapi | python-fastapi-query-disabled.json | 3 | 78/78 | 1.8.0 | 25 | capability, cases, discovery, policy, session, wire | 2026-12-02T03:12:50.863Z |
 | python-fastapi | python-fastapi-readonly.json | 3 | 44/44 | 1.8.0 | 25 | capability, cases, discovery, session, wire | 2026-12-02T02:59:19Z |
 | python-fastapi | python-fastapi.json | 3 | 78/78 | 1.8.0 | 25 | absence, capability, cases, discovery, session, wire | 2026-12-02T02:59:18Z |
 | python-flask | python-flask-query-disabled.json | 3 | 78/78 | 1.8.0 | 25 | capability, cases, discovery, policy, session, wire | 2026-12-02T03:00:29.052Z |
