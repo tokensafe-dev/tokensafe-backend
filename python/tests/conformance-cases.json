@@ -1724,5 +1724,23 @@
         }
       }
     }
+  ],
+  "timeoutCases": [
+    {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "requiresCapability": "verify.build",
+      "method": "oumv/build",
+      "params": {
+        "command": "sleep 2",
+        "timeoutMs": 500
+      },
+      "expectError": {
+        "code": -32008,
+        "data": {
+          "reason": "timeout"
+        }
+      }
+    }
   ]
 }
