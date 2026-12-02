@@ -3,8 +3,8 @@
   "framework": "node",
   "specVersion": "1.8.0",
   "fixtureVersion": 25,
-  "total": 63,
-  "passed": 63,
+  "total": 64,
+  "passed": 64,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -249,6 +249,11 @@
       "status": "passed"
     },
     {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-batch-applies-all",
       "level": 3,
       "status": "passed"
@@ -344,7 +349,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:34:54.107Z",
+  "generatedAt": "2026-12-02T02:59:26.583Z",
   "environment": {
     "transport": "stdio",
     "node": "v22.16.0"

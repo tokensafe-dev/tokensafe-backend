@@ -3,8 +3,8 @@
   "framework": "express",
   "specVersion": "1.8.0",
   "fixtureVersion": 25,
-  "total": 67,
-  "passed": 67,
+  "total": 68,
+  "passed": 68,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -254,6 +254,11 @@
       "status": "passed"
     },
     {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "ws-state-notification",
       "level": 2,
       "status": "passed"
@@ -364,7 +369,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:34:54.224Z",
+  "generatedAt": "2026-12-02T02:59:28.071Z",
   "environment": {
     "transport": "ws",
     "node": "v22.16.0"

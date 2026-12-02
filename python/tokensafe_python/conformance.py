@@ -743,6 +743,7 @@ async def run_conformance(
     discovery: Optional[Dict[str, Any]] = None,
     wire: Optional[Dict[str, Any]] = None,
     transport: str = "http",
+    timeout_cases: bool = False,
 ) -> Dict[str, Any]:
     """Runs every fixture case through ``post`` and returns a certification report.
 
@@ -837,6 +838,20 @@ async def run_conformance(
                     outcome["status"] = "failed"
                     outcome["error"] = message
         results.append(outcome)
+
+    # Opt-in timeout family: only a certifier that asks exercises a slow build.
+    if timeout_cases:
+        for case in spec.get("timeoutCases") or []:
+            if (case.get("requiresCapability")
+                    and not _capability_enabled(capabilities, str(case["requiresCapability"]))):
+                continue
+            outcome = {"id": case["id"], "level": case["level"], "status": "passed", "error": ""}
+            body = await post(case["method"], markers.substitute(case.get("params", {})))
+            message = _check(case, body, markers)
+            if message:
+                outcome["status"] = "failed"
+                outcome["error"] = message
+            results.append(outcome)
 
     # Capability cases prove an advertised claim; a runtime that does not make the
     # claim is not penalised, the case simply is not part of its report.

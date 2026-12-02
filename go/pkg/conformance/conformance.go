@@ -94,6 +94,9 @@ type Spec struct {
 	// workspace policy off (`Run(..., WithPolicy())`): the refusal shape §3.1 rule 5
 	// reserves for a registered method, not method absence.
 	PolicyCases []Case `json:"policyCases"`
+	// TimeoutCases are opt-in (Options.TimeoutCases): a build whose budget is
+	// smaller than the command's runtime answers -32008 reason=timeout.
+	TimeoutCases []Case `json:"timeoutCases,omitempty"`
 	// AbsenceCases prove the negative contract: an unadvertised capability is
 	// refused with -32006, never silently ignored (spec §4.5, revision v1.18).
 	AbsenceCases []Case `json:"absenceCases"`
@@ -116,6 +119,8 @@ type Options struct {
 	// capability cases — which require the permission this run switches off — are
 	// left out of the report.
 	Policy bool
+	// TimeoutCases runs the fixture file's opt-in timeout family.
+	TimeoutCases bool
 	// Profile is the adapter profile (`frontend` | `backend`); discovery and
 	// absence cases may be profile-scoped.
 	Profile string
@@ -131,6 +136,9 @@ type Option func(*Options)
 // WithPolicy runs the fixture file's policyCases and drops the query capability
 // cases (they need the permission the target has switched off).
 func WithPolicy() Option { return func(o *Options) { o.Policy = true } }
+
+// WithTimeoutCases runs the fixture file's opt-in timeout family.
+func WithTimeoutCases() Option { return func(o *Options) { o.TimeoutCases = true } }
 
 // Markers carries the concrete values substituted for ${MARKER} placeholders.
 // Every runner supplies its own language-appropriate content.
@@ -366,6 +374,20 @@ func Run(dispatcher Dispatcher, spec Spec, markers Markers, opts ...Option) Repo
 				if errMsg := check(*tc.FollowUp, follow, markers); errMsg != "" {
 					result.Status, result.Error = "failed", "follow-up: "+errMsg
 				}
+			}
+			report.Cases = append(report.Cases, result)
+		}
+	}
+
+	if options.TimeoutCases {
+		for _, tc := range spec.TimeoutCases {
+			if !capabilityEnabled(capabilities, tc.RequiresCapability) {
+				continue
+			}
+			result := CaseResult{ID: tc.ID, Level: tc.Level, Status: "passed"}
+			resp := dispatch(dispatcher, tc.ID, tc.Method, markers.substitute(tc.Params))
+			if errMsg := check(tc, resp, markers); errMsg != "" {
+				result.Status, result.Error = "failed", errMsg
 			}
 			report.Cases = append(report.Cases, result)
 		}

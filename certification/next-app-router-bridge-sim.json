@@ -3,8 +3,8 @@
   "framework": "nextjs",
   "specVersion": "1.8.0",
   "fixtureVersion": 25,
-  "total": 83,
-  "passed": 83,
+  "total": 84,
+  "passed": 84,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -254,6 +254,11 @@
       "status": "passed"
     },
     {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-batch-applies-all",
       "level": 3,
       "status": "passed"
@@ -444,7 +449,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:34:52.838Z",
+  "generatedAt": "2026-12-02T02:59:25.448Z",
   "environment": {
     "transport": "http",
     "auth": "required",

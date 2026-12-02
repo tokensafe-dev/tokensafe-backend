@@ -155,10 +155,11 @@ func newRuntimeWithCapabilities(t *testing.T, name, workspaceDir string, mutate,
 		Version:      "cert",
 		WorkspaceDir: workspaceDir,
 		Runtime: &oumv.RuntimeConfig{
-			Enabled:      true,
-			Environment:  oumv.EnvDevelopment,
-			WorkspaceDir: workspaceDir,
-			Transport:    oumv.TransportConfig{Enabled: true, Host: "127.0.0.1", Path: "/__oumv/rpc"},
+			Enabled:        true,
+			BuildAllowlist: []string{"sleep 2"},
+			Environment:    oumv.EnvDevelopment,
+			WorkspaceDir:   workspaceDir,
+			Transport:      oumv.TransportConfig{Enabled: true, Host: "127.0.0.1", Path: "/__oumv/rpc"},
 			Capabilities: oumv.CapabilitiesConfig{
 				Observe:    true,
 				Understand: true,
@@ -283,12 +284,15 @@ func startCertServer(t *testing.T, workspaceDir string, build func() http.Handle
 		conformance.WithProfile("backend"),
 		conformance.WithDiscovery(workspaceDir, home, base+"/__oumv/rpc"),
 		conformance.WithWireHTTP(base+"/__oumv/rpc", ""),
+		conformance.WithTimeoutCases(),
 	}
 }
 
 // TestAdapterCertification certifies each framework adapter over HTTP and writes
 // a machine-readable report (CERT_OUT_DIR) so the level claim is reproducible.
 func TestAdapterCertification(t *testing.T) {
+	// The timeout family needs a slow command the host allowlists.
+	t.Setenv("TOKENSAFE_OUMV_BUILD_ALLOWLIST", "sleep 2")
 	spec, err := conformance.LoadCases(filepath.Join("..", "oumv", "testdata", "conformance-cases.json"))
 	if err != nil {
 		t.Fatal(err)
