@@ -1,7 +1,7 @@
 {
   "adapterName": "next-app-router-bridge-sim",
   "framework": "nextjs",
-  "specVersion": "1.8.0",
+  "specVersion": "1.9.0",
   "fixtureVersion": 28,
   "total": 89,
   "passed": 89,
@@ -474,7 +474,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T11:58:08.611Z",
+  "generatedAt": "2026-12-02T12:56:53.902Z",
   "environment": {
     "transport": "http",
     "auth": "required",

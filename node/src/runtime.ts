@@ -22,7 +22,7 @@ import { SessionRegistry } from './sessions.js';
 import { CancellationRegistry, requestCancelled } from './cancellation.js';
 import type { BrowserBridge, BrowserSnapshot } from './browser/types.js';
 
-export const PROTOCOL_VERSION = '1.8.0';
+export const PROTOCOL_VERSION = '1.9.0';
 
 /**
  * Writes through a same-directory temp file + rename: a concurrent reader sees
@@ -446,7 +446,7 @@ export class OumvRuntime {
       const [majorRaw, minorRaw] = requestedVersion.split('.');
       const major = Number(majorRaw);
       const minor = Number(minorRaw);
-      if (!Number.isInteger(major) || !Number.isInteger(minor) || major !== 1 || minor > 8) {
+      if (!Number.isInteger(major) || !Number.isInteger(minor) || major !== 1 || minor > 9) {
         throw unsupported(
           `UNSUPPORTED_CAPABILITY: protocol version ${requestedVersion} (this runtime serves ${PROTOCOL_VERSION})`,
         );

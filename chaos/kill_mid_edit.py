@@ -48,7 +48,7 @@ def rpc(url: str, method: str, params: dict, timeout: float = 30.0) -> dict:
 
 def wait_ready(url: str, deadline: float) -> str:
     while time.time() < deadline:
-        reply = rpc(url, "oumv/handshake", {"protocolVersion": "1.8.0"}, timeout=1.0)
+        reply = rpc(url, "oumv/handshake", {"protocolVersion": "1.9.0"}, timeout=1.0)
         session = ((reply.get("result") or {}).get("sessionId")) if not reply.get("error") else None
         if session:
             return str(session)

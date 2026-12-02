@@ -622,19 +622,19 @@ describe('OumvRuntime core', () => {
       expect(error.data.suggestedWindow).toEqual({ startLine: 1, endLine: 4 });
     });
 
-    it('advertises mutate.inlineVerify on 1.8.0 and still refuses 1.9.0', () => {
+    it('advertises mutate.inlineVerify on 1.9.0 and still refuses 1.10.0', () => {
       const runtime = new OumvRuntime({ workspaceDir: process.cwd() });
-      const handshake: any = runtime.handshake({ protocolVersion: '1.8.0' });
-      expect(handshake.protocolVersion).toBe('1.8.0');
+      const handshake: any = runtime.handshake({ protocolVersion: '1.9.0' });
+      expect(handshake.protocolVersion).toBe('1.9.0');
       expect(handshake.capabilities.mutate.inlineVerify).toBe(true);
       expect(handshake.capabilities.sessions.rateLimit).toBe(true);
       expect(handshake.rateLimit).toEqual({ requests: 600, windowSeconds: 60 });
-      expect(() => runtime.handshake({ protocolVersion: '1.9.0' })).toThrowError(/UNSUPPORTED_CAPABILITY/);
+      expect(() => runtime.handshake({ protocolVersion: '1.10.0' })).toThrowError(/UNSUPPORTED_CAPABILITY/);
     });
 
     it('refuses the fourth request in a session that asked for a budget of three', async () => {
       const runtime = new OumvRuntime({ workspaceDir: process.cwd() });
-      const handshake: any = runtime.handshake({ protocolVersion: '1.8.0', rateLimitRequests: 3 });
+      const handshake: any = runtime.handshake({ protocolVersion: '1.9.0', rateLimitRequests: 3 });
       expect(handshake.rateLimit).toEqual({ requests: 3, windowSeconds: 60 });
       const { Dispatcher } = await import('../src/transport/dispatcher.js');
       const dispatcher = new Dispatcher(runtime);

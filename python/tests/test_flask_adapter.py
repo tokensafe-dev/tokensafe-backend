@@ -33,8 +33,8 @@ def _rpc(app, method, params=None):
 
 def test_handshake_serves_wire_1_8_and_discovers_routes(tmp_path):
     app = _app(tmp_path)
-    handshake = _rpc(app, "oumv/handshake", {"protocolVersion": "1.8.0"})["result"]
-    assert handshake["protocolVersion"] == "1.8.0"
+    handshake = _rpc(app, "oumv/handshake", {"protocolVersion": "1.9.0"})["result"]
+    assert handshake["protocolVersion"] == "1.9.0"
     assert handshake["profile"] == "backend"
     assert handshake["runtimeInfo"]["framework"] == "flask"
     assert handshake["rateLimit"]["requests"] == 600

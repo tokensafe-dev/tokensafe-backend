@@ -409,10 +409,10 @@ class OUMVRuntime:
                 major, minor = int(parts[0]), int(parts[1])
             except (IndexError, ValueError):
                 raise OumvError(UNSUPPORTED_CAPABILITY, f"UNSUPPORTED_CAPABILITY: protocol version {requested_version!r}")
-            if major != 1 or minor > 8:
+            if major != 1 or minor > 9:
                 raise OumvError(
                     UNSUPPORTED_CAPABILITY,
-                    f"UNSUPPORTED_CAPABILITY: protocol version {requested_version} (this runtime serves 1.8.0)",
+                    f"UNSUPPORTED_CAPABILITY: protocol version {requested_version} (this runtime serves 1.9.0)",
                 )
         requested_ttl = kwargs.get("sessionTtlSeconds")
         try:
@@ -483,9 +483,9 @@ class OUMVRuntime:
         if req_formats:
             caps["observe"]["formats"] = [fmt for fmt in caps["observe"]["formats"] if fmt in req_formats]
         return {
-            "protocolVersion": "1.8.0",
+            "protocolVersion": "1.9.0",
         # Both sides speak the older of the two when the MINOR is served.
-        "negotiatedVersion": requested_version or "1.8.0",
+        "negotiatedVersion": requested_version or "1.9.0",
             "profile": "backend",
             "sessionId": session_id,
             "ttlSeconds": granted_ttl,

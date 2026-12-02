@@ -1,7 +1,7 @@
 {
   "adapterName": "java-spring",
   "framework": "spring",
-  "specVersion": "1.8.0",
+  "specVersion": "1.9.0",
   "fixtureVersion": 28,
   "total": 34,
   "passed": 34,
@@ -199,7 +199,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T11:59:49.286Z",
+  "generatedAt": "2026-12-02T12:58:51.555Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

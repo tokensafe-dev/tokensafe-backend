@@ -853,17 +853,17 @@ public sealed class RuntimeTests : IDisposable
     }
 
     [Fact]
-    public async Task Handshake_advertises_inline_verify_and_accepts_wire_1_8()
+    public async Task Handshake_advertises_inline_verify_and_accepts_wire_1_9()
     {
-        var response = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.8.0" });
+        var response = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.9.0" });
         Assert.Null(response!["error"]);
-        Assert.Equal("1.8.0", response["result"]!["protocolVersion"]!.GetValue<string>());
+        Assert.Equal("1.9.0", response["result"]!["protocolVersion"]!.GetValue<string>());
         Assert.True(response["result"]!["capabilities"]!["mutate"]!["inlineVerify"]!.GetValue<bool>());
         Assert.True(response["result"]!["capabilities"]!["sessions"]!["rateLimit"]!.GetValue<bool>());
         Assert.Equal(600, response["result"]!["rateLimit"]!["requests"]!.GetValue<int>());
         Assert.Equal(60, response["result"]!["rateLimit"]!["windowSeconds"]!.GetValue<int>());
 
-        var future = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.9.0" });
+        var future = await Call("oumv/handshake", new JsonObject { ["protocolVersion"] = "1.10.0" });
         Assert.Equal(OumvErrorCode.UnsupportedCapability, ErrorCode(future));
     }
 
@@ -872,7 +872,7 @@ public sealed class RuntimeTests : IDisposable
     {
         var handshake = await Call("oumv/handshake", new JsonObject
         {
-            ["protocolVersion"] = "1.8.0",
+            ["protocolVersion"] = "1.9.0",
             ["rateLimitRequests"] = 3,
         });
         Assert.Null(handshake!["error"]);
