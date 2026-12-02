@@ -3,8 +3,8 @@
   "framework": "elysia",
   "specVersion": "1.11.0",
   "fixtureVersion": 30,
-  "total": 77,
-  "passed": 77,
+  "total": 78,
+  "passed": 78,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -264,6 +264,11 @@
       "status": "passed"
     },
     {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "ws-state-notification",
       "level": 2,
       "status": "passed"
@@ -414,7 +419,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T21:46:40.795Z",
+  "generatedAt": "2026-12-02T22:42:31.673Z",
   "environment": {
     "transport": "ws",
     "runtime": "bun 1.3.10"
