@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/adapters/stdhttp"
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/db"
@@ -36,6 +37,22 @@ func main() {
 		cfg.Security.AuthToken = *token
 		cfg.Security.AuthenticationRequired = true
 	}
+	// Production gate certificate: run through the same ResolveRuntimeConfig the
+	// adapters use, so APP_ENV=production without a token mounts no RPC route while
+	// the token-acknowledged instance does.
+	if os.Getenv("TOKENSAFE_CERT_PRODUCTION") == "1" {
+		base := oumv.DefaultDevelopmentRuntimeConfig()
+		base.Environment = oumv.EnvProduction
+		if *token != "" {
+			base.Security.AuthToken = *token
+			base.Security.AuthenticationRequired = true
+		}
+		resolved, err := oumv.ResolveRuntimeConfig(base)
+		if err != nil {
+			log.Fatalf("production config: %v", err)
+		}
+		cfg = &resolved
+	}
 	// §14.2 workspace policy: the policy certificate runs the same server with the
 	// query permission switched off — oumv/query stays registered and answers -32007.
 	if os.Getenv("TOKENSAFE_CERT_QUERY_DISABLED") == "1" {
@@ -51,6 +68,21 @@ func main() {
 	// §14.2 policy certificate has a registered query method to refuse with -32007.
 	rt.SetDBSandbox(db.NewMemorySandboxWithReads())
 
+	// A disabled production runtime must look unmounted: no stdhttp RPC mux at all.
+	if !rt.IsEnabled() || !rt.Config().Transport.Enabled {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /api/v1/orders", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"orders":[]}`))
+		})
+		server := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+		log.Printf("OUMV disabled (environment=production, no acknowledgement): %s", *addr)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatal(err)
+		}
+		return
+	}
 	mux := stdhttp.NewServeMux(rt)
 	mux.HandleFunc("GET /api/v1/orders", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

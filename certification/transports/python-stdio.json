@@ -2,7 +2,7 @@
   "adapterName": "python-stdio",
   "framework": "python",
   "specVersion": "1.8.0",
-  "fixtureVersion": 27,
+  "fixtureVersion": 28,
   "total": 67,
   "passed": 67,
   "failed": 0,
@@ -430,7 +430,7 @@
       "error": ""
     }
   ],
-  "generatedAt": "2026-12-02T09:49:57Z",
+  "generatedAt": "2026-12-02T11:58:01Z",
   "environment": {
     "transport": "stdio",
     "python": "3.13.5"

@@ -2,7 +2,7 @@
   "adapterName": "next-app-router",
   "framework": "nextjs",
   "specVersion": "1.8.0",
-  "fixtureVersion": 27,
+  "fixtureVersion": 28,
   "total": 44,
   "passed": 44,
   "failed": 0,
@@ -249,7 +249,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:50:05.575Z",
+  "generatedAt": "2026-12-02T11:58:10.106Z",
   "environment": {
     "transport": "http",
     "runtime": "next-app-router-route-handler",

@@ -2,7 +2,7 @@
   "adapterName": "node-fastify",
   "framework": "fastify",
   "specVersion": "1.8.0",
-  "fixtureVersion": 27,
+  "fixtureVersion": 28,
   "total": 44,
   "passed": 44,
   "failed": 0,
@@ -249,7 +249,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:50:04.198Z",
+  "generatedAt": "2026-12-02T11:58:08.728Z",
   "environment": {
     "transport": "http",
     "node": "v22.16.0"

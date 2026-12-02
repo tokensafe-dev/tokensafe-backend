@@ -2,7 +2,7 @@
   "adapterName": "python-flask",
   "framework": "flask",
   "specVersion": "1.8.0",
-  "fixtureVersion": 27,
+  "fixtureVersion": 28,
   "total": 46,
   "passed": 46,
   "failed": 0,
@@ -259,7 +259,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:51:10.413Z",
+  "generatedAt": "2026-12-02T11:59:15.366Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

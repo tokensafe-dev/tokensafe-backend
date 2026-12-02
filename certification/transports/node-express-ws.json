@@ -2,7 +2,7 @@
   "adapterName": "node-express-ws",
   "framework": "express",
   "specVersion": "1.8.0",
-  "fixtureVersion": 27,
+  "fixtureVersion": 28,
   "total": 73,
   "passed": 73,
   "failed": 0,
@@ -394,7 +394,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:50:06.679Z",
+  "generatedAt": "2026-12-02T11:58:11.263Z",
   "environment": {
     "transport": "ws",
     "node": "v22.16.0"

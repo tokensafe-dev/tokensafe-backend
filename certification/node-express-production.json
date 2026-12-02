@@ -1,0 +1,37 @@
+{
+  "adapterName": "node-express",
+  "framework": "express",
+  "specVersion": "1.8.0",
+  "fixtureVersion": 28,
+  "total": 2,
+  "passed": 2,
+  "failed": 0,
+  "skipped": 0,
+  "attainedLevel": 1,
+  "levels": {
+    "1": "passed",
+    "2": "skipped",
+    "3": "skipped"
+  },
+  "familyCoverage": {},
+  "notRun": [],
+  "cases": [
+    {
+      "id": "production-locked-endpoint-is-unavailable",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "production-acked-endpoint-serves",
+      "level": 1,
+      "status": "passed"
+    }
+  ],
+  "generatedAt": "2026-12-02T11:57:26.895Z",
+  "environment": {
+    "transport": "http",
+    "production": "gate",
+    "profile": "backend",
+    "node": "v22.16.0"
+  }
+}

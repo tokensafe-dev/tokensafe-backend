@@ -241,6 +241,17 @@ jobs:
           TOKENSAFE_OUMV_BUILD_ALLOWLIST: sleep 2
         run: bun test test-bun
 
+      # The §8 production gate: APP_ENV=production without an acknowledgement must
+      # answer 404 on /__oumv/rpc, the token-acknowledged instance must serve.
+      - name: Generate production gate certificates (Go, Python, Node)
+        env:
+          OUMV_REPO: ${{ github.workspace }}/vendor/oumv
+          REPORT_DUMMY: unused
+        run: |
+          ./go/certify-production.sh
+          ./python/certify-production.sh
+          ./node/certify-production.sh
+
       # Transport certificates boot a live application per runtime: the same
       # fixtures plus the push cases run over SSE and WebSocket, so the optional
       # bindings are proven by a report instead of by a unit test.
