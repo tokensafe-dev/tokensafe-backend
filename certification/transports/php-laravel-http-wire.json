@@ -2,7 +2,7 @@
   "adapterName": "php-laravel",
   "framework": "laravel",
   "specVersion": "1.8.0",
-  "fixtureVersion": 23,
+  "fixtureVersion": 24,
   "total": 12,
   "passed": 12,
   "failed": 0,
@@ -15,6 +15,7 @@
   },
   "familyCoverage": {
     "cases": "ran",
+    "crossSiteCases": "n/a",
     "discoveryCases": "ran",
     "wireCases": "ran"
   },
@@ -81,7 +82,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T15:21:26.465Z",
+  "generatedAt": "2026-12-02T02:17:03.421Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

@@ -2,7 +2,7 @@
   "adapterName": "go-gin",
   "framework": "gin",
   "specVersion": "1.8.0",
-  "fixtureVersion": 23,
+  "fixtureVersion": 24,
   "total": 44,
   "passed": 44,
   "failed": 0,
@@ -248,5 +248,5 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T15:17:10Z"
+  "generatedAt": "2026-12-02T02:14:47Z"
 }

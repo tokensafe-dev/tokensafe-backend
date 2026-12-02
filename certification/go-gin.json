@@ -2,9 +2,9 @@
   "adapterName": "go-gin",
   "framework": "gin",
   "specVersion": "1.8.0",
-  "fixtureVersion": 23,
-  "total": 74,
-  "passed": 74,
+  "fixtureVersion": 24,
+  "total": 75,
+  "passed": 75,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -124,6 +124,11 @@
     },
     {
       "id": "apply-edit-returns-real-occ-version",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "occ-parallel-single-winner",
       "level": 2,
       "status": "passed"
     },
@@ -398,5 +403,5 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T15:17:06Z"
+  "generatedAt": "2026-12-02T02:14:42Z"
 }

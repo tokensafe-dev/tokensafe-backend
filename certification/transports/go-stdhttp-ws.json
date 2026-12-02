@@ -2,9 +2,9 @@
   "adapterName": "go-stdhttp-ws",
   "framework": "net/http",
   "specVersion": "1.8.0",
-  "fixtureVersion": 23,
-  "total": 66,
-  "passed": 66,
+  "fixtureVersion": 24,
+  "total": 67,
+  "passed": 67,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -125,6 +125,11 @@
     },
     {
       "id": "apply-edit-returns-real-occ-version",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "occ-parallel-single-winner",
       "level": 2,
       "status": "passed"
     },
@@ -359,7 +364,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T18:14:48.954Z",
+  "generatedAt": "2026-12-02T02:15:52.531Z",
   "environment": {
     "transport": "ws",
     "profile": "backend",

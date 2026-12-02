@@ -2,9 +2,9 @@
   "adapterName": "node-stdio",
   "framework": "node",
   "specVersion": "1.8.0",
-  "fixtureVersion": 23,
-  "total": 61,
-  "passed": 61,
+  "fixtureVersion": 24,
+  "total": 62,
+  "passed": 62,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -18,6 +18,7 @@
     "pushCases": "n/a",
     "capabilityCases": "ran",
     "authCases": "n/a",
+    "crossSiteCases": "n/a",
     "absenceCases": "n/a",
     "discoveryCases": "n/a",
     "wireCases": "ran",
@@ -124,6 +125,11 @@
     },
     {
       "id": "apply-edit-returns-real-occ-version",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "occ-parallel-single-winner",
       "level": 2,
       "status": "passed"
     },
@@ -333,7 +339,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T15:19:35.777Z",
+  "generatedAt": "2026-12-02T02:15:39.275Z",
   "environment": {
     "transport": "stdio",
     "node": "v22.16.0"

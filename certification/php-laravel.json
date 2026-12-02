@@ -2,9 +2,9 @@
   "adapterName": "php-laravel",
   "framework": "laravel",
   "specVersion": "1.8.0",
-  "fixtureVersion": 23,
-  "total": 64,
-  "passed": 64,
+  "fixtureVersion": 24,
+  "total": 65,
+  "passed": 65,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -18,6 +18,7 @@
     "pushCases": "n/a",
     "capabilityCases": "ran",
     "authCases": "n/a",
+    "crossSiteCases": "n/a",
     "absenceCases": "n/a",
     "discoveryCases": "n/a",
     "wireCases": "ran",
@@ -124,6 +125,11 @@
     },
     {
       "id": "apply-edit-returns-real-occ-version",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "occ-parallel-single-winner",
       "level": 2,
       "status": "passed"
     },
@@ -348,7 +354,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T15:21:25.662Z",
+  "generatedAt": "2026-12-02T02:17:02.974Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",
