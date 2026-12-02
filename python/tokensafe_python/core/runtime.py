@@ -409,10 +409,10 @@ class OUMVRuntime:
                 major, minor = int(parts[0]), int(parts[1])
             except (IndexError, ValueError):
                 raise OumvError(UNSUPPORTED_CAPABILITY, f"UNSUPPORTED_CAPABILITY: protocol version {requested_version!r}")
-            if major != 1 or minor > 9:
+            if major != 1 or minor > 10:
                 raise OumvError(
                     UNSUPPORTED_CAPABILITY,
-                    f"UNSUPPORTED_CAPABILITY: protocol version {requested_version} (this runtime serves 1.9.0)",
+                    f"UNSUPPORTED_CAPABILITY: protocol version {requested_version} (this runtime serves 1.10.0)",
                 )
         requested_ttl = kwargs.get("sessionTtlSeconds")
         try:
@@ -483,9 +483,9 @@ class OUMVRuntime:
         if req_formats:
             caps["observe"]["formats"] = [fmt for fmt in caps["observe"]["formats"] if fmt in req_formats]
         return {
-            "protocolVersion": "1.9.0",
+            "protocolVersion": "1.10.0",
         # Both sides speak the older of the two when the MINOR is served.
-        "negotiatedVersion": requested_version or "1.9.0",
+        "negotiatedVersion": requested_version or "1.10.0",
             "profile": "backend",
             "sessionId": session_id,
             "ttlSeconds": granted_ttl,
@@ -497,6 +497,9 @@ class OUMVRuntime:
                 "name": "tokensafe-python",
                 "version": __version__,
                 "framework": self.framework,
+                # §3 (wire 1.10.0): the realpath this runtime serves.
+                "workspaceRoot": os.path.realpath(
+                    str(getattr(self.discovery, "project_root", "") or os.getcwd())),
             },
             "capabilities": caps,
         }
@@ -2204,6 +2207,7 @@ class OUMVRuntime:
             },
             "durationMs": total,
             "scope": {
+                "dispatch": "in-process",
                 "checked": ["one sandbox window over the dispatched steps"],
                 "notExecuted": not_executed,
                 "notSupported": ["browser/DOM assertions"],
@@ -2315,6 +2319,7 @@ class OUMVRuntime:
                 },
                 "durationMs": total,
                 "scope": {
+                    "dispatch": "in-process",
                     "checked": ["ordered multi-step ASGI dispatch against one app instance"],
                     "notExecuted": ["external processes", "real network", "persistent database state"],
                     "notSupported": ["browser/DOM assertions"],
@@ -2349,6 +2354,7 @@ class OUMVRuntime:
                 },
                 "durationMs": elapsed,
                 "scope": {
+                    "dispatch": "in-process",
                     "checked": ["in-process ASGI dispatch against the live app"],
                     "notExecuted": ["external processes", "real network", "persistent database state"],
                     "notSupported": ["browser/DOM assertions"],
@@ -2373,6 +2379,7 @@ class OUMVRuntime:
                 },
                 "durationMs": elapsed,
                 "scope": {
+                    "dispatch": "in-process",
                     "checked": ["in-process ASGI dispatch against the live app"],
                     "notExecuted": ["external processes", "real network", "persistent database state"],
                     "notSupported": ["browser/DOM assertions"],

@@ -11,7 +11,7 @@ namespace TokenSafe.Oumv;
 /// </summary>
 public sealed class OumvRuntime
 {
-    public const string ProtocolVersion = "1.9.0";
+    public const string ProtocolVersion = "1.10.0";
 
     private readonly OumvOptions _options;
     private readonly SourceEditor _editor;
@@ -289,7 +289,7 @@ public sealed class OumvRuntime
         {
             var parts = requestedVersion.Split('.');
             if (parts.Length < 2 || !int.TryParse(parts[0], out var major) || !int.TryParse(parts[1], out var minor) ||
-                major != 1 || minor > 9)
+                major != 1 || minor > 10)
                 throw OumvException.Unsupported(
                     $"UNSUPPORTED_CAPABILITY: protocol version {requestedVersion} (this runtime serves {ProtocolVersion})",
                     new Dictionary<string, object?> { ["reason"] = "unsupported_version" });
@@ -311,7 +311,8 @@ public sealed class OumvRuntime
             ("rateLimit", OumvJson.Obj(
                 ("requests", session.RateLimit),
                 ("windowSeconds", OumvSessions.DefaultRateWindowSeconds))),
-            ("runtimeInfo", OumvJson.Obj(("name", _options.Name), ("version", _options.Version), ("framework", "ASP.NET Core"))),
+            ("runtimeInfo", OumvJson.Obj(("name", _options.Name), ("version", _options.Version),
+                ("framework", "ASP.NET Core"), ("workspaceRoot", _editor.Root))),
             ("capabilities", Capabilities()));
     }
 
@@ -1270,6 +1271,7 @@ public sealed class OumvRuntime
         // "persistent database state" leaves the list only when the rollback was observed.
         if (outcome.RollbackStatus != "verified") notExecuted.Add("persistent database state");
         return OumvJson.Obj(
+            ("dispatch", "in-process"),
             ("checked", new[] { "in-memory endpoint dispatch", "status code" }),
             ("notExecuted", notExecuted),
             ("notSupported", new[] { "browser DOM" }));

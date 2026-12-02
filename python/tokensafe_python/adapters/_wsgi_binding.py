@@ -107,7 +107,7 @@ class WSGIBinding:
             "status": "ok",
             "runtime": "tokensafe-python",
             "framework": self.runtime.framework,
-            "protocolVersion": "1.9.0",
+            "protocolVersion": "1.10.0",
             "transports": ["http"],
         }
 

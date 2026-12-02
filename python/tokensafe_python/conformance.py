@@ -19,7 +19,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 
-SPEC_VERSION = "1.9.0"
+SPEC_VERSION = "1.10.0"
 
 
 @dataclass

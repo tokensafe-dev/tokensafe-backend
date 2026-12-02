@@ -1,10 +1,10 @@
 {
   "adapterName": "node-express-sse",
   "framework": "express",
-  "specVersion": "1.9.0",
-  "fixtureVersion": 28,
-  "total": 85,
-  "passed": 85,
+  "specVersion": "1.10.0",
+  "fixtureVersion": 29,
+  "total": 86,
+  "passed": 86,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -424,6 +424,11 @@
       "status": "passed"
     },
     {
+      "id": "handshake-runtime-info-workspace-root",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -454,7 +459,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T12:56:54.101Z",
+  "generatedAt": "2026-12-02T17:01:02.131Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

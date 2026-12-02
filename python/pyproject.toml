@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tokensafe-backend-python"
-version = "0.16.2"
+version = "0.16.3"
 description = "Universal Agent-Runtime Protocol (UARP / OUMV) Python runtime & FastAPI adapter"
 readme = "README.md"
 authors = [

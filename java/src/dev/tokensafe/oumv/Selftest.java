@@ -44,7 +44,7 @@ public final class Selftest {
         System.out.println();
         System.out.println("---- §14.2 read-only query (--db)");
         Map<String, Object> handshake = result(client.call("oumv/handshake",
-                OumvSpring.map("protocolVersion", "1.9.0")), "handshake");
+                OumvSpring.map("protocolVersion", "1.10.0")), "handshake");
         checkEquals(deep(handshake, "capabilities", "observeQuery", "readOnly"), Boolean.TRUE,
                 "with --db the handshake advertises observeQuery.readOnly");
 
@@ -71,7 +71,7 @@ public final class Selftest {
         System.out.println();
         System.out.println("---- §14.2 workspace policy (--no-query)");
         Map<String, Object> handshake = result(client.call("oumv/handshake",
-                OumvSpring.map("protocolVersion", "1.9.0")), "policy handshake");
+                OumvSpring.map("protocolVersion", "1.10.0")), "policy handshake");
         checkEquals(deep(handshake, "capabilities", "observeQuery", "readOnly"), Boolean.TRUE,
                 "policy keeps the capability advertised");
         Map<String, Object> refused = client.call("oumv/query", OumvSpring.map("sql", "SELECT 1"));
@@ -111,7 +111,7 @@ public final class Selftest {
                     "--root", root.toString(),
                     "--stdio")) {
                 Map<String, Object> plainHandshake = result(
-                        plain.call("oumv/handshake", OumvSpring.map("protocolVersion", "1.9.0")), "handshake");
+                        plain.call("oumv/handshake", OumvSpring.map("protocolVersion", "1.10.0")), "handshake");
                 checkEquals(deep(plainHandshake, "capabilities", "verify", "sandboxRollback"), Boolean.FALSE,
                         "without --sandbox-rollback the handshake does not claim verify.sandboxRollback");
             }
@@ -383,7 +383,7 @@ public final class Selftest {
         // ---- handshake -------------------------------------------------
         Map<String, Object> handshake = client.call("oumv/handshake", OumvSpring.map("protocolVersion", "1.0.0"));
         Map<String, Object> handshakeResult = result(handshake, "handshake");
-        check("1.9.0".equals(handshakeResult.get("protocolVersion")), "handshake serves protocol 1.9.0");
+        check("1.10.0".equals(handshakeResult.get("protocolVersion")), "handshake serves protocol 1.9.0");
         check("backend".equals(handshakeResult.get("profile")), "handshake profile is backend");
         check(handshakeResult.get("sessionId") instanceof String, "handshake issues a sessionId");
         String sessionId = String.valueOf(handshakeResult.get("sessionId"));
@@ -784,7 +784,7 @@ public final class Selftest {
 
         // ---- §3.2 per-session budget (wire 1.9.0) ----------------------
         Map<String, Object> limited = result(client.call("oumv/handshake",
-                OumvSpring.map("protocolVersion", "1.9.0", "rateLimitRequests", 3)), "handshake limited");
+                OumvSpring.map("protocolVersion", "1.10.0", "rateLimitRequests", 3)), "handshake limited");
         checkEquals(deep(limited, "capabilities", "sessions", "rateLimit"), Boolean.TRUE,
                 "the handshake advertises sessions.rateLimit");
         check(((Number) deep(limited, "rateLimit", "requests")).intValue() == 3,

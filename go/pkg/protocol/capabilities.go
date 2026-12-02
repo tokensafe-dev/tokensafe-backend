@@ -10,6 +10,8 @@ type ClientInfo struct {
 type RuntimeInfo struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// WorkspaceRoot is the realpath the runtime serves (§3, wire 1.10.0).
+	WorkspaceRoot string `json:"workspaceRoot"`
 }
 
 // ObserveCapability defines supported observe levels and formats.

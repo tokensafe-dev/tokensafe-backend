@@ -1,10 +1,10 @@
 {
   "adapterName": "go-stdhttp-sse",
   "framework": "net/http",
-  "specVersion": "1.9.0",
-  "fixtureVersion": 28,
-  "total": 90,
-  "passed": 90,
+  "specVersion": "1.10.0",
+  "fixtureVersion": 29,
+  "total": 91,
+  "passed": 91,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -434,6 +434,11 @@
       "status": "passed"
     },
     {
+      "id": "handshake-runtime-info-workspace-root",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "expired-session-is-rejected",
       "level": 3,
       "status": "passed"
@@ -479,7 +484,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T12:57:27.688Z",
+  "generatedAt": "2026-12-02T17:02:38.184Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",
