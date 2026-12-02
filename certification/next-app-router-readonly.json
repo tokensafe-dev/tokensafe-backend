@@ -2,9 +2,9 @@
   "adapterName": "next-app-router",
   "framework": "nextjs",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 43,
-  "passed": 43,
+  "fixtureVersion": 27,
+  "total": 44,
+  "passed": 44,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -242,9 +242,14 @@
       "id": "rate-limited-answers-retry-after",
       "level": 1,
       "status": "passed"
+    },
+    {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:18:49.715Z",
+  "generatedAt": "2026-12-02T09:50:05.575Z",
   "environment": {
     "transport": "http",
     "runtime": "next-app-router-route-handler",

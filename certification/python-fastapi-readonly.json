@@ -2,9 +2,9 @@
   "adapterName": "python-fastapi",
   "framework": "fastapi",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 45,
-  "passed": 45,
+  "fixtureVersion": 27,
+  "total": 46,
+  "passed": 46,
   "failed": 0,
   "skipped": 0,
   "familyCoverage": {
@@ -296,7 +296,13 @@
       "level": 1,
       "status": "passed",
       "error": ""
+    },
+    {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed",
+      "error": ""
     }
   ],
-  "generatedAt": "2026-12-02T09:18:39Z"
+  "generatedAt": "2026-12-02T09:49:55Z"
 }

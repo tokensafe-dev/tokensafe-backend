@@ -2,9 +2,9 @@
   "adapterName": "node-fastify-sse",
   "framework": "fastify",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 82,
-  "passed": 82,
+  "fixtureVersion": 27,
+  "total": 85,
+  "passed": 85,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -359,6 +359,16 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-batch-over-16-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-patch-target-not-unique",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "discovery-descriptor-registers-backend",
       "level": 1,
       "status": "passed"
@@ -424,6 +434,11 @@
       "status": "passed"
     },
     {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "auth-missing-token-is-refused",
       "level": 1,
       "status": "passed"
@@ -439,7 +454,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:18:53.420Z",
+  "generatedAt": "2026-12-02T09:50:09.334Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

@@ -67,6 +67,8 @@ class Markers:
     # Fixtures v22: a workspace symlink that resolves outside the root.
     symlink_file: str = "__oumv_conformance_symlink.txt"
     symlink_outside: str = "../oumv_conformance_outside.txt"
+    # fixtures v27: an unparsed (.txt) file the uniqueness case creates itself.
+    duplicate_file: str = "__oumv_conformance_duplicate.txt"
 
     def substitute(self, params: Dict[str, Any]) -> Dict[str, Any]:
         replacements = {
@@ -102,6 +104,7 @@ class Markers:
             "${BOM_CRLF_VERSION}": self.bom_crlf_version,
             "${SYMLINK_FILE}": self.symlink_file,
             "${SYMLINK_OUTSIDE}": self.symlink_outside,
+            "${DUPLICATE_FILE}": self.duplicate_file,
         }
         def walk(value: Any) -> Any:
             if isinstance(value, str):
@@ -951,22 +954,36 @@ async def run_conformance(
             outcome = await _run_rate_limit_case(case, post, spec, markers)
             results.append(outcome)
             continue
-        handshake = await post(
-            "oumv/handshake",
-            {"protocolVersion": spec.get("protocolVersion", SPEC_VERSION), "sessionTtlSeconds": case["ttlSeconds"]},
-        )
+        handshake_params: Dict[str, Any] = {
+            "protocolVersion": spec.get("protocolVersion", SPEC_VERSION)
+        }
+        ttl_seconds = case.get("ttlSeconds")
+        if ttl_seconds:
+            handshake_params["sessionTtlSeconds"] = ttl_seconds
+        handshake = await post("oumv/handshake", handshake_params)
         result = handshake.get("result") or {}
         granted = result.get("ttlSeconds")
         session_id = result.get("sessionId")
         if handshake.get("error"):
-            outcome["status"], outcome["error"] = "failed", f"handshake with sessionTtlSeconds failed: {handshake['error']}"
-        elif not isinstance(granted, int) or granted > case["ttlSeconds"]:
-            outcome["status"], outcome["error"] = (
-                "failed",
-                f"runtime granted ttlSeconds={granted!r}, expected <= {case['ttlSeconds']}",
-            )
+            outcome["status"], outcome["error"] = "failed", f"handshake with session params failed: {handshake['error']}"
         elif not isinstance(session_id, str) or not session_id:
             outcome["status"], outcome["error"] = "failed", "handshake returned no sessionId"
+        elif case.get("disconnect"):
+            closed = await post("oumv/disconnect", {"sessionId": session_id})
+            if closed.get("error"):
+                outcome["status"], outcome["error"] = "failed", f"oumv/disconnect failed: {closed['error']}"
+            else:
+                params = markers.substitute(case.get("params", {}))
+                params["sessionId"] = session_id
+                body = await post(case["method"], params)
+                message = _check(case, body, markers)
+                if message:
+                    outcome["status"], outcome["error"] = "failed", message
+        elif not isinstance(granted, int) or granted > ttl_seconds:
+            outcome["status"], outcome["error"] = (
+                "failed",
+                f"runtime granted ttlSeconds={granted!r}, expected <= {ttl_seconds}",
+            )
         else:
             await asyncio.sleep(granted + 0.3)
             params = markers.substitute(case.get("params", {}))

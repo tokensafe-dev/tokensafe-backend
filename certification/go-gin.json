@@ -2,9 +2,9 @@
   "adapterName": "go-gin",
   "framework": "gin",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 80,
-  "passed": 80,
+  "fixtureVersion": 27,
+  "total": 83,
+  "passed": 83,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -358,6 +358,16 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-batch-over-16-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-patch-target-not-unique",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "timeout-answers-runtime-unavailable",
       "level": 3,
       "status": "passed"
@@ -426,7 +436,12 @@
       "id": "rate-limited-answers-retry-after",
       "level": 1,
       "status": "passed"
+    },
+    {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:18:22Z"
+  "generatedAt": "2026-12-02T09:49:40Z"
 }

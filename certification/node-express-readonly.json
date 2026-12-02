@@ -2,9 +2,9 @@
   "adapterName": "node-express",
   "framework": "express",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 43,
-  "passed": 43,
+  "fixtureVersion": 27,
+  "total": 44,
+  "passed": 44,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -242,9 +242,14 @@
       "id": "rate-limited-answers-retry-after",
       "level": 1,
       "status": "passed"
+    },
+    {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:18:46.938Z",
+  "generatedAt": "2026-12-02T09:50:02.783Z",
   "environment": {
     "transport": "http",
     "node": "v22.16.0"

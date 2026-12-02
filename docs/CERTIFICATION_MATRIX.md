@@ -5,38 +5,38 @@ Do not edit by hand; re-run the certifier and the script instead.
 
 | Adapter | Certificate | Level | Cases | Wire | Fixtures | Families | Generated |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| bun-elysia | bun-elysia-query-disabled.json | 3 | 83/83 | 1.8.0 | 26 | auth, capability, cases, discovery, policy, session, wire | 2026-12-02T09:19:06.891Z |
-| bun-elysia | bun-elysia-readonly.json | 3 | 48/48 | 1.8.0 | 26 | auth, capability, cases, discovery, session, wire | 2026-12-02T09:19:04.508Z |
-| bun-elysia | bun-elysia.json | 3 | 83/83 | 1.8.0 | 26 | auth, capability, cases, discovery, session, wire | 2026-12-02T09:18:58.403Z |
-| dotnet-aspnetcore | dotnet-aspnetcore-readonly.json | 3 | 48/48 | 1.8.0 | 26 | auth, capability, cases, discovery, session, wire | 2026-12-02T09:21:29.595Z |
-| dotnet-aspnetcore | dotnet-aspnetcore.json | 3 | 83/83 | 1.8.0 | 26 | auth, capability, cases, discovery, session, wire | 2026-12-02T09:21:19.708Z |
-| go-chi | go-chi-readonly.json | 3 | 45/45 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:18:29Z |
-| go-chi | go-chi.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:18:24Z |
-| go-gin | go-gin-readonly.json | 3 | 45/45 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:18:27Z |
-| go-gin | go-gin.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:18:22Z |
-| go-stdhttp | go-stdhttp-query-disabled.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, policy, session, wire | 2026-12-02T09:19:32.892Z |
-| go-stdhttp | go-stdhttp-readonly.json | 3 | 45/45 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:18:30Z |
-| go-stdhttp | go-stdhttp.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:18:25Z |
-| java-spring | java-spring-readonly.json | 3 | 33/33 | 1.8.0 | 26 | capability, cases, session, wire | 2026-12-02T09:20:47.013Z |
-| java-spring | java-spring.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:20:43.871Z |
-| next-app-router | next-app-router-readonly.json | 3 | 43/43 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:18:49.715Z |
-| next-app-router | next-app-router.json | 3 | 83/83 | 1.8.0 | 26 | auth, capability, cases, discovery, session, wire | 2026-12-02T09:18:48.221Z |
-| next-app-router-bridge-sim | next-app-router-bridge-sim.json | 3 | 86/86 | 1.8.0 | 26 | absence, auth, browser, capability, cases, discovery, session, wire | 2026-12-02T09:18:48.192Z |
-| node-express | node-express-readonly.json | 3 | 43/43 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:18:46.938Z |
-| node-express | node-express.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:18:48.189Z |
-| node-fastify | node-fastify-readonly.json | 3 | 43/43 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:18:48.342Z |
-| node-fastify | node-fastify.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:18:48.233Z |
-| php-laravel | php-laravel-readonly.json | 3 | 33/33 | 1.8.0 | 26 | capability, cases, session, wire | 2026-12-02T09:21:06.901Z |
-| php-laravel | php-laravel.json | 3 | 69/69 | 1.8.0 | 26 | capability, cases, session, wire | 2026-12-02T09:21:03.132Z |
-| python-django | python-django-query-disabled.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, policy, session, wire | 2026-12-02T09:20:18.937Z |
-| python-django | python-django-readonly.json | 3 | 45/45 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:20:15.505Z |
-| python-django | python-django.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:20:13.194Z |
-| python-fastapi | python-fastapi-query-disabled.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, policy, session, wire | 2026-12-02T09:20:22.673Z |
-| python-fastapi | python-fastapi-readonly.json | 3 | 45/45 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:18:39Z |
-| python-fastapi | python-fastapi.json | 3 | 80/80 | 1.8.0 | 26 | absence, capability, cases, discovery, session, wire | 2026-12-02T09:18:37Z |
-| python-flask | python-flask-query-disabled.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, policy, session, wire | 2026-12-02T09:20:09.383Z |
-| python-flask | python-flask-readonly.json | 3 | 45/45 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:20:06.011Z |
-| python-flask | python-flask.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:20:03.674Z |
-| python-starlette | python-starlette-query-disabled.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, policy, session, wire | 2026-12-02T09:19:59.790Z |
-| python-starlette | python-starlette-readonly.json | 3 | 45/45 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:19:49.603Z |
-| python-starlette | python-starlette.json | 3 | 80/80 | 1.8.0 | 26 | capability, cases, discovery, session, wire | 2026-12-02T09:19:47.285Z |
+| bun-elysia | bun-elysia-query-disabled.json | 3 | 86/86 | 1.8.0 | 27 | auth, capability, cases, discovery, policy, session, wire | 2026-12-02T09:50:22.833Z |
+| bun-elysia | bun-elysia-readonly.json | 3 | 49/49 | 1.8.0 | 27 | auth, capability, cases, discovery, session, wire | 2026-12-02T09:50:20.450Z |
+| bun-elysia | bun-elysia.json | 3 | 86/86 | 1.8.0 | 27 | auth, capability, cases, discovery, session, wire | 2026-12-02T09:50:14.338Z |
+| dotnet-aspnetcore | dotnet-aspnetcore-readonly.json | 3 | 49/49 | 1.8.0 | 27 | auth, capability, cases, discovery, session, wire | 2026-12-02T09:52:14.182Z |
+| dotnet-aspnetcore | dotnet-aspnetcore.json | 3 | 86/86 | 1.8.0 | 27 | auth, capability, cases, discovery, session, wire | 2026-12-02T09:52:04.294Z |
+| go-chi | go-chi-readonly.json | 3 | 46/46 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:49:47Z |
+| go-chi | go-chi.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:49:42Z |
+| go-gin | go-gin-readonly.json | 3 | 46/46 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:49:46Z |
+| go-gin | go-gin.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:49:40Z |
+| go-stdhttp | go-stdhttp-query-disabled.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, policy, session, wire | 2026-12-02T09:50:38.617Z |
+| go-stdhttp | go-stdhttp-readonly.json | 3 | 46/46 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:49:48Z |
+| go-stdhttp | go-stdhttp.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:49:44Z |
+| java-spring | java-spring-readonly.json | 3 | 34/34 | 1.8.0 | 27 | capability, cases, session, wire | 2026-12-02T09:51:47.098Z |
+| java-spring | java-spring.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:51:43.851Z |
+| next-app-router | next-app-router-readonly.json | 3 | 44/44 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:50:05.575Z |
+| next-app-router | next-app-router.json | 3 | 86/86 | 1.8.0 | 27 | auth, capability, cases, discovery, session, wire | 2026-12-02T09:50:04.086Z |
+| next-app-router-bridge-sim | next-app-router-bridge-sim.json | 3 | 89/89 | 1.8.0 | 27 | absence, auth, browser, capability, cases, discovery, session, wire | 2026-12-02T09:50:04.024Z |
+| node-express | node-express-readonly.json | 3 | 44/44 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:50:02.783Z |
+| node-express | node-express.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:50:04.054Z |
+| node-fastify | node-fastify-readonly.json | 3 | 44/44 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:50:04.198Z |
+| node-fastify | node-fastify.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:50:04.091Z |
+| php-laravel | php-laravel-readonly.json | 3 | 34/34 | 1.8.0 | 27 | capability, cases, session, wire | 2026-12-02T09:51:57.558Z |
+| php-laravel | php-laravel.json | 3 | 72/72 | 1.8.0 | 27 | capability, cases, session, wire | 2026-12-02T09:51:53.854Z |
+| python-django | python-django-query-disabled.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, policy, session, wire | 2026-12-02T09:51:22.936Z |
+| python-django | python-django-readonly.json | 3 | 46/46 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:51:19.547Z |
+| python-django | python-django.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:51:17.231Z |
+| python-fastapi | python-fastapi-query-disabled.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, policy, session, wire | 2026-12-02T09:51:26.322Z |
+| python-fastapi | python-fastapi-readonly.json | 3 | 46/46 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:49:55Z |
+| python-fastapi | python-fastapi.json | 3 | 83/83 | 1.8.0 | 27 | absence, capability, cases, discovery, session, wire | 2026-12-02T09:49:53Z |
+| python-flask | python-flask-query-disabled.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, policy, session, wire | 2026-12-02T09:51:13.778Z |
+| python-flask | python-flask-readonly.json | 3 | 46/46 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:51:10.413Z |
+| python-flask | python-flask.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:51:08.137Z |
+| python-starlette | python-starlette-query-disabled.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, policy, session, wire | 2026-12-02T09:51:04.597Z |
+| python-starlette | python-starlette-readonly.json | 3 | 46/46 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:50:54.314Z |
+| python-starlette | python-starlette.json | 3 | 83/83 | 1.8.0 | 27 | capability, cases, discovery, session, wire | 2026-12-02T09:50:51.941Z |

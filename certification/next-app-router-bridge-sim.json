@@ -2,9 +2,9 @@
   "adapterName": "next-app-router-bridge-sim",
   "framework": "nextjs",
   "specVersion": "1.8.0",
-  "fixtureVersion": 26,
-  "total": 86,
-  "passed": 86,
+  "fixtureVersion": 27,
+  "total": 89,
+  "passed": 89,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -359,6 +359,16 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-batch-over-16-rejected",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-patch-target-not-unique",
+      "level": 2,
+      "status": "passed"
+    },
+    {
       "id": "sandbox-unadvertised-is-rejected",
       "level": 2,
       "status": "passed"
@@ -429,6 +439,11 @@
       "status": "passed"
     },
     {
+      "id": "disconnected-session-is-rejected",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "auth-missing-token-is-refused",
       "level": 1,
       "status": "passed"
@@ -459,7 +474,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T09:18:48.192Z",
+  "generatedAt": "2026-12-02T09:50:04.024Z",
   "environment": {
     "transport": "http",
     "auth": "required",
