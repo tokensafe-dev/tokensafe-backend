@@ -2,9 +2,9 @@
   "adapterName": "go-stdhttp",
   "framework": "net/http",
   "specVersion": "1.8.0",
-  "fixtureVersion": 25,
-  "total": 78,
-  "passed": 78,
+  "fixtureVersion": 26,
+  "total": 80,
+  "passed": 80,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -253,6 +253,16 @@
       "status": "passed"
     },
     {
+      "id": "get-source-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "verify-sandbox-rolls-back",
       "level": 2,
       "status": "passed"
@@ -418,5 +428,5 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:59:08Z"
+  "generatedAt": "2026-12-02T09:18:25Z"
 }

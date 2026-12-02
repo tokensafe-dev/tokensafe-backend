@@ -2,9 +2,9 @@
   "adapterName": "go-stdhttp",
   "framework": "net/http",
   "specVersion": "1.8.0",
-  "fixtureVersion": 25,
-  "total": 44,
-  "passed": 44,
+  "fixtureVersion": 26,
+  "total": 45,
+  "passed": 45,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -120,6 +120,11 @@
     {
       "id": "observe-stale-token-rejected",
       "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "get-source-refuses-credential-file",
+      "level": 1,
       "status": "passed"
     },
     {
@@ -248,5 +253,5 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:59:13Z"
+  "generatedAt": "2026-12-02T09:18:30Z"
 }

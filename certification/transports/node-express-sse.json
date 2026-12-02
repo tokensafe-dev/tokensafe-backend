@@ -2,9 +2,9 @@
   "adapterName": "node-express-sse",
   "framework": "express",
   "specVersion": "1.8.0",
-  "fixtureVersion": 25,
-  "total": 80,
-  "passed": 80,
+  "fixtureVersion": 26,
+  "total": 82,
+  "passed": 82,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -254,6 +254,16 @@
       "status": "passed"
     },
     {
+      "id": "get-source-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "timeout-answers-runtime-unavailable",
       "level": 3,
       "status": "passed"
@@ -429,7 +439,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:59:25.643Z",
+  "generatedAt": "2026-12-02T09:18:48.362Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

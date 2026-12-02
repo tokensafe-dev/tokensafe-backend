@@ -2,9 +2,9 @@
   "adapterName": "java-spring",
   "framework": "spring",
   "specVersion": "1.8.0",
-  "fixtureVersion": 25,
-  "total": 67,
-  "passed": 67,
+  "fixtureVersion": 26,
+  "total": 69,
+  "passed": 69,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -249,6 +249,16 @@
       "status": "passed"
     },
     {
+      "id": "get-source-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "timeout-answers-runtime-unavailable",
       "level": 3,
       "status": "passed"
@@ -364,7 +374,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T03:01:01.898Z",
+  "generatedAt": "2026-12-02T09:20:38.903Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",
