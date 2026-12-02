@@ -2,9 +2,9 @@
   "adapterName": "go-stdhttp-sse",
   "framework": "net/http",
   "specVersion": "1.8.0",
-  "fixtureVersion": 23,
-  "total": 81,
-  "passed": 81,
+  "fixtureVersion": 24,
+  "total": 82,
+  "passed": 82,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -125,6 +125,11 @@
     },
     {
       "id": "apply-edit-returns-real-occ-version",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "occ-parallel-single-winner",
       "level": 2,
       "status": "passed"
     },
@@ -434,7 +439,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T18:14:51.225Z",
+  "generatedAt": "2026-12-02T02:15:54.768Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

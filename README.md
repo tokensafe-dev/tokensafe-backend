@@ -29,24 +29,24 @@
 ## Certification (spec §10)
 
 <!-- certification:start -->
-**14 adapters certified at Level 3** — 64 language-neutral cases (`fixtureVersion` 23) over the transport an agent actually uses. Generated from `certification/*.json` by `scripts/render_certification.py`; CI fails when this block no longer matches the reports.
+**14 adapters certified at Level 3** — 65 language-neutral cases (`fixtureVersion` 24) over the transport an agent actually uses. Generated from `certification/*.json` by `scripts/render_certification.py`; CI fails when this block no longer matches the reports.
 
 | Adapter | Framework | Transport exercised | Level | Cases | Report |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `bun-elysia` | Elysia (Bun) | Bun `POST /__oumv/rpc` + SSE/WS | **3** | 77/77 | [certification/bun-elysia.json](certification/bun-elysia.json) |
-| `dotnet-aspnetcore` | aspnetcore | ASP.NET Core `POST /__oumv/rpc` | **3** | 77/77 | [certification/dotnet-aspnetcore.json](certification/dotnet-aspnetcore.json) |
-| `go-chi` | chi | HTTP `POST /__oumv/rpc` | **3** | 74/74 | [certification/go-chi.json](certification/go-chi.json) |
-| `go-gin` | Gin | HTTP `POST /__oumv/rpc` | **3** | 74/74 | [certification/go-gin.json](certification/go-gin.json) |
-| `go-stdhttp` | net/http | HTTP `POST /__oumv/rpc` | **3** | 74/74 | [certification/go-stdhttp.json](certification/go-stdhttp.json) |
-| `java-spring` | Spring Boot | JDK `POST /__oumv/rpc` + stdio | **3** | 74/74 | [certification/java-spring.json](certification/java-spring.json) |
-| `next-app-router` | Next.js App Router | Web `Request`/`Response` `POST /__oumv/rpc` | **3** | 77/77 | [certification/next-app-router.json](certification/next-app-router.json) |
-| `node-express` | Express | Node `POST /__oumv/rpc` | **3** | 74/74 | [certification/node-express.json](certification/node-express.json) |
-| `node-fastify` | Fastify | Node `POST /__oumv/rpc` | **3** | 74/74 | [certification/node-fastify.json](certification/node-fastify.json) |
-| `php-laravel` | Laravel / Symfony | PHP `POST /__oumv/rpc` + stdio | **3** | 64/64 | [certification/php-laravel.json](certification/php-laravel.json) |
-| `python-django` | Django (WSGI) | WSGI `POST /__oumv/rpc` | **3** | 74/74 | [certification/python-django.json](certification/python-django.json) |
-| `python-fastapi` | FastAPI | ASGI `POST /__oumv/rpc` | **3** | 74/74 | [certification/python-fastapi.json](certification/python-fastapi.json) |
-| `python-flask` | Flask (WSGI) | WSGI `POST /__oumv/rpc` | **3** | 74/74 | [certification/python-flask.json](certification/python-flask.json) |
-| `python-starlette` | Starlette | ASGI `POST /__oumv/rpc` | **3** | 74/74 | [certification/python-starlette.json](certification/python-starlette.json) |
+| `bun-elysia` | Elysia (Bun) | Bun `POST /__oumv/rpc` + SSE/WS | **3** | 78/78 | [certification/bun-elysia.json](certification/bun-elysia.json) |
+| `dotnet-aspnetcore` | aspnetcore | ASP.NET Core `POST /__oumv/rpc` | **3** | 78/78 | [certification/dotnet-aspnetcore.json](certification/dotnet-aspnetcore.json) |
+| `go-chi` | chi | HTTP `POST /__oumv/rpc` | **3** | 75/75 | [certification/go-chi.json](certification/go-chi.json) |
+| `go-gin` | Gin | HTTP `POST /__oumv/rpc` | **3** | 75/75 | [certification/go-gin.json](certification/go-gin.json) |
+| `go-stdhttp` | net/http | HTTP `POST /__oumv/rpc` | **3** | 75/75 | [certification/go-stdhttp.json](certification/go-stdhttp.json) |
+| `java-spring` | Spring Boot | JDK `POST /__oumv/rpc` + stdio | **3** | 75/75 | [certification/java-spring.json](certification/java-spring.json) |
+| `next-app-router` | Next.js App Router | Web `Request`/`Response` `POST /__oumv/rpc` | **3** | 78/78 | [certification/next-app-router.json](certification/next-app-router.json) |
+| `node-express` | Express | Node `POST /__oumv/rpc` | **3** | 75/75 | [certification/node-express.json](certification/node-express.json) |
+| `node-fastify` | Fastify | Node `POST /__oumv/rpc` | **3** | 75/75 | [certification/node-fastify.json](certification/node-fastify.json) |
+| `php-laravel` | Laravel / Symfony | PHP `POST /__oumv/rpc` + stdio | **3** | 65/65 | [certification/php-laravel.json](certification/php-laravel.json) |
+| `python-django` | Django (WSGI) | WSGI `POST /__oumv/rpc` | **3** | 75/75 | [certification/python-django.json](certification/python-django.json) |
+| `python-fastapi` | FastAPI | ASGI `POST /__oumv/rpc` | **3** | 75/75 | [certification/python-fastapi.json](certification/python-fastapi.json) |
+| `python-flask` | Flask (WSGI) | WSGI `POST /__oumv/rpc` | **3** | 75/75 | [certification/python-flask.json](certification/python-flask.json) |
+| `python-starlette` | Starlette | ASGI `POST /__oumv/rpc` | **3** | 75/75 | [certification/python-starlette.json](certification/python-starlette.json) |
 
 Read-only deployments (§8.5) are a second run of the same runtime with the writing pillars off: the mutating/verifying methods are absent from the registry and answer `-32601`, the handshake advertises `capabilities.readOnly`, and the six `read-only-*` cases prove it. 14 profiles certified, one per runtime:
 
@@ -71,34 +71,34 @@ Workspace policy (§14.2) is certified by running the same suite against a runti
 
 | Certificate | Adapter | Level | Cases |
 | :--- | :--- | :--- | :--- |
-| [certification/bun-elysia-query-disabled.json](certification/bun-elysia-query-disabled.json) | `bun-elysia` | **3** | 77/77 |
-| [certification/go-stdhttp-query-disabled.json](certification/go-stdhttp-query-disabled.json) | `go-stdhttp` | **3** | 74/74 |
-| [certification/python-django-query-disabled.json](certification/python-django-query-disabled.json) | `python-django` | **3** | 74/74 |
-| [certification/python-fastapi-query-disabled.json](certification/python-fastapi-query-disabled.json) | `python-fastapi` | **3** | 74/74 |
-| [certification/python-flask-query-disabled.json](certification/python-flask-query-disabled.json) | `python-flask` | **3** | 74/74 |
-| [certification/python-starlette-query-disabled.json](certification/python-starlette-query-disabled.json) | `python-starlette` | **3** | 74/74 |
+| [certification/bun-elysia-query-disabled.json](certification/bun-elysia-query-disabled.json) | `bun-elysia` | **3** | 78/78 |
+| [certification/go-stdhttp-query-disabled.json](certification/go-stdhttp-query-disabled.json) | `go-stdhttp` | **3** | 75/75 |
+| [certification/python-django-query-disabled.json](certification/python-django-query-disabled.json) | `python-django` | **3** | 75/75 |
+| [certification/python-fastapi-query-disabled.json](certification/python-fastapi-query-disabled.json) | `python-fastapi` | **3** | 75/75 |
+| [certification/python-flask-query-disabled.json](certification/python-flask-query-disabled.json) | `python-flask` | **3** | 75/75 |
+| [certification/python-starlette-query-disabled.json](certification/python-starlette-query-disabled.json) | `python-starlette` | **3** | 75/75 |
 
 Transport certificates run the same suite over the optional bindings, plus the fixture v8 push cases (§2.3 `state` with `Last-Event-ID` replay, §2.4 `notifications/oumv.state`):
 
 | Certificate | Adapter | Transport | Cases |
 | :--- | :--- | :--- | :--- |
-| [transports/bun-elysia-sse.json](certification/transports/bun-elysia-sse.json) | `bun-elysia-sse` | sse | 78/78 |
-| [transports/bun-elysia-ws.json](certification/transports/bun-elysia-ws.json) | `bun-elysia-ws` | ws | 66/66 |
-| [transports/dotnet-aspnetcore-sse.json](certification/transports/dotnet-aspnetcore-sse.json) | `dotnet-aspnetcore-sse` | sse | 78/78 |
-| [transports/dotnet-aspnetcore-ws.json](certification/transports/dotnet-aspnetcore-ws.json) | `dotnet-aspnetcore-ws` | ws | 66/66 |
-| [transports/go-stdhttp-sse.json](certification/transports/go-stdhttp-sse.json) | `go-stdhttp-sse` | sse | 81/81 |
-| [transports/go-stdhttp-ws.json](certification/transports/go-stdhttp-ws.json) | `go-stdhttp-ws` | ws | 66/66 |
-| [transports/java-spring-stdio.json](certification/transports/java-spring-stdio.json) | `java-spring` | stdio | 64/64 |
-| [transports/node-express-sse.json](certification/transports/node-express-sse.json) | `node-express-sse` | sse | 76/76 |
-| [transports/node-express-ws.json](certification/transports/node-express-ws.json) | `node-express-ws` | ws | 64/64 |
-| [transports/node-fastify-sse.json](certification/transports/node-fastify-sse.json) | `node-fastify-sse` | sse | 76/76 |
-| [transports/node-fastify-ws.json](certification/transports/node-fastify-ws.json) | `node-fastify-ws` | ws | 64/64 |
-| [transports/node-stdio.json](certification/transports/node-stdio.json) | `node-stdio` | stdio | 61/61 |
+| [transports/bun-elysia-sse.json](certification/transports/bun-elysia-sse.json) | `bun-elysia-sse` | sse | 79/79 |
+| [transports/bun-elysia-ws.json](certification/transports/bun-elysia-ws.json) | `bun-elysia-ws` | ws | 67/67 |
+| [transports/dotnet-aspnetcore-sse.json](certification/transports/dotnet-aspnetcore-sse.json) | `dotnet-aspnetcore-sse` | sse | 79/79 |
+| [transports/dotnet-aspnetcore-ws.json](certification/transports/dotnet-aspnetcore-ws.json) | `dotnet-aspnetcore-ws` | ws | 67/67 |
+| [transports/go-stdhttp-sse.json](certification/transports/go-stdhttp-sse.json) | `go-stdhttp-sse` | sse | 82/82 |
+| [transports/go-stdhttp-ws.json](certification/transports/go-stdhttp-ws.json) | `go-stdhttp-ws` | ws | 67/67 |
+| [transports/java-spring-stdio.json](certification/transports/java-spring-stdio.json) | `java-spring` | stdio | 65/65 |
+| [transports/node-express-sse.json](certification/transports/node-express-sse.json) | `node-express-sse` | sse | 77/77 |
+| [transports/node-express-ws.json](certification/transports/node-express-ws.json) | `node-express-ws` | ws | 65/65 |
+| [transports/node-fastify-sse.json](certification/transports/node-fastify-sse.json) | `node-fastify-sse` | sse | 77/77 |
+| [transports/node-fastify-ws.json](certification/transports/node-fastify-ws.json) | `node-fastify-ws` | ws | 65/65 |
+| [transports/node-stdio.json](certification/transports/node-stdio.json) | `node-stdio` | stdio | 62/62 |
 | [transports/php-laravel-http-wire.json](certification/transports/php-laravel-http-wire.json) | `php-laravel` | http | 12/12 |
-| [transports/python-fastapi-sse.json](certification/transports/python-fastapi-sse.json) | `python-fastapi-sse` | sse | 81/81 |
-| [transports/python-fastapi-ws.json](certification/transports/python-fastapi-ws.json) | `python-fastapi-ws` | ws | 66/66 |
-| [transports/python-starlette-sse.json](certification/transports/python-starlette-sse.json) | `python-starlette-sse` | sse | 78/78 |
-| [transports/python-starlette-ws.json](certification/transports/python-starlette-ws.json) | `python-starlette-ws` | ws | 66/66 |
+| [transports/python-fastapi-sse.json](certification/transports/python-fastapi-sse.json) | `python-fastapi-sse` | sse | 82/82 |
+| [transports/python-fastapi-ws.json](certification/transports/python-fastapi-ws.json) | `python-fastapi-ws` | ws | 67/67 |
+| [transports/python-starlette-sse.json](certification/transports/python-starlette-sse.json) | `python-starlette-sse` | sse | 79/79 |
+| [transports/python-starlette-ws.json](certification/transports/python-starlette-ws.json) | `python-starlette-ws` | ws | 67/67 |
 | [transports/python-stdio.json](certification/transports/python-stdio.json) | `python-stdio` | stdio | 60/60 |
 <!-- certification:end -->
 

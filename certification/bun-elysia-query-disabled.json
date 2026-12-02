@@ -1,9 +1,9 @@
 {
   "adapterName": "bun-elysia",
   "specVersion": "1.8.0",
-  "fixtureVersion": 23,
-  "total": 77,
-  "passed": 77,
+  "fixtureVersion": 24,
+  "total": 78,
+  "passed": 78,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -17,6 +17,7 @@
     "pushCases": "n/a",
     "capabilityCases": "ran",
     "authCases": "ran",
+    "crossSiteCases": "n/a",
     "absenceCases": "n/a",
     "discoveryCases": "ran",
     "wireCases": "ran",
@@ -123,6 +124,11 @@
     },
     {
       "id": "apply-edit-returns-real-occ-version",
+      "level": 2,
+      "status": "passed"
+    },
+    {
+      "id": "occ-parallel-single-winner",
       "level": 2,
       "status": "passed"
     },
@@ -412,7 +418,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-01T15:19:57.017Z",
+  "generatedAt": "2026-12-02T02:15:19.281Z",
   "environment": {
     "transport": "http",
     "policy": "query_disabled",
