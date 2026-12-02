@@ -279,7 +279,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T17:01:55.774Z",
+  "generatedAt": "2026-12-02T17:18:27.364Z",
   "environment": {
     "transport": "http",
     "auth": "required",

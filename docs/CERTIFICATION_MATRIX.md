@@ -5,9 +5,9 @@ Do not edit by hand; re-run the certifier and the script instead.
 
 | Adapter | Certificate | Level | Cases | Wire | Fixtures | Families | Generated |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| bun-elysia | bun-elysia-query-disabled.json | 3 | 86/86 | 1.10.0 | 29 | auth, capability, cases, discovery, policy, session, wire | 2026-12-02T17:01:57.183Z |
-| bun-elysia | bun-elysia-readonly.json | 3 | 50/50 | 1.10.0 | 29 | auth, capability, cases, discovery, session, wire | 2026-12-02T17:01:55.774Z |
-| bun-elysia | bun-elysia.json | 3 | 86/86 | 1.10.0 | 29 | auth, capability, cases, discovery, session, wire | 2026-12-02T17:01:51.656Z |
+| bun-elysia | bun-elysia-query-disabled.json | 3 | 87/87 | 1.10.0 | 29 | auth, capability, cases, discovery, policy, session, wire | 2026-12-02T17:18:29.756Z |
+| bun-elysia | bun-elysia-readonly.json | 3 | 50/50 | 1.10.0 | 29 | auth, capability, cases, discovery, session, wire | 2026-12-02T17:18:27.364Z |
+| bun-elysia | bun-elysia.json | 3 | 87/87 | 1.10.0 | 29 | auth, capability, cases, discovery, session, wire | 2026-12-02T17:18:21.250Z |
 | dotnet-aspnetcore | dotnet-aspnetcore-readonly.json | 3 | 50/50 | 1.10.0 | 29 | auth, capability, cases, discovery, session, wire | 2026-12-02T17:04:16.549Z |
 | dotnet-aspnetcore | dotnet-aspnetcore.json | 3 | 87/87 | 1.10.0 | 29 | auth, capability, cases, discovery, session, wire | 2026-12-02T17:04:06.584Z |
 | go-chi | go-chi-readonly.json | 3 | 47/47 | 1.10.0 | 29 | capability, cases, discovery, session, wire | 2026-12-02T17:00:48Z |
