@@ -246,11 +246,10 @@ jobs:
       - name: Generate production gate certificates (Go, Python, Node)
         env:
           OUMV_REPO: ${{ github.workspace }}/vendor/oumv
-          REPORT_DUMMY: unused
         run: |
-          ./go/certify-production.sh
-          ./python/certify-production.sh
-          ./node/certify-production.sh
+          REPORT="$GITHUB_WORKSPACE/cert-fresh/go-stdhttp-production.json" ./go/certify-production.sh
+          REPORT="$GITHUB_WORKSPACE/cert-fresh/python-fastapi-production.json" ./python/certify-production.sh
+          REPORT="$GITHUB_WORKSPACE/cert-fresh/node-express-production.json" ./node/certify-production.sh
 
       # Transport certificates boot a live application per runtime: the same
       # fixtures plus the push cases run over SSE and WebSocket, so the optional
