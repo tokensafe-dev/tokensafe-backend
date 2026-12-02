@@ -2,9 +2,9 @@
   "adapterName": "python-starlette-sse",
   "framework": "starlette",
   "specVersion": "1.8.0",
-  "fixtureVersion": 25,
-  "total": 82,
-  "passed": 82,
+  "fixtureVersion": 26,
+  "total": 84,
+  "passed": 84,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -254,6 +254,16 @@
       "status": "passed"
     },
     {
+      "id": "get-source-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "timeout-answers-runtime-unavailable",
       "level": 3,
       "status": "passed"
@@ -439,7 +449,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T03:00:16.466Z",
+  "generatedAt": "2026-12-02T09:19:56.430Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

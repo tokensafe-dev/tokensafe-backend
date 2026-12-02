@@ -2,9 +2,9 @@
   "adapterName": "python-django",
   "framework": "django",
   "specVersion": "1.8.0",
-  "fixtureVersion": 25,
-  "total": 78,
-  "passed": 78,
+  "fixtureVersion": 26,
+  "total": 80,
+  "passed": 80,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -254,6 +254,16 @@
       "status": "passed"
     },
     {
+      "id": "get-source-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "timeout-answers-runtime-unavailable",
       "level": 3,
       "status": "passed"
@@ -419,7 +429,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T03:00:32.515Z",
+  "generatedAt": "2026-12-02T09:20:13.194Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

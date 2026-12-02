@@ -2,9 +2,9 @@
   "adapterName": "next-app-router",
   "framework": "nextjs",
   "specVersion": "1.8.0",
-  "fixtureVersion": 25,
-  "total": 42,
-  "passed": 42,
+  "fixtureVersion": 26,
+  "total": 43,
+  "passed": 43,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -124,6 +124,11 @@
       "status": "passed"
     },
     {
+      "id": "get-source-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "cancel-unknown-request-id-is-not-an-error",
       "level": 1,
       "status": "passed"
@@ -239,7 +244,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:59:26.982Z",
+  "generatedAt": "2026-12-02T09:18:49.715Z",
   "environment": {
     "transport": "http",
     "runtime": "next-app-router-route-handler",

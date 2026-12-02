@@ -2,9 +2,9 @@
   "adapterName": "java-spring",
   "framework": "spring",
   "specVersion": "1.8.0",
-  "fixtureVersion": 25,
-  "total": 32,
-  "passed": 32,
+  "fixtureVersion": 26,
+  "total": 33,
+  "passed": 33,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -124,6 +124,11 @@
       "status": "passed"
     },
     {
+      "id": "get-source-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "cancel-unknown-request-id-is-not-an-error",
       "level": 1,
       "status": "passed"
@@ -189,7 +194,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T03:01:10.189Z",
+  "generatedAt": "2026-12-02T09:20:47.013Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

@@ -2,9 +2,9 @@
   "adapterName": "node-express-ws",
   "framework": "express",
   "specVersion": "1.8.0",
-  "fixtureVersion": 25,
-  "total": 68,
-  "passed": 68,
+  "fixtureVersion": 26,
+  "total": 70,
+  "passed": 70,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -254,6 +254,16 @@
       "status": "passed"
     },
     {
+      "id": "get-source-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "timeout-answers-runtime-unavailable",
       "level": 3,
       "status": "passed"
@@ -369,7 +379,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T02:59:28.071Z",
+  "generatedAt": "2026-12-02T09:18:50.793Z",
   "environment": {
     "transport": "ws",
     "node": "v22.16.0"

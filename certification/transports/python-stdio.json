@@ -2,9 +2,9 @@
   "adapterName": "python-stdio",
   "framework": "python",
   "specVersion": "1.8.0",
-  "fixtureVersion": 25,
-  "total": 62,
-  "passed": 62,
+  "fixtureVersion": 26,
+  "total": 64,
+  "passed": 64,
   "failed": 0,
   "skipped": 0,
   "familyCoverage": {
@@ -292,6 +292,18 @@
       "error": ""
     },
     {
+      "id": "get-source-refuses-credential-file",
+      "level": 1,
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "id": "apply-edit-refuses-credential-file",
+      "level": 1,
+      "status": "passed",
+      "error": ""
+    },
+    {
       "id": "apply-edit-batch-applies-all",
       "level": 3,
       "status": "passed",
@@ -400,7 +412,7 @@
       "error": ""
     }
   ],
-  "generatedAt": "2026-12-02T02:59:21Z",
+  "generatedAt": "2026-12-02T09:18:41Z",
   "environment": {
     "transport": "stdio",
     "python": "3.13.5"

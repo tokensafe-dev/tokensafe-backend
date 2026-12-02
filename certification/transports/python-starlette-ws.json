@@ -2,9 +2,9 @@
   "adapterName": "python-starlette-ws",
   "framework": "starlette",
   "specVersion": "1.8.0",
-  "fixtureVersion": 25,
-  "total": 70,
-  "passed": 70,
+  "fixtureVersion": 26,
+  "total": 72,
+  "passed": 72,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -254,6 +254,16 @@
       "status": "passed"
     },
     {
+      "id": "get-source-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-refuses-credential-file",
+      "level": 1,
+      "status": "passed"
+    },
+    {
       "id": "timeout-answers-runtime-unavailable",
       "level": 3,
       "status": "passed"
@@ -379,7 +389,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T03:00:12.890Z",
+  "generatedAt": "2026-12-02T09:19:52.914Z",
   "environment": {
     "transport": "ws",
     "profile": "backend",
