@@ -414,7 +414,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-03T18:04:27.013Z",
+  "generatedAt": "2026-12-03T18:49:26.942Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",
