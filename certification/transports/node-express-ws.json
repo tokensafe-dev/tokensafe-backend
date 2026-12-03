@@ -2,7 +2,7 @@
   "adapterName": "node-express-ws",
   "framework": "express",
   "specVersion": "1.11.0",
-  "fixtureVersion": 30,
+  "fixtureVersion": 31,
   "total": 76,
   "passed": 76,
   "failed": 0,
@@ -264,11 +264,6 @@
       "status": "passed"
     },
     {
-      "id": "timeout-answers-runtime-unavailable",
-      "level": 3,
-      "status": "passed"
-    },
-    {
       "id": "ws-state-notification",
       "level": 2,
       "status": "passed"
@@ -300,6 +295,11 @@
     },
     {
       "id": "apply-edit-idempotency-key-replays",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-idempotency-key-conflicts-on-different-params",
       "level": 3,
       "status": "passed"
     },
@@ -409,7 +409,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T22:42:19.021Z",
+  "generatedAt": "2026-12-03T02:36:22.665Z",
   "environment": {
     "transport": "ws",
     "node": "v22.16.0"

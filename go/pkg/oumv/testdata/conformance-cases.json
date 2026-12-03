@@ -1015,6 +1015,45 @@
       }
     },
     {
+      "id": "apply-edit-idempotency-key-conflicts-on-different-params",
+      "level": 3,
+      "requiresCapability": "sessions.idempotency",
+      "cleanup": [
+        "${NEW_FILE}"
+      ],
+      "method": "oumv/applyEdit",
+      "params": {
+        "path": "${NEW_FILE}",
+        "mode": "create",
+        "replacement": "${BATCH_CONTENT}",
+        "idempotencyKey": "fixture-idem-conflict-1"
+      },
+      "expectResultFields": [
+        "status",
+        "path",
+        "newVersion"
+      ],
+      "expectValues": {
+        "status": "APPLIED",
+        "created": true
+      },
+      "followUp": {
+        "method": "oumv/applyEdit",
+        "params": {
+          "path": "${NEW_FILE}",
+          "mode": "create",
+          "replacement": "${BATCH_CONTENT}\n// different bytes for the same key\n",
+          "idempotencyKey": "fixture-idem-conflict-1"
+        },
+        "expectError": {
+          "code": -32001,
+          "data": {
+            "reason": "idempotency_key_reused"
+          }
+        }
+      }
+    },
+    {
       "id": "cancel-unknown-request-id-is-not-an-error",
       "level": 1,
       "requiresCapability": "sessions.cancel",
@@ -1806,7 +1845,7 @@
       ]
     }
   ],
-  "fixtureVersion": 30,
+  "fixtureVersion": 31,
   "policyCases": [
     {
       "id": "policy-query-disabled-is-refused",
@@ -1988,6 +2027,17 @@
           "reason": "timeout"
         }
       }
+    },
+    {
+      "id": "cancel-active-build-is-cancelled",
+      "level": 3,
+      "requiresCapability": "verify.build",
+      "method": "oumv/build",
+      "params": {
+        "command": "sleep 2",
+        "timeoutMs": 5000
+      },
+      "cancelActive": true
     }
   ],
   "productionCases": [

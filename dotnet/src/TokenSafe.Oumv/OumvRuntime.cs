@@ -838,11 +838,14 @@ public sealed class OumvRuntime
     private void PruneIdempotency()
     {
         var now = _time.GetUtcNow();
+        // Validate with the same credential binding the session was created with:
+        // a binding-less Validate treats a token-bound session as dead and removes it.
+        var binding = OumvSessions.Fingerprint(_options.AuthToken);
         foreach (var entry in _idempotency)
         {
             var separator = entry.Key.IndexOf(':');
             var sessionId = separator < 0 ? entry.Key : entry.Key[..separator];
-            if (now - entry.Value.StoredAt > IdempotencyTtl || !Sessions.Validate(sessionId))
+            if (now - entry.Value.StoredAt > IdempotencyTtl || !Sessions.Validate(sessionId, binding))
                 _idempotency.TryRemove(entry.Key, out _);
         }
         if (_idempotency.Count <= IdempotencyLimit) return;

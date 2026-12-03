@@ -250,7 +250,7 @@ async def test_read_only_conformance_certification(tmp_path, monkeypatch):
 
 def test_fixture_file_has_level_tagged_v6_shape():
     data = json.loads(FIXTURES.read_text(encoding="utf-8"))
-    assert data["fixtureVersion"] == 30
+    assert data["fixtureVersion"] == 31
     assert data["protocolVersion"] == "1.11.0"
     assert sorted(data["levelDefinitions"]) == ["1", "2", "3"]
     # Push cases belong to transport certificates; the native runners assert the

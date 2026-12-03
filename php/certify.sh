@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Revision v1.29: exercise the opt-in timeout family and the slow allowlisted build.
 export TOKENSAFE_CONFORMANCE_TIMEOUT_CASES=1
+# The certification fixture app is a local launcher, not a production deployment.
+export TOKENSAFE_OUMV_AUTOMOUNT=1
 export TOKENSAFE_OUMV_BUILD_ALLOWLIST="${TOKENSAFE_OUMV_BUILD_ALLOWLIST:-sleep 2}"
 
 #

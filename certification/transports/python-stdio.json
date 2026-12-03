@@ -2,9 +2,9 @@
   "adapterName": "python-stdio",
   "framework": "python",
   "specVersion": "1.11.0",
-  "fixtureVersion": 30,
-  "total": 69,
-  "passed": 69,
+  "fixtureVersion": 31,
+  "total": 70,
+  "passed": 70,
   "failed": 0,
   "skipped": 0,
   "familyCoverage": {
@@ -334,6 +334,12 @@
       "error": ""
     },
     {
+      "id": "apply-edit-idempotency-key-conflicts-on-different-params",
+      "level": 3,
+      "status": "passed",
+      "error": ""
+    },
+    {
       "id": "cancel-unknown-request-id-is-not-an-error",
       "level": 1,
       "status": "passed",
@@ -442,7 +448,7 @@
       "error": ""
     }
   ],
-  "generatedAt": "2026-12-02T21:47:03Z",
+  "generatedAt": "2026-12-03T02:34:41Z",
   "environment": {
     "transport": "stdio",
     "python": "3.13.5"
