@@ -85,6 +85,53 @@ function rpcRaw(string $method, array $params = []): array
     return is_array($decoded) ? $decoded : ['jsonrpc' => '2.0', 'id' => $id, 'error' => ['code' => 0, 'message' => 'unparseable response: ' . $line]];
 }
 
+/**
+ * Sends a frame without waiting for its reply (the reply is collected with
+ * rpcReceiveIds). Used to prove a cancel is serviced while a build is running.
+ */
+function rpcSend(string $method, array $params = []): int
+{
+    global $pipes, $rpcSessionId;
+    static $id = 100000;
+    if ($method !== 'oumv/handshake' && $method !== 'oumv/disconnect'
+        && !array_key_exists('sessionId', $params) && $rpcSessionId !== null && $rpcSessionId !== '') {
+        $params['sessionId'] = $rpcSessionId;
+    }
+    $request = ['jsonrpc' => '2.0', 'id' => ++$id, 'method' => $method, 'params' => $params];
+    fwrite($pipes[0], json_encode($request, JSON_UNESCAPED_SLASHES) . "\n");
+    fflush($pipes[0]);
+    return $id;
+}
+
+/** Reads frames until every wanted id arrived (other frames are ignored). */
+function rpcReceiveIds(array $wanted, float $timeout = 5.0): array
+{
+    global $pipes;
+    $frames = [];
+    $wanted = array_flip($wanted);
+    $deadline = microtime(true) + $timeout;
+    while (count($frames) < count($wanted) && microtime(true) < $deadline) {
+        $read = [$pipes[1]];
+        $write = null;
+        $except = null;
+        $remaining = max(0.001, $deadline - microtime(true));
+        $seconds = (int) floor($remaining);
+        $micros = (int) (($remaining - $seconds) * 1000000);
+        if (@stream_select($read, $write, $except, $seconds, $micros) !== 1) {
+            continue;
+        }
+        $line = fgets($pipes[1]);
+        if ($line === false) {
+            break;
+        }
+        $decoded = json_decode(trim($line), true);
+        if (is_array($decoded) && isset($decoded['id']) && isset($wanted[$decoded['id']])) {
+            $frames[$decoded['id']] = $decoded;
+        }
+    }
+    return $frames;
+}
+
 function check(string $name, bool $condition, string $detail = ''): void
 {
     global $failures, $checks;
@@ -326,6 +373,20 @@ $failingBuild = result(rpc('oumv/build', ['command' => 'false']));
 check('baseline failing build reports failed', ($failingBuild['status'] ?? '') === 'failed');
 $allowedBuild = result(rpc('oumv/build', ['command' => 'echo allowlisted-build']));
 check('allowlisted build runs', ($allowedBuild['status'] ?? '') === 'passed');
+
+// §3: the stdio loop itself must service a cancel while the build is running.
+// Both frames are written before either answer is read; a loop that dispatched
+// inline would only reach the cancel after the build finished.
+$wireCancelRequest = 'op-wire-cancel-' . getmypid();
+$wireBuildId = rpcSend('oumv/build', ['command' => 'sleep 5', 'requestId' => $wireCancelRequest]);
+$wireCancelId = rpcSend('oumv/cancel', ['requestId' => $wireCancelRequest]);
+$wireFrames = rpcReceiveIds([$wireBuildId, $wireCancelId]);
+$wireCancel = $wireFrames[$wireCancelId] ?? [];
+$wireBuild = $wireFrames[$wireBuildId] ?? [];
+check('a cancel written during a stdio build is answered', $wireCancel !== []);
+check('a cancel written during a stdio build reports cancelled=true', (bool) ($wireCancel['result']['cancelled'] ?? false));
+check('a cancelled stdio build is -32008', errorCode($wireBuild) === -32008, (string) errorCode($wireBuild));
+check('a cancelled stdio build reports reason=cancelled', (errorData($wireBuild)['reason'] ?? '') === 'cancelled');
 
 // §3 (wire 1.6.0): a build is cancellable from another worker through the
 // marker file (FPM processes share no memory). A helper writes the marker while

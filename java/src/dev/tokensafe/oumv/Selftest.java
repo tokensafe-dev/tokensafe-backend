@@ -116,6 +116,7 @@ public final class Selftest {
                         "without --sandbox-rollback the handshake does not claim verify.sandboxRollback");
             }
             run(client, root);
+            runCancel(client);
         }
 
         // Optional §14.2 block: with a SQLite driver on the classpath the harness sets
@@ -821,6 +822,75 @@ public final class Selftest {
 
     // ------------------------------------------------------------ helpers
 
+    /**
+     * §3: a cancel written while a build is still running must interrupt it. Both
+     * lines are written before either answer is read; a stdio loop that dispatched
+     * inline would only reach the cancel after the build finished.
+     */
+    static void runCancel(Client client) throws Exception {
+        Map<String, Object> handshake = result(client.call("oumv/handshake", OumvSpring.map()),
+                "cancel handshake");
+        String sessionId = String.valueOf(handshake.get("sessionId"));
+        String requestId = "selftest-cancel-op";
+
+        long buildId = client.send("oumv/build", OumvSpring.map(
+                "sessionId", sessionId, "requestId", requestId, "command", "sleep 2"));
+        long cancelId = client.send("oumv/cancel", OumvSpring.map(
+                "sessionId", sessionId, "requestId", requestId));
+
+        Map<String, Object> build = null;
+        Map<String, Object> cancel = null;
+        for (int attempt = 0; attempt < 8 && (build == null || cancel == null); attempt++) {
+            Map<String, Object> frame = client.readFrame();
+            Object id = frame.get("id");
+            if (id instanceof Number number && number.longValue() == buildId) {
+                build = frame;
+            } else if (id instanceof Number number && number.longValue() == cancelId) {
+                cancel = frame;
+            }
+        }
+        check(build != null, "the cancelled build answered");
+        check(cancel != null, "the cancel answered while the build was running");
+        if (cancel != null) {
+            Map<?, ?> cancelledResult = (Map<?, ?>) cancel.get("result");
+            check(cancelledResult != null, "cancel answered a result");
+            if (cancelledResult != null) {
+                checkEquals(cancelledResult.get("cancelled"), Boolean.TRUE,
+                        "cancel answers cancelled=true for the in-flight build");
+                checkEquals(cancelledResult.get("requestId"), requestId,
+                        "cancel names the request it cancelled");
+            }
+        }
+        if (build != null) {
+            expectError(build, -32008, "the cancelled build is -32008");
+            checkEquals(deep(build, "error", "data", "reason"), "cancelled",
+                    "the cancelled build carries reason=cancelled");
+        }
+
+        // A cancel for a request that already finished still answers honestly.
+        long lateId = client.send("oumv/cancel", OumvSpring.map(
+                "sessionId", sessionId, "requestId", requestId));
+        Map<String, Object> late = null;
+        for (int attempt = 0; attempt < 4 && late == null; attempt++) {
+            Map<String, Object> frame = client.readFrame();
+            Object id = frame.get("id");
+            if (id instanceof Number number && number.longValue() == lateId) {
+                late = frame;
+            }
+        }
+        check(late != null, "the late cancel answered");
+        if (late != null) {
+            Map<?, ?> lateResult = (Map<?, ?>) late.get("result");
+            check(lateResult != null, "the late cancel answered a result");
+            if (lateResult != null) {
+                checkEquals(lateResult.get("cancelled"), Boolean.FALSE,
+                        "a late cancel answers cancelled=false");
+                checkEquals(lateResult.get("finished"), Boolean.TRUE,
+                        "a late cancel answers finished=true");
+            }
+        }
+    }
+
     static boolean hasRoute(List<?> routes, String method, String path, String handler) {
         for (Object raw : routes) {
             if (!(raw instanceof Map)) {
@@ -980,6 +1050,29 @@ public final class Selftest {
             String line = reader.readLine();
             if (line == null) {
                 throw new IOException("adapter closed stdout before answering " + method);
+            }
+            try {
+                return asObject(OumvSpring.Json.parse(line));
+            } catch (OumvSpring.Json.ParseException err) {
+                throw new IOException("adapter returned non-JSON: " + line, err);
+            }
+        }
+
+        /** Writes a frame without waiting: the reply is read with {@link #readFrame()}. */
+        long send(String method, Map<String, Object> params) throws IOException {
+            long id = nextId++;
+            Map<String, Object> request = OumvSpring.map(
+                    "jsonrpc", "2.0", "id", id, "method", method, "params", params);
+            writer.write(OumvSpring.Json.stringify(request));
+            writer.newLine();
+            writer.flush();
+            return id;
+        }
+
+        Map<String, Object> readFrame() throws IOException {
+            String line = reader.readLine();
+            if (line == null) {
+                throw new IOException("adapter closed stdout before answering");
             }
             try {
                 return asObject(OumvSpring.Json.parse(line));

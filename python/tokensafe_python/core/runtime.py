@@ -6,6 +6,7 @@ Main OUMV / UARP runtime coordinator.
 import ast
 import asyncio
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 import hashlib
 import json
 import os
@@ -82,6 +83,14 @@ READ_ONLY_ABSENT_METHODS = frozenset({
     "mutation.apply",
     "mutation.simulate",
 })
+
+
+# §3: a transport that keeps reading while a long request runs sets this hook in
+# the dispatching task. It fires once the request is registered as in-flight,
+# before its handler starts, so a concurrent oumv/cancel can reach it.
+_REQUEST_STARTED: ContextVar[Optional[Callable[[], None]]] = ContextVar(
+    "oumv_request_started", default=None
+)
 
 
 class OUMVRuntime:
@@ -254,6 +263,11 @@ class OUMVRuntime:
             entry = None
             if request_id and method not in ("oumv/cancel", "oumv/handshake", "oumv/disconnect"):
                 entry = self.cancellation.begin(str(session_id or ""), request_id)
+            # A transport that keeps reading during this request waits on this
+            # hook to dispatch a cancel: the request is now addressable.
+            started = _REQUEST_STARTED.get()
+            if started is not None:
+                started()
             start = time.perf_counter()
             error = ""
             try:
@@ -1244,7 +1258,7 @@ class OUMVRuntime:
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         if entry is not None:
-            entry.process = proc
+            entry.attach_process(proc)
         try:
             try:
                 stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)

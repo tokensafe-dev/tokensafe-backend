@@ -1487,6 +1487,11 @@ function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $canc
             $cancelled = true;
             break;
         }
+        // §3: the stdio loop runs a request inside a Fiber and suspends it here, so
+        // it can keep reading stdin and answer a cancel while this build is running.
+        if (class_exists(\Fiber::class) && \Fiber::getCurrent() !== null) {
+            \Fiber::suspend();
+        }
         $read = array_values($open);
         $write = null;
         $except = null;
@@ -4949,6 +4954,53 @@ function oumv_serve_http(Adapter $adapter, array $options): void
     oumv_http_respond(200, $response);
 }
 
+/**
+ * True when a stdio frame is an oumv/cancel (a batch array is never a bypass).
+ */
+function oumv_stdio_is_cancel_line(string $line): bool
+{
+    $decoded = json_decode($line, true);
+    return is_array($decoded)
+        && !array_is_list($decoded)
+        && (($decoded['method'] ?? null) === 'oumv/cancel');
+}
+
+/** Writes one response line; a notification (null) writes nothing. */
+function oumv_stdio_write(mixed $response): void
+{
+    if ($response === null) {
+        return;
+    }
+    fwrite(STDOUT, oumv_json($response) . "\n");
+    fflush(STDOUT);
+}
+
+/**
+ * Handles one newline-delimited frame inline: parse errors, batches and a single
+ * request all answer exactly as before.
+ */
+function oumv_stdio_handle_line(Adapter $adapter, string $line): void
+{
+    $shape = json_decode($line);
+    $decoded = json_decode($line, true);
+    if ($shape === null && trim($line) !== 'null') {
+        oumv_stdio_write(oumv_error_envelope(null, new OumvError(-32700, 'PARSE_ERROR: the request line is not valid JSON')));
+        return;
+    }
+    if (is_array($shape)) {
+        $responses = [];
+        foreach ($decoded as $entry) {
+            $response = $adapter->handle($entry);
+            if ($response !== null) {
+                $responses[] = $response;
+            }
+        }
+        oumv_stdio_write($responses);
+        return;
+    }
+    oumv_stdio_write($adapter->handle($decoded));
+}
+
 function oumv_serve_stdio(Adapter $adapter): int
 {
     $stdin = fopen('php://stdin', 'r');
@@ -4956,36 +5008,70 @@ function oumv_serve_stdio(Adapter $adapter): int
         fwrite(STDERR, "oumv-php: cannot open stdin\n");
         return 1;
     }
+
+    // Frames read while a request is suspended are held here, so non-cancel
+    // frames keep their arrival order while a cancel is answered immediately.
+    $pending = [];
+    $fiberAvailable = class_exists(\Fiber::class);
+
+    /**
+     * Runs one request. With Fibers available the request is suspended inside
+     * oumv_proc_run while a build runs, so this loop can read stdin: a cancel is
+     * dispatched inline (it reaches the pending marker), everything else is
+     * queued and dispatched after the running frame completes.
+     */
+    $runFrame = static function (string $line) use ($adapter, $stdin, &$pending, $fiberAvailable): void {
+        $decoded = json_decode($line, true);
+        if (!$fiberAvailable || json_last_error() !== JSON_ERROR_NONE || !is_array($decoded)
+            || (is_array($decoded) && array_is_list($decoded))) {
+            oumv_stdio_handle_line($adapter, $line);
+            return;
+        }
+        $fiber = new \Fiber(static fn () => $adapter->handle($decoded));
+        $fiber->start();
+        while (!$fiber->isTerminated()) {
+            $read = [$stdin];
+            $write = null;
+            $except = null;
+            if (@stream_select($read, $write, $except, 0, 20000) > 0) {
+                $next = fgets($stdin);
+                if ($next !== false) {
+                    $next = trim($next);
+                    if ($next !== '') {
+                        if (oumv_stdio_is_cancel_line($next)) {
+                            oumv_stdio_handle_line($adapter, $next);
+                        } else {
+                            $pending[] = $next;
+                        }
+                    }
+                }
+            }
+            if ($fiber->isTerminated()) {
+                break;
+            }
+            $fiber->resume();
+        }
+        oumv_stdio_write($fiber->getReturn());
+    };
+
     while (($line = fgets($stdin)) !== false) {
         $line = trim($line);
         if ($line === '') {
             continue;
         }
-        $shape = json_decode($line);
-        $decoded = json_decode($line, true);
-        if ($shape === null && trim($line) !== 'null') {
-            fwrite(STDOUT, oumv_json(oumv_error_envelope(null, new OumvError(-32700, 'PARSE_ERROR: the request line is not valid JSON'))) . "\n");
-            fflush(STDOUT);
+        if (oumv_stdio_is_cancel_line($line)) {
+            oumv_stdio_handle_line($adapter, $line);
             continue;
         }
-        if (is_array($shape)) {
-            $responses = [];
-            foreach ($decoded as $entry) {
-                $response = $adapter->handle($entry);
-                if ($response !== null) {
-                    $responses[] = $response;
-                }
+        $runFrame($line);
+        while ($pending !== []) {
+            $next = array_shift($pending);
+            if (oumv_stdio_is_cancel_line($next)) {
+                oumv_stdio_handle_line($adapter, $next);
+            } else {
+                $runFrame($next);
             }
-            fwrite(STDOUT, oumv_json($responses) . "\n");
-            fflush(STDOUT);
-            continue;
         }
-        $response = $adapter->handle($decoded);
-        if ($response === null) {
-            continue;
-        }
-        fwrite(STDOUT, oumv_json($response) . "\n");
-        fflush(STDOUT);
     }
     return 0;
 }

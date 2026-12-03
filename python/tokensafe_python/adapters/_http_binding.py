@@ -24,6 +24,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.websockets import WebSocketDisconnect
 
 from tokensafe_python.adapters._origin import OriginPolicy, refusal_body
+from tokensafe_python.core.runtime import _REQUEST_STARTED
 from tokensafe_python.env import in_process_peer_allowed, is_loopback_host, oumv_deployment_enabled
 
 # §2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.
@@ -408,31 +409,75 @@ class HTTPBinding:
                     )
 
         forwarder = asyncio.create_task(forward_events())
+        tasks: set[asyncio.Task] = set()
+
+        def track(task: asyncio.Task) -> None:
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+        async def reply(payload, result) -> None:
+            should_reply = False
+            if isinstance(payload, list):
+                # §2.4 shares the §2.2 envelope rules: a batch answers an array
+                # (notifications already dropped), an empty batch one -32600.
+                should_reply = (isinstance(result, list) and len(result) > 0) or isinstance(result, dict)
+            elif isinstance(payload, dict) and payload.get("id") is not None:
+                should_reply = True
+            if not should_reply:
+                return
+            async with send_lock:
+                await websocket.send_json(result)
+            if isinstance(payload, dict) and payload.get("method") == "oumv/handshake" and isinstance(result, dict):
+                # A rejected handshake must not unbind a live session: only a
+                # successful result carrying a sessionId rebinds.
+                handshake_result = result.get("result")
+                if isinstance(handshake_result, dict):
+                    session_id = str(handshake_result.get("sessionId") or "")
+                    if session_id:
+                        state["session"] = session_id
+
+        async def run_frame(payload, started: asyncio.Event, previous) -> None:
+            # The runtime fires this hook as soon as the request is registered;
+            # a cancel queued behind this frame waits on the same event.
+            _REQUEST_STARTED.set(started.set)
+            try:
+                # Non-cancel frames keep arrival order by waiting for the one
+                # before them, but they run in a task so the read loop keeps
+                # receiving (and can dispatch a cancel).
+                if previous is not None:
+                    await previous
+                result = await self.runtime.rpc.handle_payload(payload)
+            finally:
+                started.set()
+            await reply(payload, result)
+
+        async def run_cancel(payload, started: asyncio.Event) -> None:
+            # Bypass the serial chain: once the target frame has registered its
+            # request, the cancel runs concurrently with it.
+            await started.wait()
+            result = await self.runtime.rpc.handle_payload(payload)
+            await reply(payload, result)
+
+        tail: Optional[asyncio.Task] = None
+        last_started = asyncio.Event()
+        last_started.set()  # no earlier frame: a cancel is dispatched at once
         try:
             while True:
                 payload = await websocket.receive_json()
-                result = await self.runtime.rpc.handle_payload(payload)
-                should_reply = False
-                if isinstance(payload, list):
-                    # §2.4 shares the §2.2 envelope rules: a batch answers an array
-                    # (notifications already dropped), an empty batch one -32600.
-                    should_reply = (isinstance(result, list) and len(result) > 0) or isinstance(result, dict)
-                elif isinstance(payload, dict) and payload.get("id") is not None:
-                    should_reply = True
-                if should_reply:
-                    async with send_lock:
-                        await websocket.send_json(result)
-                    if isinstance(payload, dict) and payload.get("method") == "oumv/handshake" and isinstance(result, dict):
-                        # A rejected handshake must not unbind a live session:
-                        # only a successful result carrying a sessionId rebinds.
-                        handshake_result = result.get("result")
-                        if isinstance(handshake_result, dict):
-                            session_id = str(handshake_result.get("sessionId") or "")
-                            if session_id:
-                                state["session"] = session_id
+                method = payload.get("method") if isinstance(payload, dict) else None
+                if method == "oumv/cancel":
+                    track(asyncio.create_task(run_cancel(payload, last_started)))
+                    continue
+                started = asyncio.Event()
+                frame_task = asyncio.create_task(run_frame(payload, started, tail))
+                tail = frame_task
+                last_started = started
+                track(frame_task)
         except WebSocketDisconnect:
             return
         finally:
+            for task in list(tasks):
+                task.cancel()
             forwarder.cancel()
             unsubscribe()
             self.runtime.sessions.delete(state["session"])

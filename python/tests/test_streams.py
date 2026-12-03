@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+import time
 
 import pytest
 import starlette
@@ -99,6 +100,53 @@ def test_sse_state_event_replays_from_last_event_id(tmp_path):
 
         replayed = _state_block(_read_state_event(client, {"Last-Event-ID": "0"}))
         assert replayed == first, "Last-Event-ID: 0 must replay the same frame"
+
+
+def _receive_by_id(ws, wanted: set[str], timeout: float = 10.0) -> dict:
+    """Reads frames until every wanted id arrived (notifications are skipped)."""
+    deadline = time.monotonic() + timeout
+    frames: dict = {}
+    while len(frames) < len(wanted):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"missing frames: {wanted - set(frames)}")
+        frame = ws.receive_json()
+        if isinstance(frame, dict) and frame.get("id") in wanted:
+            frames[frame["id"]] = frame
+    return frames
+
+
+def test_websocket_cancel_interrupts_an_in_flight_build(tmp_path):
+    """§3: a cancel frame must reach a build the same socket is still running."""
+    app = FastAPI()
+    adapter = mount_tokensafe(app, auto_discover=False, project_root=str(tmp_path))
+    adapter.runtime.build_command = "sleep 3"
+
+    with TestClient(app).websocket_connect("/__oumv/rpc") as ws:
+        ws.send_json({"jsonrpc": "2.0", "id": "session", "method": "oumv/handshake", "params": {}})
+        session_id = ws.receive_json()["result"]["sessionId"]
+
+        # Both frames are on the wire before either answer: a read loop that
+        # dispatches inline would only reach the cancel after the build finished.
+        ws.send_json({
+            "jsonrpc": "2.0", "id": "build-1", "method": "oumv/build",
+            "params": {"sessionId": session_id, "requestId": "op-1"},
+        })
+        ws.send_json({
+            "jsonrpc": "2.0", "id": "cancel-1", "method": "oumv/cancel",
+            "params": {"sessionId": session_id, "requestId": "op-1"},
+        })
+        frames = _receive_by_id(ws, {"build-1", "cancel-1"})
+        assert frames["cancel-1"]["result"] == {"cancelled": True, "requestId": "op-1"}
+        assert frames["build-1"]["error"]["code"] == -32008
+        assert frames["build-1"]["error"]["data"]["reason"] == "cancelled"
+
+        # A cancel for the already-finished build still answers honestly.
+        ws.send_json({
+            "jsonrpc": "2.0", "id": "cancel-2", "method": "oumv/cancel",
+            "params": {"sessionId": session_id, "requestId": "op-1"},
+        })
+        late = _receive_by_id(ws, {"cancel-2"})["cancel-2"]
+        assert late["result"] == {"cancelled": False, "requestId": "op-1", "finished": True}
 
 
 def test_websocket_rejected_handshake_keeps_the_live_session(tmp_path):

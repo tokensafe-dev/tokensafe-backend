@@ -122,6 +122,46 @@ def test_websocket_dispatches_jsonrpc():
     assert result["result"]["sessionId"].startswith("sess-")
 
 
+def test_websocket_cancel_interrupts_an_in_flight_build(tmp_path):
+    """§3: a cancel frame must reach a build the same socket is still running."""
+    app = _app()
+    adapter = mount_tokensafe_starlette(app, auto_discover=False, project_root=str(tmp_path))
+    adapter.runtime.build_command = "sleep 3"
+
+    with TestClient(app).websocket_connect("/__oumv/rpc") as ws:
+        ws.send_json({"jsonrpc": "2.0", "id": "session", "method": "oumv/handshake", "params": {}})
+        session_id = ws.receive_json()["result"]["sessionId"]
+
+        ws.send_json({
+            "jsonrpc": "2.0", "id": "build-1", "method": "oumv/build",
+            "params": {"sessionId": session_id, "requestId": "op-1"},
+        })
+        ws.send_json({
+            "jsonrpc": "2.0", "id": "cancel-1", "method": "oumv/cancel",
+            "params": {"sessionId": session_id, "requestId": "op-1"},
+        })
+        frames: dict = {}
+        while len(frames) < 2:
+            frame = ws.receive_json()
+            if isinstance(frame, dict) and frame.get("id") in ("build-1", "cancel-1"):
+                frames[frame["id"]] = frame
+
+        assert frames["cancel-1"]["result"] == {"cancelled": True, "requestId": "op-1"}
+        assert frames["build-1"]["error"]["code"] == -32008
+        assert frames["build-1"]["error"]["data"]["reason"] == "cancelled"
+
+        ws.send_json({
+            "jsonrpc": "2.0", "id": "cancel-2", "method": "oumv/cancel",
+            "params": {"sessionId": session_id, "requestId": "op-1"},
+        })
+        late: dict = {}
+        while "cancel-2" not in late:
+            frame = ws.receive_json()
+            if isinstance(frame, dict) and frame.get("id") == "cancel-2":
+                late["cancel-2"] = frame
+        assert late["cancel-2"]["result"] == {"cancelled": False, "requestId": "op-1", "finished": True}
+
+
 def test_lifespan_wrapper_preserves_the_existing_lifespan(tmp_path, monkeypatch):
     monkeypatch.setenv("TOKENSAFE_HOME", str(tmp_path / "home"))
     events = []

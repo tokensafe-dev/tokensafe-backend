@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"strings"
+	"sync"
 
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/protocol"
 )
@@ -32,6 +34,22 @@ func NewDispatcher(adapter protocol.OumvRuntimeAdapter) *Dispatcher {
 
 // Handle executes a raw incoming JSON-RPC message and produces a response envelope.
 func (d *Dispatcher) Handle(ctx context.Context, reqBytes []byte) *protocol.OumvResponse {
+	return d.HandleStarted(ctx, reqBytes, nil)
+}
+
+// HandleStarted is Handle plus a notification that fires once the request is
+// registered and about to execute (or has failed before executing). A transport
+// that keeps reading while a long request runs uses it to know when a later
+// cancel can safely reach the request it names.
+func (d *Dispatcher) HandleStarted(ctx context.Context, reqBytes []byte, started func()) *protocol.OumvResponse {
+	fire := func() {}
+	if started != nil {
+		var once sync.Once
+		fire = func() { once.Do(started) }
+		// Parse and validation errors never reach dispatch; the frame still
+		// counts as started so a following cancel is not held behind it.
+		defer fire()
+	}
 	var req protocol.OumvRequest
 	if err := json.Unmarshal(reqBytes, &req); err != nil {
 		return protocol.NewErrorResponse(nil, &protocol.OumvError{
@@ -51,7 +69,27 @@ func (d *Dispatcher) Handle(ctx context.Context, reqBytes []byte) *protocol.Oumv
 		})
 	}
 
-	return d.Dispatch(ctx, &req)
+	return d.dispatch(ctx, &req, fire)
+}
+
+// requestTracker is implemented by runtimes that track cancellable requests.
+// The dispatcher registers before dispatch so oumv/cancel can reach a request
+// while it is executing (spec §3).
+type requestTracker interface {
+	TrackRequest(sessionID, requestID string) func()
+}
+
+func requestIDFromParams(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var probe struct {
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(probe.RequestID)
 }
 
 // sessionAware is implemented by runtimes that issue handshake sessions.
@@ -104,7 +142,11 @@ func (d *Dispatcher) EndSession(id string) bool {
 }
 
 // Dispatch routes a validated OumvRequest to the corresponding adapter method.
-func (d *Dispatcher) Dispatch(ctx context.Context, req *protocol.OumvRequest) (resp *protocol.OumvResponse) {
+func (d *Dispatcher) Dispatch(ctx context.Context, req *protocol.OumvRequest) *protocol.OumvResponse {
+	return d.dispatch(ctx, req, nil)
+}
+
+func (d *Dispatcher) dispatch(ctx context.Context, req *protocol.OumvRequest, started func()) (resp *protocol.OumvResponse) {
 	// An adapter panic must not take the process down mid-request: answer a
 	// JSON-RPC internal error on the same id and keep serving other clients.
 	defer func() {
@@ -168,6 +210,21 @@ func (d *Dispatcher) Dispatch(ctx context.Context, req *protocol.OumvRequest) (r
 				}
 			}
 		}
+	}
+
+	// §3 (wire 1.6.0): register the request before dispatch so a concurrent
+	// oumv/cancel can actually reach it. Cancellation and session setup are never
+	// tracked, and started fires exactly here: the request is now addressable.
+	if tracker, ok := d.adapter.(requestTracker); ok && req.Method != protocol.MethodCancel &&
+		req.Method != protocol.MethodHandshake && req.Method != protocol.MethodDisconnect {
+		if requestID := requestIDFromParams(req.Params); requestID != "" {
+			if end := tracker.TrackRequest(sessionIDFromParams(req.Params), requestID); end != nil {
+				defer end()
+			}
+		}
+	}
+	if started != nil {
+		started()
 	}
 
 	switch req.Method {
