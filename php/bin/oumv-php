@@ -29,6 +29,18 @@ declare(strict_types=1);
 ini_set('display_errors', 'stderr');
 error_reporting(E_ALL);
 
+// The PHP built-in server (cli-server SAPI) does not define STDERR, so every
+// diagnostic path — including the production-gate refusal — died with
+// "Undefined constant STDERR" instead of printing its message.
+function oumv_stderr(string $text): void
+{
+    if (defined('STDERR')) {
+        fwrite(STDERR, $text);
+        return;
+    }
+    error_log(rtrim($text, "\n"));
+}
+
 const OUMV_PROTOCOL_VERSION = '1.11.0';
 const OUMV_ADAPTER_NAME = 'oumv-php';
 const OUMV_ADAPTER_VERSION = '0.4.0';
@@ -4490,7 +4502,7 @@ final class Adapter
                 ]);
             } catch (OumvError $error) {
                 // Discovery is advisory: a broken registry must not fail a handshake.
-                fwrite(STDERR, 'oumv-php: descriptor not written: ' . $error->getMessage() . "\n");
+                oumv_stderr('oumv-php: descriptor not written: ' . $error->getMessage() . "\n");
             }
         }
 
@@ -5529,7 +5541,7 @@ function oumv_main(array $argv): int
     try {
         $options = oumv_parse_cli($argv);
     } catch (OumvError $error) {
-        fwrite(STDERR, 'oumv-php: ' . $error->getMessage() . "\n\n" . oumv_usage() . "\n");
+        oumv_stderr('oumv-php: ' . $error->getMessage() . "\n\n" . oumv_usage() . "\n");
         return 2;
     }
     if ($options['help']) {
@@ -5542,8 +5554,7 @@ function oumv_main(array $argv): int
         $deploymentToken = getenv('TOKENSAFE_OUMV_AUTH_TOKEN') ?: (getenv('OUMV_TOKEN') ?: null);
     }
     if (!oumv_deployment_enabled($deploymentToken)) {
-        fwrite(
-            STDERR,
+        oumv_stderr(
             "oumv-php: refusing to start in a production/staging environment without an OUMV token "
                 . "(set TOKENSAFE_OUMV_AUTH_TOKEN/OUMV_TOKEN, or APP_ENV=development)\n"
         );
@@ -5553,7 +5564,7 @@ function oumv_main(array $argv): int
     try {
         $workspace = new Workspace((string) $options['root']);
     } catch (OumvError $error) {
-        fwrite(STDERR, 'oumv-php: ' . $error->getMessage() . "\n");
+        oumv_stderr('oumv-php: ' . $error->getMessage() . "\n");
         return 2;
     }
 
@@ -5575,7 +5586,7 @@ function oumv_main(array $argv): int
         try {
             oumv_serve_http($adapter, $options);
         } catch (Throwable $error) {
-            fwrite(STDERR, 'oumv-php: unhandled transport failure: ' . $error->getMessage() . "\n");
+            oumv_stderr('oumv-php: unhandled transport failure: ' . $error->getMessage() . "\n");
             if (!headers_sent()) {
                 oumv_http_respond(500, oumv_error_envelope(null, new OumvError(-32603, 'INTERNAL_ERROR: ' . $error->getMessage())));
             }
@@ -5587,7 +5598,7 @@ function oumv_main(array $argv): int
         return oumv_serve_stdio($adapter);
     }
 
-    fwrite(STDERR, oumv_usage() . "\n");
+    oumv_stderr(oumv_usage() . "\n");
     return 2;
 }
 

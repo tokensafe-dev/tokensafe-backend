@@ -429,11 +429,13 @@ $sendFrame = static function ($pipes, int $id, string $method, array $params): v
 };
 $readFrame = static function ($pipes, float $timeout = 10.0): array {
     $deadline = microtime(true) + $timeout;
-    $seconds = (int) max(0, floor($deadline - microtime(true)));
+    $remaining = max(0.0, $deadline - microtime(true));
+    $seconds = (int) floor($remaining);
+    $micros = max(0, min(999999, (int) (($remaining - $seconds) * 1000000)));
     $read = [$pipes[1]];
     $write = null;
     $except = null;
-    if (@stream_select($read, $write, $except, $seconds, (int) (($deadline - microtime(true) - $seconds) * 1000000)) !== 1) {
+    if (@stream_select($read, $write, $except, $seconds, $micros) !== 1) {
         return [];
     }
     $line = fgets($pipes[1]);
