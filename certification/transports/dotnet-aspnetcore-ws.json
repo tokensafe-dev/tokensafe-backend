@@ -429,7 +429,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-03T02:39:35.672Z",
+  "generatedAt": "2026-12-03T18:14:51.259Z",
   "environment": {
     "transport": "ws",
     "profile": "backend",
