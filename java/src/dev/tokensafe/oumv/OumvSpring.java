@@ -80,7 +80,12 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -4170,12 +4175,21 @@ public final class OumvSpring {
                 if (timedOut) {
                     throw RpcException.runtimeUnavailable("timeout",
                             "build timed out after " + effectiveTimeout + " ms");
+                } else if (token != null && token.cancelled) {
+                    // A cancel that killed the child before the loop observed it
+                    // still answers the §3 cancellation error, not a verdict.
+                    throw RpcException.runtimeUnavailable("cancelled", "request cancelled");
                 } else {
                     run.exitCode = process.exitValue();
                     run.passed = run.exitCode == 0;
                     run.output = truncate(buffer.toString(StandardCharsets.UTF_8), 4000);
                 }
             } catch (IOException err) {
+                // Killing the child closes its stream mid-read; that is the cancel,
+                // not a failed build command.
+                if (token != null && token.cancelled) {
+                    throw RpcException.runtimeUnavailable("cancelled", "request cancelled");
+                }
                 throw RpcException.runtimeUnavailable("build_command_failed",
                         "cannot execute build command: " + err.getMessage());
             } catch (InterruptedException err) {
@@ -5389,6 +5403,10 @@ public final class OumvSpring {
         // ---- dispatch
 
         Map<String, Object> dispatch(String method, Map<String, Object> params) throws RpcException {
+            return dispatch(method, params, null);
+        }
+
+        Map<String, Object> dispatch(String method, Map<String, Object> params, Runnable onStarted) throws RpcException {
             // §8.5 (revision v1.11): a read-only deployment has no handler for the
             // writing surface at all, so the answer is METHOD_NOT_FOUND whatever the
             // session state is — never a policy refusal of a handler that exists.
@@ -5412,6 +5430,11 @@ public final class OumvSpring {
                 tracked = new CancelToken();
                 cancellations.put(requestId, tracked);
                 lastRequestId = requestId;
+            }
+            // §3: the request is now addressable; a cancel waiting behind this
+            // frame may run concurrently with it from here on.
+            if (onStarted != null) {
+                onStarted.run();
             }
             try {
                 switch (method) {
@@ -5459,37 +5482,70 @@ public final class OumvSpring {
 
         /** Handles one JSON body (object or batch) and returns the response payload. */
         Object handleBody(String body) {
-            Object parsed;
+            return handleBody(body, null);
+        }
+
+        /**
+         * Variant for a transport that keeps reading while a request runs:
+         * {@code onStarted} fires once the request is registered and a cancel can
+         * reach it. It fires exactly once, including on parse/validation failures.
+         */
+        Object handleBody(String body, Runnable onStarted) {
+            Runnable start = once(onStarted);
             try {
-                parsed = Json.parse(body);
-            } catch (Json.ParseException err) {
-                return errorResponse(null, -32700, "PARSE_ERROR: " + err.getMessage(),
-                        map("reason", "parse_error"));
-            }
-            if (parsed instanceof List) {
-                List<?> batch = (List<?>) parsed;
-                if (batch.isEmpty()) {
-                    return errorResponse(null, -32600, "INVALID_REQUEST: empty batch", map("reason", "empty_batch"));
+                Object parsed;
+                try {
+                    parsed = Json.parse(body);
+                } catch (Json.ParseException err) {
+                    return errorResponse(null, -32700, "PARSE_ERROR: " + err.getMessage(),
+                            map("reason", "parse_error"));
                 }
-                List<Object> responses = new ArrayList<>();
-                for (Object item : batch) {
-                    if (!(item instanceof Map)) {
-                        responses.add(errorResponse(null, -32600, "INVALID_REQUEST: batch entry is not an object",
-                                map("reason", "invalid_request")));
-                        continue;
+                if (parsed instanceof List) {
+                    List<?> batch = (List<?>) parsed;
+                    if (batch.isEmpty()) {
+                        return errorResponse(null, -32600, "INVALID_REQUEST: empty batch", map("reason", "empty_batch"));
                     }
-                    Map<String, Object> response = handleOne(castMap(item));
-                    if (response != null) {
-                        responses.add(response);
+                    List<Object> responses = new ArrayList<>();
+                    for (Object item : batch) {
+                        if (!(item instanceof Map)) {
+                            responses.add(errorResponse(null, -32600, "INVALID_REQUEST: batch entry is not an object",
+                                    map("reason", "invalid_request")));
+                            continue;
+                        }
+                        Map<String, Object> response = handleOne(castMap(item), start);
+                        if (response != null) {
+                            responses.add(response);
+                        }
                     }
+                    return responses.isEmpty() ? null : responses;
                 }
-                return responses.isEmpty() ? null : responses;
+                if (parsed instanceof Map) {
+                    return handleOne(castMap(parsed), start);
+                }
+                return errorResponse(null, -32600, "INVALID_REQUEST: body must be an object or array",
+                        map("reason", "invalid_request"));
+            } finally {
+                fire(start);
             }
-            if (parsed instanceof Map) {
-                return handleOne(castMap(parsed));
+        }
+
+        /** Wraps a hook so it runs at most once; null stays null. */
+        static Runnable once(Runnable action) {
+            if (action == null) {
+                return null;
             }
-            return errorResponse(null, -32600, "INVALID_REQUEST: body must be an object or array",
-                    map("reason", "invalid_request"));
+            AtomicBoolean fired = new AtomicBoolean();
+            return () -> {
+                if (fired.compareAndSet(false, true)) {
+                    action.run();
+                }
+            };
+        }
+
+        static void fire(Runnable start) {
+            if (start != null) {
+                start.run();
+            }
         }
 
         @SuppressWarnings("unchecked")
@@ -5499,49 +5555,59 @@ public final class OumvSpring {
 
         @SuppressWarnings("unchecked")
         Map<String, Object> handleOne(Map<String, Object> request) {
-            boolean notification = !request.containsKey("id");
-            Object id = request.get("id");
-            if (id != null && !(id instanceof String) && !(id instanceof Number)) {
-                return notification ? null : errorResponse(null, -32600,
-                        "INVALID_REQUEST: id must be a string, number or null", map("reason", "invalid_request"));
-            }
-            Object jsonrpc = request.get("jsonrpc");
-            if (jsonrpc != null && !"2.0".equals(jsonrpc)) {
-                return notification ? null : errorResponse(id, -32600,
-                        "INVALID_REQUEST: jsonrpc must be \"2.0\"", map("reason", "invalid_request"));
-            }
-            Object rawMethod = request.get("method");
-            if (!(rawMethod instanceof String) || blank((String) rawMethod)) {
-                return notification ? null : errorResponse(id, -32600,
-                        "INVALID_REQUEST: method is required", map("reason", "invalid_request"));
-            }
-            String method = (String) rawMethod;
-            Object rawParams = request.get("params");
-            Map<String, Object> params = new LinkedHashMap<>();
-            if (rawParams instanceof Map) {
-                for (Map.Entry<String, Object> entry : ((Map<String, Object>) rawParams).entrySet()) {
-                    params.put(entry.getKey(), entry.getValue());
-                }
-            } else if (request.containsKey("params")) {
-                return notification ? null : errorResponse(id, -32602,
-                        "INVALID_PARAMS: params must be an object", map("reason", "invalid_params"));
-            }
+            return handleOne(request, null);
+        }
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> handleOne(Map<String, Object> request, Runnable onStarted) {
+            Runnable start = once(onStarted);
             try {
-                Map<String, Object> result = dispatch(method, params);
-                return notification ? null : map("jsonrpc", "2.0", "id", id, "result", result);
-            } catch (RpcException err) {
-                return notification ? null : errorResponse(id, err.code, err.getMessage(), err.data);
-            } catch (StackOverflowError err) {
-                noteInternalError();
-                return notification ? null : errorResponse(id, -32603,
-                        "INTERNAL_ERROR: stack overflow while handling " + method, map("reason", "internal_error"));
-            } catch (RuntimeException err) {
-                noteInternalError();
-                System.err.println("[oumv-java-spring] internal error in " + method + ": " + err);
-                err.printStackTrace(System.err);
-                return notification ? null : errorResponse(id, -32603,
-                        "INTERNAL_ERROR: " + err.getClass().getSimpleName() + ": " + err.getMessage(),
-                        map("reason", "internal_error"));
+                boolean notification = !request.containsKey("id");
+                Object id = request.get("id");
+                if (id != null && !(id instanceof String) && !(id instanceof Number)) {
+                    return notification ? null : errorResponse(null, -32600,
+                            "INVALID_REQUEST: id must be a string, number or null", map("reason", "invalid_request"));
+                }
+                Object jsonrpc = request.get("jsonrpc");
+                if (jsonrpc != null && !"2.0".equals(jsonrpc)) {
+                    return notification ? null : errorResponse(id, -32600,
+                            "INVALID_REQUEST: jsonrpc must be \"2.0\"", map("reason", "invalid_request"));
+                }
+                Object rawMethod = request.get("method");
+                if (!(rawMethod instanceof String) || blank((String) rawMethod)) {
+                    return notification ? null : errorResponse(id, -32600,
+                            "INVALID_REQUEST: method is required", map("reason", "invalid_request"));
+                }
+                String method = (String) rawMethod;
+                Object rawParams = request.get("params");
+                Map<String, Object> params = new LinkedHashMap<>();
+                if (rawParams instanceof Map) {
+                    for (Map.Entry<String, Object> entry : ((Map<String, Object>) rawParams).entrySet()) {
+                        params.put(entry.getKey(), entry.getValue());
+                    }
+                } else if (request.containsKey("params")) {
+                    return notification ? null : errorResponse(id, -32602,
+                            "INVALID_PARAMS: params must be an object", map("reason", "invalid_params"));
+                }
+                try {
+                    Map<String, Object> result = dispatch(method, params, start);
+                    return notification ? null : map("jsonrpc", "2.0", "id", id, "result", result);
+                } catch (RpcException err) {
+                    return notification ? null : errorResponse(id, err.code, err.getMessage(), err.data);
+                } catch (StackOverflowError err) {
+                    noteInternalError();
+                    return notification ? null : errorResponse(id, -32603,
+                            "INTERNAL_ERROR: stack overflow while handling " + method, map("reason", "internal_error"));
+                } catch (RuntimeException err) {
+                    noteInternalError();
+                    System.err.println("[oumv-java-spring] internal error in " + method + ": " + err);
+                    err.printStackTrace(System.err);
+                    return notification ? null : errorResponse(id, -32603,
+                            "INTERNAL_ERROR: " + err.getClass().getSimpleName() + ": " + err.getMessage(),
+                            map("reason", "internal_error"));
+                }
+            } finally {
+                fire(start);
             }
         }
 
@@ -5555,21 +5621,82 @@ public final class OumvSpring {
             PrintStream out = new PrintStream(
                     new BufferedOutputStream(new FileOutputStream(FileDescriptor.out), 1 << 16),
                     false, StandardCharsets.UTF_8);
+            Object writeLock = new Object();
+            // Non-cancel frames run on one thread, preserving arrival order. A cancel
+            // runs on another as soon as the frame it follows has registered: a stdio
+            // loop that dispatched inline could never interrupt the build it names.
+            ExecutorService serial = Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, NAME + "-stdio");
+                thread.setDaemon(true);
+                return thread;
+            });
+            ExecutorService concurrent = Executors.newCachedThreadPool(runnable -> {
+                Thread thread = new Thread(runnable, NAME + "-stdio-cancel");
+                thread.setDaemon(true);
+                return thread;
+            });
+            AtomicReference<CountDownLatch> lastStarted = new AtomicReference<>(new CountDownLatch(0));
             try {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     if (line.trim().isEmpty()) {
                         continue;
                     }
-                    Object response = handleBody(line);
-                    if (response != null) {
-                        out.println(Json.stringify(response));
-                        out.flush();
+                    String frame = line;
+                    if (isCancelLine(frame)) {
+                        CountDownLatch wait = lastStarted.get();
+                        concurrent.submit(() -> {
+                            try {
+                                wait.await();
+                            } catch (InterruptedException err) {
+                                Thread.currentThread().interrupt();
+                                return;
+                            }
+                            writeStdio(out, writeLock, handleBody(frame));
+                        });
+                        continue;
                     }
+                    CountDownLatch started = new CountDownLatch(1);
+                    lastStarted.set(started);
+                    serial.submit(() -> writeStdio(out, writeLock, handleBody(frame, started::countDown)));
                 }
             } catch (IOException err) {
                 System.err.println("[" + NAME + "] stdio read error: " + err.getMessage());
             } finally {
+                serial.shutdown();
+                try {
+                    if (!serial.awaitTermination(10, TimeUnit.MINUTES)) {
+                        serial.shutdownNow();
+                    }
+                } catch (InterruptedException err) {
+                    Thread.currentThread().interrupt();
+                    serial.shutdownNow();
+                }
+                concurrent.shutdownNow();
+                out.flush();
+            }
+        }
+
+        /** True when a stdio frame is an oumv/cancel (a batch is never a bypass). */
+        static boolean isCancelLine(String line) {
+            try {
+                Object parsed = Json.parse(line);
+                if (parsed instanceof Map<?, ?>) {
+                    return "oumv/cancel".equals(((Map<?, ?>) parsed).get("method"));
+                }
+            } catch (Exception ignored) {
+                // A malformed line is answered by handleBody, not treated as cancel.
+            }
+            return false;
+        }
+
+        static void writeStdio(PrintStream out, Object writeLock, Object response) {
+            if (response == null) {
+                return;
+            }
+            String encoded = Json.stringify(response);
+            synchronized (writeLock) {
+                out.println(encoded);
                 out.flush();
             }
         }

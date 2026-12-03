@@ -62,19 +62,38 @@ func cancelKey(sessionID, requestID string) string {
 }
 
 // beginRequest registers an executing request. A request without a requestId is
-// not addressable, so it is not tracked.
+// not addressable, so it is not tracked. Registration is idempotent: the
+// transport registers a frame before dispatch, and a build or verify that also
+// calls beginRequest (directly, without a transport) reuses that entry.
 func (r *Runtime) beginRequest(sessionID, requestID string) *inFlightRequest {
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" {
 		return nil
 	}
-	entry := &inFlightRequest{requestID: requestID, sessionID: sessionID}
+	key := cancelKey(sessionID, requestID)
 	r.cancelMu.Lock()
 	r.pruneCancelsLocked()
-	r.inFlight[cancelKey(sessionID, requestID)] = entry
+	if existing, ok := r.inFlight[key]; ok {
+		r.lastBySession[sessionID] = requestID
+		r.cancelMu.Unlock()
+		return existing
+	}
+	entry := &inFlightRequest{requestID: requestID, sessionID: sessionID}
+	r.inFlight[key] = entry
 	r.lastBySession[sessionID] = requestID
 	r.cancelMu.Unlock()
 	return entry
+}
+
+// TrackRequest registers a request the dispatcher accepted and returns a
+// function that marks it finished. The transport calls this before dispatch so
+// a concurrent cancel can reach the request while it is still executing.
+func (r *Runtime) TrackRequest(sessionID, requestID string) func() {
+	entry := r.beginRequest(sessionID, requestID)
+	if entry == nil {
+		return nil
+	}
+	return func() { r.endRequest(entry) }
 }
 
 // endRequest marks the request finished; a later cancel reports finished:true.

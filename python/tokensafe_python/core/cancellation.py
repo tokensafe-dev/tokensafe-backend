@@ -29,6 +29,15 @@ class InFlightRequest:
     # The build subprocess, when the runtime is waiting on one.
     process: Optional[object] = None
 
+    def attach_process(self, process: object) -> None:
+        """Publishes the child process; a cancel that arrived first kills it at once."""
+        self.process = process
+        if self.cancelled:
+            try:
+                process.kill()  # type: ignore[attr-defined]
+            except Exception:
+                pass
+
     def cancel(self) -> None:
         """Marks the request cancelled and stops a running build."""
         self.cancelled = True

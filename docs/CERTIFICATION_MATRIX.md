@@ -29,7 +29,7 @@ Do not edit by hand; re-run the certifier and the script instead.
 | node-fastify | node-fastify-readonly.json | 3 | 46/46 | 1.11.0 | 31 | capability, cases, discovery, session, wire | 2026-12-03T17:44:34.856Z |
 | node-fastify | node-fastify.json | 3 | 88/88 | 1.11.0 | 31 | capability, cases, discovery, session, wire | 2026-12-03T17:44:34.409Z |
 | php-laravel | php-laravel-readonly.json | 3 | 36/36 | 1.11.0 | 31 | capability, cases, session, wire | 2026-12-03T02:37:50.083Z |
-| php-laravel | php-laravel.json | 3 | 77/77 | 1.11.0 | 31 | capability, cases, session, wire | 2026-12-03T02:37:44.317Z |
+| php-laravel | php-laravel.json | 3 | 77/77 | 1.11.0 | 31 | capability, cases, session, wire | 2026-12-03T18:04:27.013Z |
 | python-django | python-django-query-disabled.json | 3 | 88/88 | 1.11.0 | 31 | capability, cases, discovery, policy, session, wire | 2026-12-03T17:47:18.441Z |
 | python-django | python-django-readonly.json | 3 | 48/48 | 1.11.0 | 31 | capability, cases, discovery, session, wire | 2026-12-03T17:47:13.026Z |
 | python-django | python-django.json | 3 | 88/88 | 1.11.0 | 31 | capability, cases, discovery, session, wire | 2026-12-03T17:47:10.731Z |

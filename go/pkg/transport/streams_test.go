@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -91,6 +92,96 @@ func TestWebSocketDispatchesJSONRPC(t *testing.T) {
 	}
 	if resp.Error != nil {
 		t.Fatalf("unexpected error: %+v", resp.Error)
+	}
+}
+
+func TestWebSocketCancelInterruptsInFlightBuild(t *testing.T) {
+	cfg := oumv.DefaultDevelopmentRuntimeConfig()
+	cfg.BuildCommand = "sleep 5"
+	rt := oumv.NewRuntime(oumv.Config{Name: "ws-cancel", Runtime: cfg})
+	server := httptest.NewServer(transport.NewWSHandler(transport.NewDispatcher(rt), nil))
+	defer server.Close()
+
+	url := "ws" + strings.TrimPrefix(server.URL, "http")
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"jsonrpc":"2.0","id":"session","method":"oumv/handshake","params":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, payload, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("handshake read failed: %v", err)
+	}
+	var handshake protocol.OumvResponse
+	if err := json.Unmarshal(payload, &handshake); err != nil {
+		t.Fatalf("invalid handshake response: %s", payload)
+	}
+	result, _ := handshake.Result.(map[string]interface{})
+	sessionID, _ := result["sessionId"].(string)
+	if sessionID == "" {
+		t.Fatalf("handshake returned no sessionId: %s", payload)
+	}
+
+	// Both frames are written before either answer: a read loop that dispatches
+	// inline would only reach the cancel after the build finished.
+	for _, frame := range []string{
+		fmt.Sprintf(`{"jsonrpc":"2.0","id":"build-1","method":"oumv/build","params":{"sessionId":%q,"requestId":"op-1"}}`, sessionID),
+		fmt.Sprintf(`{"jsonrpc":"2.0","id":"cancel-1","method":"oumv/cancel","params":{"sessionId":%q,"requestId":"op-1"}}`, sessionID),
+	} {
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(frame)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	frames := map[string]protocol.OumvResponse{}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for len(frames) < 2 {
+		_, payload, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("read failed after %d frames: %v", len(frames), err)
+		}
+		var frame protocol.OumvResponse
+		if err := json.Unmarshal(payload, &frame); err != nil {
+			t.Fatalf("invalid response: %s", payload)
+		}
+		id, _ := frame.ID.(string)
+		frames[id] = frame
+	}
+
+	cancelled, _ := frames["cancel-1"].Result.(map[string]interface{})
+	if cancelled["cancelled"] != true {
+		t.Fatalf("cancel answered %+v, expected cancelled=true", frames["cancel-1"])
+	}
+	if frames["build-1"].Error == nil || frames["build-1"].Error.Code != -32008 {
+		t.Fatalf("cancelled build answered %+v, expected -32008", frames["build-1"])
+	}
+	data, _ := frames["build-1"].Error.Data.(map[string]interface{})
+	if reason, _ := data["reason"].(string); reason != "cancelled" {
+		t.Fatalf("build error reason = %q, expected cancelled", reason)
+	}
+
+	// A cancel for the finished build still answers honestly.
+	late := fmt.Sprintf(`{"jsonrpc":"2.0","id":"cancel-2","method":"oumv/cancel","params":{"sessionId":%q,"requestId":"op-1"}}`, sessionID)
+	if err := conn.WriteMessage(websocket.TextMessage, []byte(late)); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, payload, err = conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("late cancel read failed: %v", err)
+	}
+	var lateResponse protocol.OumvResponse
+	if err := json.Unmarshal(payload, &lateResponse); err != nil {
+		t.Fatalf("invalid late-cancel response: %s", payload)
+	}
+	lateResult, _ := lateResponse.Result.(map[string]interface{})
+	if lateResult["cancelled"] != false || lateResult["finished"] != true {
+		t.Fatalf("late cancel answered %+v, expected cancelled=false finished=true", lateResponse)
 	}
 }
 

@@ -120,76 +120,131 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 			}()
 		}
 
+		// §3: a cancel must be able to interrupt the request it names. Frames that
+		// are not cancels stay serialised per connection so their replies keep
+		// arrival order; a cancel is dispatched as soon as every earlier frame is
+		// registered, concurrently with the request in flight. HandleStarted fires
+		// at registration, so the cancel never runs before the build it targets is
+		// addressable.
+		var orderMu sync.Mutex
+		prevDone := make(chan struct{})
+		close(prevDone)
+		lastStarted := prevDone
+		applyHandshake := func(resp *protocol.OumvResponse) {
+			if resp == nil || resp.Result == nil {
+				return
+			}
+			var handshake struct {
+				SessionID string `json:"sessionId"`
+			}
+			if probeRaw, err := json.Marshal(resp.Result); err == nil && json.Unmarshal(probeRaw, &handshake) == nil && handshake.SessionID != "" {
+				sessionMu.Lock()
+				sessionID = handshake.SessionID
+				sessionMu.Unlock()
+			}
+		}
+
 		for {
 			_, payload, err := conn.ReadMessage()
 			if err != nil {
 				break
 			}
-
-			// §2.4 shares the §2.2 envelope rules: a batch frame answers an array,
-			// notifications get no entry, an empty batch is one -32600.
-			if trimmed := bytes.TrimSpace(payload); len(trimmed) > 0 && trimmed[0] == '[' {
-				var items []json.RawMessage
-				if err := json.Unmarshal(trimmed, &items); err != nil {
-					writeErrorFrame(write, protocol.ErrParseError, "Parse error: "+err.Error())
-					continue
-				}
-				if len(items) == 0 {
-					writeErrorFrame(write, protocol.ErrInvalidRequest, "INVALID_REQUEST: empty batch")
-					continue
-				}
-				responses := make([]*protocol.OumvResponse, 0, len(items))
-				for _, item := range items {
-					var probe struct {
-						ID interface{} `json:"id"`
-					}
-					_ = json.Unmarshal(item, &probe)
-					resp := dispatcher.Handle(context.Background(), item)
-					if probe.ID == nil {
-						continue
-					}
-					responses = append(responses, resp)
-				}
-				if len(responses) == 0 {
-					writeErrorFrame(write, protocol.ErrInvalidRequest, "INVALID_REQUEST: empty batch")
-					continue
-				}
-				raw, err := json.Marshal(responses)
-				if err != nil {
-					continue
-				}
-				if write(raw) != nil {
-					break
-				}
-				continue
-			}
+			frame := append([]byte(nil), payload...)
 
 			var probe struct {
-				ID interface{} `json:"id"`
+				ID     interface{} `json:"id"`
+				Method string      `json:"method"`
 			}
-			_ = json.Unmarshal(payload, &probe)
+			_ = json.Unmarshal(frame, &probe)
 
-			resp := dispatcher.Handle(context.Background(), payload)
-			if probe.ID == nil {
-				continue // notification: dispatched, never answered
-			}
-			raw, err := json.Marshal(resp)
-			if err != nil {
+			if probe.Method == protocol.MethodCancel {
+				// Bypass the serial queue: run as soon as the previous frame has
+				// registered its request, concurrently with that request.
+				wait := lastStarted
+				go func(raw []byte, id interface{}) {
+					<-wait
+					resp := dispatcher.Handle(context.Background(), raw)
+					if id == nil {
+						return
+					}
+					encoded, err := json.Marshal(resp)
+					if err != nil {
+						return
+					}
+					_ = write(encoded)
+				}(frame, probe.ID)
 				continue
 			}
-			if write(raw) != nil {
-				break
-			}
-			if resp.Result != nil {
-				var handshake struct {
-					SessionID string `json:"sessionId"`
+
+			orderMu.Lock()
+			wait := prevDone
+			done := make(chan struct{})
+			prevDone = done
+			started := make(chan struct{})
+			lastStarted = started
+			orderMu.Unlock()
+
+			id := probe.ID
+			trimmed := bytes.TrimSpace(frame)
+			isBatch := len(trimmed) > 0 && trimmed[0] == '['
+			go func(raw []byte, id interface{}, batch bool) {
+				defer close(done)
+				var startedOnce sync.Once
+				fireStarted := func() { startedOnce.Do(func() { close(started) }) }
+				// An early return (parse error, empty batch) must still release a
+				// cancel waiting behind this frame.
+				defer fireStarted()
+				<-wait
+
+				// §2.4 shares the §2.2 envelope rules: a batch frame answers an
+				// array, notifications get no entry, an empty batch is one -32600.
+				if batch {
+					var items []json.RawMessage
+					if err := json.Unmarshal(bytes.TrimSpace(raw), &items); err != nil {
+						writeErrorFrame(write, protocol.ErrParseError, "Parse error: "+err.Error())
+						return
+					}
+					if len(items) == 0 {
+						writeErrorFrame(write, protocol.ErrInvalidRequest, "INVALID_REQUEST: empty batch")
+						return
+					}
+					responses := make([]*protocol.OumvResponse, 0, len(items))
+					for _, item := range items {
+						var entry struct {
+							ID interface{} `json:"id"`
+						}
+						_ = json.Unmarshal(item, &entry)
+						resp := dispatcher.Handle(context.Background(), item)
+						if entry.ID == nil {
+							continue
+						}
+						responses = append(responses, resp)
+					}
+					if len(responses) == 0 {
+						writeErrorFrame(write, protocol.ErrInvalidRequest, "INVALID_REQUEST: empty batch")
+						return
+					}
+					encoded, err := json.Marshal(responses)
+					if err != nil {
+						return
+					}
+					_ = write(encoded)
+					return
 				}
-				if probeRaw, err := json.Marshal(resp.Result); err == nil && json.Unmarshal(probeRaw, &handshake) == nil && handshake.SessionID != "" {
-					sessionMu.Lock()
-					sessionID = handshake.SessionID
-					sessionMu.Unlock()
+
+				resp := dispatcher.HandleStarted(context.Background(), raw, fireStarted)
+				if id == nil {
+					return // notification: dispatched, never answered
 				}
-			}
+				encoded, err := json.Marshal(resp)
+				if err != nil {
+					return
+				}
+				if write(encoded) != nil {
+					return
+				}
+				applyHandshake(resp)
+			}(frame, id, isBatch)
 		}
 
 		sessionMu.RLock()

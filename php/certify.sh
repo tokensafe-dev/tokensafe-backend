@@ -246,7 +246,7 @@ const out = {
 fs.writeFileSync(dest, JSON.stringify(out, null, 2) + "\n");
 ' -- "$FIXTURES" "$TMP/wire-fixtures.json"
 ( cd "$TMP/app-http" && SESSION_DRIVER=array CACHE_STORE=array QUEUE_CONNECTION=sync \
-    exec "$PHP" -S "127.0.0.1:$HTTP_PORT" "$ADAPTER" --root "$TMP/app-http" --register \
+    PHP_CLI_SERVER_WORKERS=2 exec "$PHP" -S "127.0.0.1:$HTTP_PORT" "$ADAPTER" --root "$TMP/app-http" --register \
       --app-url "$APP_URL" --db "sqlite:$TMP/oumv-cert-http.db" ) >"$TMP/http.log" 2>&1 &
 HTTP_PID=$!
 HTTP_READY=0

@@ -87,7 +87,7 @@ Transport certificates run the same suite over the optional bindings, plus the f
 | [transports/dotnet-aspnetcore-sse.json](certification/transports/dotnet-aspnetcore-sse.json) | `dotnet-aspnetcore-sse` | sse | v31 | 92/92 |
 | [transports/dotnet-aspnetcore-ws.json](certification/transports/dotnet-aspnetcore-ws.json) | `dotnet-aspnetcore-ws` | ws | v31 | 80/80 |
 | [transports/go-stdhttp-sse.json](certification/transports/go-stdhttp-sse.json) | `go-stdhttp-sse` | sse | v31 | 95/95 |
-| [transports/go-stdhttp-ws.json](certification/transports/go-stdhttp-ws.json) | `go-stdhttp-ws` | ws | v30 | 78/78 |
+| [transports/go-stdhttp-ws.json](certification/transports/go-stdhttp-ws.json) | `go-stdhttp-ws` | ws | v31 | 80/80 |
 | [transports/java-spring-stdio.json](certification/transports/java-spring-stdio.json) | `java-spring` | stdio | v31 | 77/77 |
 | [transports/node-express-sse.json](certification/transports/node-express-sse.json) | `node-express-sse` | sse | v31 | 90/90 |
 | [transports/node-express-ws.json](certification/transports/node-express-ws.json) | `node-express-ws` | ws | v31 | 78/78 |
@@ -96,9 +96,9 @@ Transport certificates run the same suite over the optional bindings, plus the f
 | [transports/node-stdio.json](certification/transports/node-stdio.json) | `node-stdio` | stdio | v31 | 74/74 |
 | [transports/php-laravel-http-wire.json](certification/transports/php-laravel-http-wire.json) | `php-laravel` | http | v31 | 15/15 |
 | [transports/python-fastapi-sse.json](certification/transports/python-fastapi-sse.json) | `python-fastapi-sse` | sse | v31 | 95/95 |
-| [transports/python-fastapi-ws.json](certification/transports/python-fastapi-ws.json) | `python-fastapi-ws` | ws | v30 | 78/78 |
+| [transports/python-fastapi-ws.json](certification/transports/python-fastapi-ws.json) | `python-fastapi-ws` | ws | v31 | 80/80 |
 | [transports/python-starlette-sse.json](certification/transports/python-starlette-sse.json) | `python-starlette-sse` | sse | v31 | 92/92 |
-| [transports/python-starlette-ws.json](certification/transports/python-starlette-ws.json) | `python-starlette-ws` | ws | v30 | 78/78 |
+| [transports/python-starlette-ws.json](certification/transports/python-starlette-ws.json) | `python-starlette-ws` | ws | v31 | 80/80 |
 | [transports/python-stdio.json](certification/transports/python-stdio.json) | `python-stdio` | stdio | v31 | 70/70 |
 <!-- certification:end -->
 
