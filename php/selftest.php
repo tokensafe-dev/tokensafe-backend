@@ -411,6 +411,87 @@ check('cancelling an unknown id is a result', ($unknownCancel['cancelled'] ?? tr
 $lastCancel = result(rpc('oumv/cancel', ['target' => 'last']));
 check('target last with nothing in flight is finished', ($lastCancel['cancelled'] ?? true) === false && ($lastCancel['finished'] ?? false) === true);
 
+// §3 (wire 1.6.0), cross-process: `php -S` with PHP_CLI_SERVER_WORKERS forks
+// workers that share only the workspace. The build below runs in a SECOND
+// sidecar process and the cancel is answered by this one, so a registry kept in
+// process memory would answer cancelled=false — the run-directory marker is the
+// only thing that can bridge them.
+$sidecar = static function (float $delay) use ($phpBinary, $adapter, $root, $descriptors): array {
+    $command = 'sleep ' . escapeshellarg((string) $delay) . '; exec '
+        . escapeshellarg($phpBinary) . ' ' . escapeshellarg($adapter)
+        . ' --root ' . escapeshellarg($root) . ' --stdio';
+    $process = proc_open(['/bin/sh', '-c', $command], $descriptors, $pipes);
+    return [$process, $pipes];
+};
+$sendFrame = static function ($pipes, int $id, string $method, array $params): void {
+    fwrite($pipes[0], json_encode(['jsonrpc' => '2.0', 'id' => $id, 'method' => $method, 'params' => $params], JSON_UNESCAPED_SLASHES) . "\n");
+    fflush($pipes[0]);
+};
+$readFrame = static function ($pipes, float $timeout = 10.0): array {
+    $deadline = microtime(true) + $timeout;
+    $seconds = (int) max(0, floor($deadline - microtime(true)));
+    $read = [$pipes[1]];
+    $write = null;
+    $except = null;
+    if (@stream_select($read, $write, $except, $seconds, (int) (($deadline - microtime(true) - $seconds) * 1000000)) !== 1) {
+        return [];
+    }
+    $line = fgets($pipes[1]);
+    $decoded = is_string($line) ? json_decode(trim($line), true) : null;
+    return is_array($decoded) ? $decoded : [];
+};
+$stopSidecar = static function ($process, array $pipes): void {
+    fclose($pipes[0]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($process);
+};
+
+// (a) the marker really carries the child pid, and a peer process cancels it.
+$crossRequest = 'op-cross-worker-' . getmypid();
+$crossMarker = $root . '/.tokensafe/run/' . sha1(rpcSession() . "\0" . $crossRequest) . '.json';
+[$crossProcess, $crossPipes] = $sidecar(0.4);
+$sendFrame($crossPipes, 1, 'oumv/build', [
+    'command' => 'sleep 5',
+    'requestId' => $crossRequest,
+    'sessionId' => rpcSession(),
+]);
+$markerPayload = [];
+$markerDeadline = microtime(true) + 5.0;
+while (microtime(true) < $markerDeadline) {
+    $markerPayload = is_file($crossMarker) ? (array) json_decode((string) file_get_contents($crossMarker), true) : [];
+    if (($markerPayload['pid'] ?? 0) > 0) {
+        break;
+    }
+    usleep(20000);
+}
+check('a build in another process leaves a run marker', $markerPayload !== []);
+check('the run marker carries the child pid', (int) ($markerPayload['pid'] ?? 0) > 0, json_encode($markerPayload));
+check('the run marker carries the child pgid key', array_key_exists('pgid', $markerPayload), json_encode($markerPayload));
+$crossCancel = result(rpc('oumv/cancel', ['requestId' => $crossRequest]));
+check('a cancel in another process answers cancelled=true', ($crossCancel['cancelled'] ?? false) === true);
+$crossBuild = $readFrame($crossPipes);
+check('the cancelled build in the other process is -32008', errorCode($crossBuild) === -32008, (string) errorCode($crossBuild));
+check('the other process reports reason=cancelled', (errorData($crossBuild)['reason'] ?? '') === 'cancelled');
+check('the run marker is removed when the build ends', !is_file($crossMarker));
+$stopSidecar($crossProcess, $crossPipes);
+
+// (b) the race the HTTP wire probe hits: the cancel frame reaches the server
+// before the build frame has registered (two connections, no ordering). The
+// cancel must wait for the marker instead of answering "not running".
+$raceRequest = 'op-cancel-race-' . getmypid();
+[$raceProcess, $racePipes] = $sidecar(0.6);
+$sendFrame($racePipes, 1, 'oumv/build', [
+    'command' => 'sleep 5',
+    'requestId' => $raceRequest,
+    'sessionId' => rpcSession(),
+]);
+$raceCancel = result(rpc('oumv/cancel', ['requestId' => $raceRequest]));
+check('a cancel that beats the build frame still answers cancelled=true', ($raceCancel['cancelled'] ?? false) === true);
+$raceBuild = $readFrame($racePipes);
+check('the late-registered build is still cancelled', errorCode($raceBuild) === -32008 && (errorData($raceBuild)['reason'] ?? '') === 'cancelled', json_encode($raceBuild));
+$stopSidecar($raceProcess, $racePipes);
+
 // §4.3 OCC atomicity: two writers based on one version must not both succeed.
 // Two adapter processes share only the workspace, so this exercises the flock.
 $concurrencyPath = 'concurrency-probe.php';

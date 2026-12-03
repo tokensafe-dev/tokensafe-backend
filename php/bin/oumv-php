@@ -1462,14 +1462,76 @@ function oumv_backup(Workspace $workspace, SourcePath $source): string
     return $destination;
 }
 
+/**
+ * §3: the run-directory marker for one in-flight requestId.
+ *
+ * The PHP HTTP binding is served by `php -S` workers that share no memory, so
+ * the child pid lives on disk: the build writes the marker before it starts and
+ * removes it when it is reaped, and `oumv/cancel` reads the same path from any
+ * worker. sha1(sessionId NUL requestId) is the key every worker can compute.
+ */
+function oumv_run_marker_path(string $workspaceRoot, string $sessionId, string $requestId): string
+{
+    return $workspaceRoot . '/.tokensafe/run/' . sha1($sessionId . "\0" . $requestId) . '.json';
+}
+
+/** Creates the marker's directory and writes it atomically (rename beats a reader mid-write). */
+function oumv_run_marker_write(string $path, array $payload): void
+{
+    $dir = dirname($path);
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+        return;
+    }
+    $json = json_encode($payload, JSON_UNESCAPED_SLASHES);
+    if ($json === false) {
+        return;
+    }
+    $temp = $path . '.' . getmypid() . '.tmp';
+    if (@file_put_contents($temp, $json) !== false) {
+        @chmod($temp, 0600);
+        if (!@rename($temp, $path)) {
+            @unlink($temp);
+        }
+    }
+}
+
+/** @return array<string,mixed> */
+function oumv_run_marker_read(string $path): array
+{
+    $raw = is_file($path) ? @file_get_contents($path) : false;
+    if (!is_string($raw) || $raw === '') {
+        return [];
+    }
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) ? $decoded : [];
+}
+
 /** @return array{exitCode:int,output:string,durationMs:float} */
-function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $cancelMarker = null, ?float $timeoutSeconds = null): array
+function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $cancelMarker = null, ?float $timeoutSeconds = null, ?string $runMarker = null): array
 {
     $started = microtime(true);
     $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
     $process = @proc_open($command, $descriptors, $pipes, $cwd);
     if (!is_resource($process)) {
+        if ($runMarker !== null) {
+            @unlink($runMarker);
+        }
         return ['exitCode' => -1, 'output' => 'failed to start the process', 'durationMs' => 0.0];
+    }
+    if ($runMarker !== null) {
+        // The child pid/pgid must be visible to a cancel in another worker before
+        // the build is awaited: this is the only handle a peer process can signal.
+        $status = @proc_get_status($process);
+        $childPid = (int) ($status['pid'] ?? 0);
+        $pgid = 0;
+        if ($childPid > 0 && function_exists('posix_getpgid')) {
+            $pgid = (int) (@posix_getpgid($childPid) ?: 0);
+        }
+        $payload = oumv_run_marker_read($runMarker);
+        $payload['pid'] = $childPid > 0 ? $childPid : null;
+        $payload['pgid'] = $pgid > 0 ? $pgid : null;
+        $payload['workerPid'] = getmypid();
+        oumv_run_marker_write($runMarker, $payload);
     }
     fclose($pipes[0]);
     stream_set_blocking($pipes[1], false);
@@ -1527,6 +1589,12 @@ function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $canc
         }
         fclose($stream);
     }
+    // A cancel in another worker signals the child directly: the loop can then
+    // come back with the child already gone, so the marker, not the exit status,
+    // decides that this run was cancelled rather than merely failed.
+    if ($cancelMarker !== null && is_file($cancelMarker)) {
+        $cancelled = true;
+    }
     if (!$cancelled && microtime(true) >= $deadline) {
         // The loop can stop exactly on the deadline: report it as a timeout, not
         // as a process that exited on its own.
@@ -1534,6 +1602,9 @@ function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $canc
         $exitCode = -1;
     } else {
         $exitCode = proc_close($process);
+    }
+    if ($runMarker !== null) {
+        @unlink($runMarker);
     }
     return [
         'exitCode' => $exitCode,
@@ -3689,11 +3760,32 @@ function oumv_build(Workspace $workspace, array $params, string $template): arra
     $cancelMarker = $requestId === ''
         ? null
         : $workspace->root . '/.tokensafe/cancel/' . sha1($sessionId . "\0" . $requestId) . '.cancel';
+    $runMarker = $requestId === '' ? null : oumv_run_marker_path($workspace->root, $sessionId, $requestId);
     $requestedTimeoutMs = (int) oumv_str($params, 'timeoutMs');
     $buildTimeout = $requestedTimeoutMs > 0
         ? max(1.0, min((float) $requestedTimeoutMs, 600000.0) / 1000.0)
         : 30.0;
-    $run = oumv_proc_run(['/bin/sh', '-c', $command], $workspace->root, $cancelMarker, $buildTimeout);
+    if ($runMarker !== null) {
+        // §3: registered before the child exists, so a cancel that races ahead of
+        // this frame (two connections, no ordering) still sees an in-flight build
+        // and, once proc_run fills in the pid, can signal it.
+        oumv_run_marker_write($runMarker, [
+            'requestId' => $requestId,
+            'sessionId' => $sessionId,
+            'method' => 'oumv/build',
+            'workerPid' => getmypid(),
+            'pid' => null,
+            'pgid' => null,
+            'startedAt' => (int) floor(microtime(true) * 1000),
+        ]);
+    }
+    try {
+        $run = oumv_proc_run(['/bin/sh', '-c', $command], $workspace->root, $cancelMarker, $buildTimeout, $runMarker);
+    } finally {
+        if ($runMarker !== null) {
+            @unlink($runMarker);
+        }
+    }
     if (!empty($run['cancelled'])) {
         throw new OumvError(-32008, 'RUNTIME_UNAVAILABLE: request cancelled', ['reason' => 'cancelled']);
     }
@@ -4162,6 +4254,13 @@ final class Adapter
     private array $idempotency = [];
     private const IDEMPOTENCY_LIMIT = 1024;
     private const IDEMPOTENCY_TTL_SECONDS = 3600;
+    /**
+     * §3: how long a cancel waits for a request it was told about to register.
+     * The build frame and the cancel frame ride different connections, so the
+     * cancel can win the race by a few milliseconds; answering "not running"
+     * inside that window would be a lie about a request the client just sent.
+     */
+    private const CANCEL_GRACE_SECONDS = 2.0;
     /** §3 cooperative cancellation: requestId -> requested flag. */
     /** §3 (wire 1.6.0): cross-request cancel markers live here (FPM has no shared memory). */
     private string $cancelDir = '';
@@ -4584,14 +4683,23 @@ final class Adapter
         return $out;
     }
 
-    /** §3 cancel: a pending request is marked and its build is terminated. */
+    /**
+     * §3 cancel, portable across `php -S` workers (which share no memory).
+     *
+     * A cancel can be answered by any worker, and it can arrive before the build
+     * frame has finished its own registration: the two travel over different
+     * connections with no ordering between them. So the marker is awaited for a
+     * bounded grace period instead of claiming "not running" about a request the
+     * client just sent. The child pid lives in the run-directory marker, so the
+     * worker answering the cancel can signal a build it never ran.
+     */
     private function cancel(array $params): array
     {
         $sessionId = oumv_str($params, 'sessionId');
         $requestId = trim(oumv_str($params, 'requestId'));
         $target = trim(oumv_str($params, 'target'));
         if ($requestId === '' && $target === 'last') {
-            $requestId = $this->lastRequestId;
+            $requestId = $this->lastRequestIdFor($sessionId);
         }
         if ($requestId === '') {
             throw new OumvError(
@@ -4601,22 +4709,71 @@ final class Adapter
             );
         }
         $paths = $this->cancelPaths($sessionId, $requestId);
-        if (is_file($paths['pending'])) {
-            if (!@touch($paths['cancel'])) {
-                throw new OumvError(-32603, 'INTERNAL_ERROR: cannot write the cancellation marker ' . $paths['cancel']);
+        $deadline = microtime(true) + self::CANCEL_GRACE_SECONDS;
+        do {
+            if (is_file($paths['pending'])) {
+                // The marker goes down first: the worker owning the child must answer
+                // -32008 even if it observes the signal before its next poll.
+                if (!@touch($paths['cancel'])) {
+                    throw new OumvError(-32603, 'INTERNAL_ERROR: cannot write the cancellation marker ' . $paths['cancel']);
+                }
+                $this->signalRun($paths['run']);
+                return ['cancelled' => true, 'requestId' => $requestId, 'reason' => 'cancellation_requested'];
             }
-            return ['cancelled' => true, 'requestId' => $requestId, 'reason' => 'cancellation_requested'];
-        }
-        if (is_file($paths['done'])) {
-            return ['cancelled' => false, 'requestId' => $requestId, 'finished' => true, 'reason' => 'finished'];
-        }
+            if (is_file($paths['done'])) {
+                return ['cancelled' => false, 'requestId' => $requestId, 'finished' => true, 'reason' => 'finished'];
+            }
+            if (microtime(true) >= $deadline) {
+                break;
+            }
+            usleep(5000);
+        } while (true);
         if ($target === 'last') {
             return ['cancelled' => false, 'finished' => true, 'reason' => 'not_running'];
         }
         return ['cancelled' => false, 'requestId' => $requestId, 'reason' => 'not_running'];
     }
 
-    /** @return array{pending:string,cancel:string,done:string,last:string} */
+    /**
+     * The most recent requestId this session announced, read from the shared
+     * `last` marker: with forked workers the in-memory copy belongs to one worker
+     * only, and a `target="last"` cancel rarely lands on the same one.
+     */
+    private function lastRequestIdFor(string $sessionId): string
+    {
+        if ($sessionId !== '') {
+            $raw = @file_get_contents($this->cancelDir . '/' . sha1($sessionId));
+            if (is_string($raw) && trim($raw) !== '') {
+                return trim($raw);
+            }
+        }
+        return $this->lastRequestId;
+    }
+
+    /**
+     * Signals the child recorded by the run marker (§3). Only a process that leads
+     * its own group is signalled as a group: a child inherits the server's pgid,
+     * and `kill(-pgid)` would take down every worker.
+     */
+    private function signalRun(string $runMarker): void
+    {
+        $marker = oumv_run_marker_read($runMarker);
+        $pid = (int) ($marker['pid'] ?? 0);
+        if ($pid <= 0 || !function_exists('posix_kill') || !@posix_kill($pid, 0)) {
+            // No pid yet (registration raced ahead of proc_open) or already reaped:
+            // the owning worker still terminates on the .cancel marker it polls.
+            return;
+        }
+        $signal = defined('SIGTERM') ? SIGTERM : 15;
+        $pgid = (int) ($marker['pgid'] ?? 0);
+        if ($pgid > 0 && $pgid === $pid && $pgid !== getmypid()) {
+            @posix_kill(-$pid, $signal);
+            return;
+        }
+        @posix_kill($pid, $signal);
+    }
+
+    /** @return array{pending:string,cancel:string,done:string,last:string,run:string} */
     private function cancelPaths(string $sessionId, string $requestId): array
     {
         if (!is_dir($this->cancelDir)) {
@@ -4628,10 +4785,11 @@ final class Adapter
             'cancel' => $this->cancelDir . '/' . $hash . '.cancel',
             'done' => $this->cancelDir . '/' . $hash . '.done',
             'last' => $this->cancelDir . '/' . sha1($sessionId),
+            'run' => oumv_run_marker_path($this->workspace->root, $sessionId, $requestId),
         ];
     }
 
-    /** @return array{pending:string,cancel:string,done:string,last:string} */
+    /** @return array{pending:string,cancel:string,done:string,last:string,run:string} */
     private function registerCancel(string $sessionId, string $requestId): array
     {
         $paths = $this->cancelPaths($sessionId, $requestId);
@@ -4643,17 +4801,32 @@ final class Adapter
         return $paths;
     }
 
-    /** @param array{pending:string,cancel:string,done:string,last:string} $paths */
+    /** @param array{pending:string,cancel:string,done:string,last:string,run:string} $paths */
     private function finishCancel(array $paths): void
     {
         @unlink($paths['pending']);
         @unlink($paths['cancel']);
+        @unlink($paths['run']);
         @touch($paths['done']);
     }
 
     private function pruneCancelMarkers(): void
     {
         $cutoff = time() - 60;
+        // A run or pending marker outlives the 60s window on purpose: a build may
+        // legally run for up to 600s, and deleting a live marker would hide it from
+        // a cancel (or make a stale one answer cancelled=true).
+        $runCutoff = time() - 900;
+        foreach (glob($this->workspace->root . '/.tokensafe/run/*.json') ?: [] as $marker) {
+            if (@filemtime($marker) < $runCutoff) {
+                @unlink($marker);
+            }
+        }
+        foreach (glob($this->cancelDir . '/*.pending', GLOB_BRACE) ?: [] as $marker) {
+            if (@filemtime($marker) < $runCutoff) {
+                @unlink($marker);
+            }
+        }
         foreach (glob($this->cancelDir . '/*.{done,cancel}', GLOB_BRACE) ?: [] as $marker) {
             if (@filemtime($marker) < $cutoff) {
                 @unlink($marker);
