@@ -4272,7 +4272,11 @@ final class Adapter
      * cancel can win the race by a few milliseconds; answering "not running"
      * inside that window would be a lie about a request the client just sent.
      */
-    private const CANCEL_GRACE_SECONDS = 2.0;
+    // A cancel rides its own connection and can reach a worker before the build
+    // request has finished parsing (a cold CI run bootstraps Laravel first), so
+    // the window covers parse latency, not just the marker write. A marker that
+    // is already gone still answers cancelled=false immediately.
+    private const CANCEL_GRACE_SECONDS = 10.0;
     /** §3 cooperative cancellation: requestId -> requested flag. */
     /** §3 (wire 1.6.0): cross-request cancel markers live here (FPM has no shared memory). */
     private string $cancelDir = '';
