@@ -310,6 +310,17 @@ public sealed class RuntimeTests : IDisposable
         var credential = Assert.Throws<OumvException>(() => editor.Resolve(".env"));
         Assert.Equal(OumvErrorCode.SecurityViolation, credential.Code);
 
+        // The whole golden credential set, not only `.env`.
+        foreach (var name in new[]
+                 {
+                     ".npmrc", ".pypirc", "credentials.json", "cert.pem", "signing.key",
+                     "secrets.yml", "secrets.yaml", ".git/config", ".tokensafe/keys/wire.pem",
+                 })
+        {
+            var refused = Assert.Throws<OumvException>(() => editor.Resolve(name));
+            Assert.Equal(OumvErrorCode.SecurityViolation, refused.Code);
+        }
+
         var outside = Directory.CreateTempSubdirectory("oumv-outside-");
         try
         {
@@ -317,6 +328,16 @@ public sealed class RuntimeTests : IDisposable
             Assert.Throws<OumvException>(() => editor.Resolve("escape/new.cs"));
             Assert.Throws<OumvException>(() => editor.Resolve("escape/missing/new.cs"));
             Assert.False(File.Exists(Path.Combine(outside.FullName, "new.cs")));
+
+            // A dangling link is resolved to its target, not re-appended lexically.
+            File.CreateSymbolicLink(Path.Combine(_workspace, "dangling"), Path.Combine(outside.FullName, "missing.cs"));
+            Assert.Throws<OumvException>(() => editor.Resolve("dangling"));
+            Assert.Throws<OumvException>(() => editor.Resolve("dangling/new.cs"));
+            Assert.False(File.Exists(Path.Combine(outside.FullName, "missing.cs")));
+
+            // A symlink whose target is a credential file is judged on the target.
+            File.CreateSymbolicLink(Path.Combine(_workspace, "alias.txt"), Path.Combine(_workspace, ".env"));
+            Assert.Throws<OumvException>(() => editor.Resolve("alias.txt"));
         }
         finally
         {
@@ -412,9 +433,24 @@ public sealed class RuntimeTests : IDisposable
         var newVersion = first!["result"]!["newVersion"]!.GetValue<string>();
         Assert.Equal("APPLIED", first["result"]!["status"]!.GetValue<string>());
 
-        // The retry carries the now-stale token and the same key: the first result
-        // comes back verbatim instead of a second write or a -32001.
+        // The retry carries the now-stale token and identical params (a new
+        // requestId is correlation, not intent): the first result comes back
+        // verbatim instead of a second write or a -32001.
         var replay = await Call("oumv/applyEdit", new JsonObject
+        {
+            ["path"] = "target.cs",
+            ["replacement"] = "public static class Value { public static int Number => 42; }\n",
+            ["expectedVersion"] = originalVersion,
+            ["sessionId"] = sessionId,
+            ["idempotencyKey"] = "edit-1",
+            ["requestId"] = "retry-request-id",
+        });
+        Assert.Equal(0, ErrorCode(replay));
+        Assert.Equal(newVersion, replay!["result"]!["newVersion"]!.GetValue<string>());
+        Assert.Contains("=> 42", File.ReadAllText(Path.Combine(_workspace, "target.cs")));
+
+        // A reused key with different params is -32001 idempotency_key_reused.
+        var reused = await Call("oumv/applyEdit", new JsonObject
         {
             ["path"] = "target.cs",
             ["replacement"] = "public static class Value { public static int Number => 43; }\n",
@@ -422,9 +458,8 @@ public sealed class RuntimeTests : IDisposable
             ["sessionId"] = sessionId,
             ["idempotencyKey"] = "edit-1",
         });
-        Assert.Equal(0, ErrorCode(replay));
-        Assert.Equal(newVersion, replay!["result"]!["newVersion"]!.GetValue<string>());
-        Assert.Contains("=> 42", File.ReadAllText(Path.Combine(_workspace, "target.cs")));
+        Assert.Equal(OumvErrorCode.ConflictDetected, ErrorCode(reused));
+        Assert.Equal("idempotency_key_reused", reused!["error"]!["data"]!["reason"]!.GetValue<string>());
 
         // Without a key the same retry keeps plain OCC semantics.
         var plain = await Call("oumv/applyEdit", new JsonObject
@@ -453,22 +488,15 @@ public sealed class RuntimeTests : IDisposable
             ["sessionId"] = sessionId,
             ["idempotencyKey"] = "preview-1",
         });
-        await Call("oumv/previewEdit", new JsonObject
-        {
-            ["path"] = "preview.cs",
-            ["replacement"] = "public static class Preview { public static int Number => 3; }\n",
-            ["expectedVersion"] = "sha256:" + new string('0', 64),
-            ["sessionId"] = sessionId,
-            ["idempotencyKey"] = "preview-1",
-        });
-
+        // Same key, identical params: replay; a new requestId is allowed.
         var replay = await Call("oumv/previewEdit", new JsonObject
         {
             ["path"] = "preview.cs",
-            ["replacement"] = "public static class Preview { public static int Number => 3; }\n",
-            ["expectedVersion"] = "sha256:" + new string('0', 64),
+            ["replacement"] = "public static class Preview { public static int Number => 2; }\n",
+            ["expectedVersion"] = version,
             ["sessionId"] = sessionId,
             ["idempotencyKey"] = "preview-1",
+            ["requestId"] = "retry-preview-id",
         });
         Assert.Equal(0, ErrorCode(replay));
         Assert.Equal(
@@ -476,6 +504,18 @@ public sealed class RuntimeTests : IDisposable
             replay!["result"]!["previews"]![0]!["newVersion"]!.GetValue<string>());
         // preview never writes.
         Assert.Contains("=> 1", File.ReadAllText(Path.Combine(_workspace, "preview.cs")));
+
+        // A reused key with different params is -32001 idempotency_key_reused.
+        var reused = await Call("oumv/previewEdit", new JsonObject
+        {
+            ["path"] = "preview.cs",
+            ["replacement"] = "public static class Preview { public static int Number => 3; }\n",
+            ["expectedVersion"] = "sha256:" + new string('0', 64),
+            ["sessionId"] = sessionId,
+            ["idempotencyKey"] = "preview-1",
+        });
+        Assert.Equal(OumvErrorCode.ConflictDetected, ErrorCode(reused));
+        Assert.Equal("idempotency_key_reused", reused!["error"]!["data"]!["reason"]!.GetValue<string>());
     }
 
     [Fact]

@@ -15,6 +15,10 @@ from pathlib import Path
 from typing import Iterable, List, Mapping, Optional, Sequence
 
 PRODUCTION_NAMES = frozenset({"production", "prod", "staging", "stage"})
+# Explicit opt-in for in-process transports (httpx ASGITransport, Django's test
+# client, a unix socket): those have no TCP peer, so they are not loopback unless
+# the host says so. Never set this in a real deployment.
+IN_PROCESS_ENV = "TOKENSAFE_OUMV_IN_PROCESS"
 DEVELOPMENT_NAMES = frozenset({"development", "dev", "test", "local", "localhost"})
 # Commands the conformance suite and an honest "build failed" answer rely on.
 # Everything else a client asks to run must be configured (spec §14.3).
@@ -67,23 +71,34 @@ def oumv_deployment_enabled(env: Optional[Mapping[str, str]] = None) -> bool:
     return is_development_deployment(values)
 
 
-def is_loopback_host(host: Optional[str]) -> bool:
-    """True for a loopback IP or hostname; a missing peer is an in-process call.
+def in_process_peer_allowed(env: Optional[Mapping[str, str]] = None) -> bool:
+    """Explicit host opt-in for in-process transports with no TCP peer.
 
-    A real ASGI/WSGI server always reports the peer as an IP (or a hostname such
-    as ``localhost``); a missing value (an in-process WSGI call) or a non-IP value
-    (Starlette's ``testclient``, a unix socket) cannot be a remote network peer,
-    so it is treated as local.
+    A test client or a unix-socket call reports no routable peer; a deployment
+    that legitimately serves one (and cannot set a token) must set
+    ``TOKENSAFE_OUMV_IN_PROCESS=1`` rather than relying on the gate guessing.
+    """
+    values = _env(env)
+    return str(values.get(IN_PROCESS_ENV) or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def is_loopback_host(host: Optional[str], *, allow_in_process: bool = False) -> bool:
+    """True only for a loopback IP or hostname (fail-closed).
+
+    A missing peer (empty string) or a non-IP value (Starlette's ``testclient``,
+    a unix socket) is *not* loopback: an in-process transport must opt in through
+    ``allow_in_process`` (``TOKENSAFE_OUMV_IN_PROCESS=1``), so a misconfigured
+    real server cannot be mistaken for a local caller.
     """
     candidate = str(host or "").strip().strip("[]")
     if not candidate:
-        return True
+        return allow_in_process
     if candidate == "localhost":
         return True
     try:
         return ipaddress.ip_address(candidate).is_loopback
     except ValueError:
-        return True
+        return allow_in_process
 
 
 def build_allowlist(

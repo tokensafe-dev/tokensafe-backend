@@ -227,6 +227,51 @@ func TestSecurityValidationFailClosed(t *testing.T) {
 	}
 }
 
+// TestProductionGatesIgnoreAutoMountBase pins the fail-closed rule for the
+// one-call AutoMount path: its DefaultDevelopmentRuntimeConfig base enables
+// mutate/verify and the presence of a session token enables the runtime, but in
+// a production/staging tier only the explicit MUTATE/VERIFY switches may turn
+// the writing surface back on.
+func TestProductionGatesIgnoreAutoMountBase(t *testing.T) {
+	for _, tier := range []string{"production", "staging"} {
+		t.Run(tier, func(t *testing.T) {
+			resetEnv(t)
+			_ = os.Setenv("APP_ENV", tier)
+			_ = os.Setenv("TOKENSAFE_OUMV_ENABLED", "true")
+			_ = os.Setenv("TOKENSAFE_OUMV_AUTH_TOKEN", "prod-session-token")
+			base := oumv.DefaultDevelopmentRuntimeConfig()
+			if !base.Capabilities.Mutate || !base.Capabilities.Verify {
+				t.Fatal("test precondition: AutoMount base should enable mutate/verify")
+			}
+
+			cfg, err := oumv.ResolveRuntimeConfig(base)
+			if err != nil {
+				t.Fatalf("resolve: %v", err)
+			}
+			if !cfg.Enabled {
+				t.Fatal("a token should keep the production runtime enabled")
+			}
+			if cfg.Capabilities.Mutate {
+				t.Fatal("AutoMount base leaked Mutate into a production tier")
+			}
+			if cfg.Capabilities.Verify {
+				t.Fatal("AutoMount base leaked Verify into a production tier")
+			}
+
+			// The explicit operator switches are the only way back on.
+			_ = os.Setenv("TOKENSAFE_OUMV_MUTATE", "true")
+			_ = os.Setenv("TOKENSAFE_OUMV_VERIFY", "true")
+			cfg, err = oumv.ResolveRuntimeConfig(base)
+			if err != nil {
+				t.Fatalf("resolve with explicit switches: %v", err)
+			}
+			if !cfg.Capabilities.Mutate || !cfg.Capabilities.Verify {
+				t.Fatal("explicit TOKENSAFE_OUMV_MUTATE/VERIFY=true must re-enable the writing surface")
+			}
+		})
+	}
+}
+
 func TestAllowedOriginsAndHostsFromEnv(t *testing.T) {
 	resetEnv(t)
 	defer resetEnv(t)

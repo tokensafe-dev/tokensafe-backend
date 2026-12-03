@@ -44,9 +44,34 @@ function readRegistry(file: string): Record<string, unknown> {
   }
 }
 
+/**
+ * Publishes the registry atomically: a same-directory temp file created 0600,
+ * then rename(2). Writing in place left a window where the token-bearing
+ * descriptor was readable under the old mode and a concurrent reader could see
+ * half the JSON.
+ */
 function writeRegistry(file: string, registry: Record<string, unknown>): void {
-  fs.writeFileSync(file, JSON.stringify(registry, null, 2) + '\n', { encoding: 'utf-8', mode: 0o600 });
-  fs.chmodSync(file, 0o600);
+  const directory = path.dirname(file);
+  const temp = path.join(
+    directory,
+    `.tokensafe-${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`
+  );
+  try {
+    const fd = fs.openSync(temp, 'wx', 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(registry, null, 2) + '\n', 'utf-8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.chmodSync(temp, 0o600);
+    fs.renameSync(temp, file);
+  } catch (error) {
+    try {
+      fs.unlinkSync(temp);
+    } catch {}
+    throw error;
+  }
 }
 
 export function writeDescriptor(workspaceDir: string, descriptor: RuntimeDescriptor, home?: string): string {

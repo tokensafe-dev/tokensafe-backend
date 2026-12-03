@@ -498,8 +498,11 @@ public final class OumvSpring {
         static final List<String> TOKEN_ENV = List.of("TOKENSAFE_OUMV_AUTH_TOKEN", "OUMV_TOKEN");
 
         /**
-         * P0-5: a sidecar in a production/staging tier starts only with a session
-         * token; {@code TOKENSAFE_OUMV_ENABLED=false} disables every tier.
+         * P0-5: an unset tier is production-like (fail-closed), exactly like Go's
+         * DetectEnvironment. A sidecar starts without a token only for an explicit
+         * development tier or the launcher marker (TOKENSAFE_OUMV_AUTOMOUNT=1);
+         * an explicit production/staging value always wins over the marker, and
+         * {@code TOKENSAFE_OUMV_ENABLED=false} disables every tier.
          */
         static boolean deploymentEnabled(Options options) {
             String flag = System.getenv("TOKENSAFE_OUMV_ENABLED");
@@ -510,6 +513,8 @@ public final class OumvSpring {
                 }
             }
             boolean productionLike = false;
+            boolean developmentTier = false;
+            boolean tierSet = false;
             for (String name : List.of("APP_ENV", "ENVIRONMENT", "SPRING_PROFILES_ACTIVE")) {
                 String value = System.getenv(name);
                 if (value == null) {
@@ -517,13 +522,33 @@ public final class OumvSpring {
                 }
                 for (String part : value.split(",")) {
                     String tier = part.trim().toLowerCase(Locale.ROOT);
+                    if (tier.isEmpty()) {
+                        continue;
+                    }
+                    tierSet = true;
                     if (tier.equals("production") || tier.equals("prod")
                             || tier.equals("staging") || tier.equals("stage")) {
                         productionLike = true;
                     }
+                    if (tier.equals("development") || tier.equals("dev") || tier.equals("test")
+                            || tier.equals("local") || tier.equals("localhost")) {
+                        developmentTier = true;
+                    }
                 }
             }
-            return !productionLike || (options.token != null && !options.token.trim().isEmpty());
+            if (!tierSet) {
+                // Same marker as `tokensafe run-backend`: names a tier only when
+                // no tier variable is set, and never overrides production.
+                String marker = System.getenv("TOKENSAFE_OUMV_AUTOMOUNT");
+                String value = marker == null ? "" : marker.trim().toLowerCase(Locale.ROOT);
+                developmentTier = value.equals("1") || value.equals("true")
+                        || value.equals("yes") || value.equals("on");
+            }
+            if (productionLike) {
+                developmentTier = false;
+            }
+            boolean tokenConfigured = options.token != null && !options.token.trim().isEmpty();
+            return developmentTier || tokenConfigured;
         }
 
         static String envToken(Map<String, String> env) {
@@ -1032,25 +1057,57 @@ public final class OumvSpring {
             return real;
         }
 
-        /** Resolves through symlinks for the existing prefix, then appends the missing tail. */
-        static Path realish(Path candidate) {
-            Path existing = candidate;
-            Deque<Path> tail = new ArrayDeque<>();
-            while (existing != null && !Files.exists(existing)) {
-                tail.addFirst(existing.getFileName());
-                existing = existing.getParent();
+        /**
+         * Resolves through symlinks component by component, then appends the
+         * missing tail. A *dangling* link is resolved too: treating it as a
+         * missing component re-appended it lexically, so `escape/new.java`
+         * (escape -> outside) wrote outside the workspace.
+         */
+        static Path realish(Path candidate) throws RpcException {
+            return realish(candidate, new java.util.HashSet<>());
+        }
+
+        private static Path realish(Path candidate, java.util.Set<Path> seen) throws RpcException {
+            Path absolute = candidate.toAbsolutePath().normalize();
+            Path current = absolute.getRoot() == null ? Paths.get("") : absolute.getRoot();
+            int count = absolute.getNameCount();
+            for (int index = 0; index < count; index++) {
+                Path next = current.resolve(absolute.getName(index));
+                if (Files.isSymbolicLink(next)) {
+                    Path linkKey = next.toAbsolutePath().normalize();
+                    if (!seen.add(linkKey)) {
+                        throw RpcException.security("path_traversal",
+                                "symlink loop blocked: " + candidate);
+                    }
+                    try {
+                        // returnFinalTarget semantics: toRealPath follows the chain.
+                        current = next.toRealPath();
+                    } catch (IOException dangling) {
+                        // A dangling link: resolve its immediate target ourselves.
+                        try {
+                            Path target = Files.readSymbolicLink(next);
+                            Path resolvedTarget = target.isAbsolute()
+                                    ? target
+                                    : next.getParent().resolve(target);
+                            current = realish(resolvedTarget, seen);
+                        } catch (IOException | RuntimeException err) {
+                            throw RpcException.security("path_traversal",
+                                    "cannot resolve symlink inside the workspace: " + candidate);
+                        }
+                    }
+                    continue;
+                }
+                if (!Files.exists(next, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    // Missing tail: no remaining component can be a link.
+                    Path missing = next;
+                    for (int rest = index + 1; rest < count; rest++) {
+                        missing = missing.resolve(absolute.getName(rest));
+                    }
+                    return missing.normalize();
+                }
+                current = next;
             }
-            Path base;
-            try {
-                base = existing == null ? candidate : existing.toRealPath();
-            } catch (IOException err) {
-                base = existing == null ? candidate : existing.toAbsolutePath().normalize();
-            }
-            Path out = base;
-            for (Path segment : tail) {
-                out = out.resolve(segment);
-            }
-            return out.normalize();
+            return current.normalize();
         }
 
         static boolean sensitive(Path path) {
@@ -1058,7 +1115,10 @@ public final class OumvSpring {
             String base = fileName == null ? "" : fileName.toString().toLowerCase(Locale.ROOT);
             if (base.startsWith(".env") || base.equals(".git")
                     || base.startsWith("id_rsa") || base.startsWith("id_ed25519")
-                    || base.endsWith(".pem") || base.endsWith(".key")) {
+                    || base.endsWith(".pem") || base.endsWith(".key")
+                    || base.equals(".npmrc") || base.equals(".pypirc")
+                    || base.equals("credentials.json")
+                    || base.equals("secrets.yml") || base.equals("secrets.yaml")) {
                 return true;
             }
             String unix = path.toString().replace('\\', '/');
@@ -2386,8 +2446,23 @@ public final class OumvSpring {
         final Deque<Long> internalErrors = new ArrayDeque<>();
         final Object mutateLock = new Object();
         final Object indexLock = new Object();
-        // §3 idempotency (wire 1.6.0): sessionId:key -> the first final result.
-        final Map<String, Map<String, Object>> idempotency = new ConcurrentHashMap<>();
+        // §3 idempotency (wire 1.6.0): sessionId:key -> params hash + the first
+        // final result, bounded by size and TTL.
+        static final int IDEMPOTENCY_LIMIT = 1024;
+        static final long IDEMPOTENCY_TTL_MILLIS = 3_600_000L;
+        final Map<String, IdempotencyEntry> idempotency = new ConcurrentHashMap<>();
+
+        static final class IdempotencyEntry {
+            final String paramsHash;
+            final Map<String, Object> result;
+            final long storedAtMillis;
+
+            IdempotencyEntry(String paramsHash, Map<String, Object> result, long storedAtMillis) {
+                this.paramsHash = paramsHash;
+                this.result = result;
+                this.storedAtMillis = storedAtMillis;
+            }
+        }
         // §3 cooperative cancellation: requestId -> cancel flag (§14 verify loops check it).
         /** §3 (wire 1.6.0): requestId -> the token a cancel can actually mark. */
         final Map<String, CancelToken> cancellations = new ConcurrentHashMap<>();
@@ -3375,13 +3450,84 @@ public final class OumvSpring {
                 return apply ? applyEdit(params) : previewEdit(params);
             }
             String cacheKey = firstNonBlank(str(params, "sessionId", "default"), "default") + ":" + key;
-            Map<String, Object> cached = idempotency.get(cacheKey);
+            String paramsHash = canonicalParamsHash(params);
+            IdempotencyEntry cached = idempotency.get(cacheKey);
             if (cached != null) {
-                return cached;
+                if (System.currentTimeMillis() - cached.storedAtMillis > IDEMPOTENCY_TTL_MILLIS) {
+                    idempotency.remove(cacheKey);
+                } else {
+                    // A reused key with different params is -32001, never a replay.
+                    if (!cached.paramsHash.equals(paramsHash)) {
+                        throw RpcException.conflict("idempotency_key_reused",
+                                "idempotencyKey " + key + " was already used with different params",
+                                Collections.emptyMap());
+                    }
+                    return new LinkedHashMap<>(cached.result);
+                }
             }
             Map<String, Object> result = apply ? applyEdit(params) : previewEdit(params);
-            idempotency.put(cacheKey, result);
+            pruneIdempotency();
+            idempotency.put(cacheKey, new IdempotencyEntry(paramsHash, result, System.currentTimeMillis()));
             return result;
+        }
+
+        /** Drops expired entries, then evicts oldest-first down to the cap. */
+        private void pruneIdempotency() {
+            long now = System.currentTimeMillis();
+            for (Map.Entry<String, IdempotencyEntry> entry : idempotency.entrySet()) {
+                if (now - entry.getValue().storedAtMillis > IDEMPOTENCY_TTL_MILLIS) {
+                    idempotency.remove(entry.getKey());
+                }
+            }
+            if (idempotency.size() <= IDEMPOTENCY_LIMIT) {
+                return;
+            }
+            List<String> oldestFirst = new ArrayList<>(idempotency.keySet());
+            oldestFirst.sort(Comparator.comparingLong(name -> idempotency.get(name).storedAtMillis));
+            for (int index = 0; index < oldestFirst.size() - IDEMPOTENCY_LIMIT; index++) {
+                idempotency.remove(oldestFirst.get(index));
+            }
+        }
+
+        /** SHA-256 of the canonical params, minus retry-variable envelope fields. */
+        static String canonicalParamsHash(Map<String, Object> params) {
+            Map<String, Object> canonical = new LinkedHashMap<>(params);
+            canonical.remove("sessionId");
+            canonical.remove("requestId");
+            canonical.remove("timeoutMs");
+            canonical.remove("idempotencyKey");
+            return sha256(canonicalJson(canonical).getBytes(StandardCharsets.UTF_8));
+        }
+
+        /** Stable JSON: object keys sorted, so a retry with reordered fields hashes equally. */
+        static String canonicalJson(Object value) {
+            if (value instanceof Map<?, ?> map) {
+                List<String> keys = new ArrayList<>();
+                for (Object key : map.keySet()) {
+                    keys.add(String.valueOf(key));
+                }
+                Collections.sort(keys);
+                StringBuilder out = new StringBuilder("{");
+                for (int index = 0; index < keys.size(); index++) {
+                    if (index > 0) {
+                        out.append(',');
+                    }
+                    String key = keys.get(index);
+                    out.append(Json.stringify(key)).append(':').append(canonicalJson(map.get(key)));
+                }
+                return out.append('}').toString();
+            }
+            if (value instanceof List<?> list) {
+                StringBuilder out = new StringBuilder("[");
+                for (int index = 0; index < list.size(); index++) {
+                    if (index > 0) {
+                        out.append(',');
+                    }
+                    out.append(canonicalJson(list.get(index)));
+                }
+                return out.append(']').toString();
+            }
+            return Json.stringify(value);
         }
 
         // ---- batch (wire 1.5.0): every item staged before the first byte is written
@@ -5503,11 +5649,12 @@ public final class OumvSpring {
                             map("reason", "unauthorized"))).getBytes(StandardCharsets.UTF_8));
                     return;
                 }
-                if ((opts.token == null || opts.token.isEmpty()) && !isLoopbackHost(opts.host)) {
-                    // §12: a non-loopback bind with no token configured is refused
-                    // before dispatch, exactly like the PHP sidecar.
+                if ((opts.token == null || opts.token.isEmpty()) && !isLoopbackPeer(exchange)) {
+                    // §12: a token authenticates a remote peer; without one the TCP
+                    // peer itself must be loopback. Host is spoofable behind a proxy,
+                    // the socket peer is not.
                     send(exchange, 403, Json.stringify(errorResponse(null, -32007,
-                            "PERMISSION_DENIED: a non-loopback bind requires --token",
+                            "PERMISSION_DENIED: a non-loopback peer requires --token",
                             map("reason", "token_required_non_loopback"))).getBytes(StandardCharsets.UTF_8));
                     return;
                 }
@@ -5527,6 +5674,13 @@ public final class OumvSpring {
             } finally {
                 exchange.close();
             }
+        }
+
+        /** True when the TCP peer of the exchange is loopback (§12 tokenless allowance). */
+        static boolean isLoopbackPeer(HttpExchange exchange) {
+            java.net.InetSocketAddress remote = exchange.getRemoteAddress();
+            java.net.InetAddress address = remote == null ? null : remote.getAddress();
+            return address != null && address.isLoopbackAddress();
         }
 
         /** True for the bind addresses that need no token (§12 loopback allowance). */

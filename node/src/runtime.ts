@@ -50,7 +50,7 @@ function atomicWriteFile(file: string, content: string): void {
  * The check-then-write pair used to race: two writers with the same
  * expectedVersion both passed and one silently lost its update.
  */
-function withFileLock<T>(workspaceDir: string, file: string, fn: () => T): T {
+function acquireFileLock(workspaceDir: string, file: string): () => void {
   const lockDir = path.join(workspaceDir, '.tokensafe', 'locks');
   fs.mkdirSync(lockDir, { recursive: true });
   const key = crypto
@@ -74,12 +74,60 @@ function withFileLock<T>(workspaceDir: string, file: string, fn: () => T): T {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
     }
   }
+  const lockFd = fd;
+  return () => {
+    try { fs.closeSync(lockFd); } catch {}
+    try { fs.unlinkSync(lockPath); } catch {}
+  };
+}
+
+function withFileLock<T>(workspaceDir: string, file: string, fn: () => T): T {
+  const release = acquireFileLock(workspaceDir, file);
   try {
     return fn();
   } finally {
-    try { fs.closeSync(fd); } catch {}
-    try { fs.unlinkSync(lockPath); } catch {}
+    release();
   }
+}
+
+/**
+ * Acquires every affected path's lock in sorted order (so two batches touching
+ * the same files cannot deadlock), runs `fn`, then releases in reverse order.
+ */
+function withFileLocks<T>(workspaceDir: string, files: string[], fn: () => T): T {
+  const releases: Array<() => void> = [];
+  try {
+    for (const file of [...new Set(files)].sort()) {
+      releases.push(acquireFileLock(workspaceDir, file));
+    }
+    return fn();
+  } finally {
+    for (const release of releases.reverse()) release();
+  }
+}
+
+const IDEMPOTENCY_LIMIT = 1024;
+const IDEMPOTENCY_TTL_MS = 60 * 60 * 1000;
+
+interface IdempotencyEntry {
+  paramsHash: string;
+  result: Record<string, unknown>;
+  storedAt: number;
+}
+
+/** Stable JSON so a retry with reordered fields still hashes identically. */
+function canonicalJson(value: unknown): string {
+  if (value === undefined) return 'null';
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const object = value as Record<string, unknown>;
+    return `{${Object.keys(object)
+      .sort()
+      .filter((key) => object[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
 }
 export const OBSERVE_LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4'] as const;
 export type ObserveLevel = (typeof OBSERVE_LEVELS)[number];
@@ -278,8 +326,8 @@ export class OumvRuntime {
   buildCommand?: string;
   /** §14.3 client-supplied commands the host allowlists (env/policy also apply). */
   private readonly buildAllowlist: string[];
-  /** §3 idempotency replay map (wire 1.6.0). */
-  private readonly idempotency: Map<string, Record<string, unknown>>;
+  /** §3 idempotency replay map (wire 1.6.0), bounded by size and TTL. */
+  private readonly idempotency: Map<string, IdempotencyEntry>;
   private handler?: http.RequestListener;
   private dispatchServer?: http.Server;
   private dispatchPort = 0;
@@ -308,8 +356,9 @@ export class OumvRuntime {
     // only when it is allowlisted.
     this.buildCommand = options.buildCommand;
     this.buildAllowlist = [...(options.buildAllowlist ?? [])];
-    // §3 idempotency (wire 1.6.0): session-scoped key -> first final result.
-    this.idempotency = new Map<string, Record<string, unknown>>();
+    // §3 idempotency (wire 1.6.0): session-scoped key -> params hash + first
+    // final result, bounded (oldest evicted past 1024 entries / 1h).
+    this.idempotency = new Map<string, IdempotencyEntry>();
     this.sessions = new SessionRegistry(options.sessionTtlSeconds ?? 3600);
     this.cancellation = new CancellationRegistry();
     this.handler = options.handler;
@@ -910,16 +959,54 @@ export class OumvRuntime {
   }
 
   async applyEdit(params: Record<string, any> = {}): Promise<Record<string, unknown>> {
-    // §3 idempotency (wire 1.6.0): a retry with the same key replays the first result.
+    // §3 idempotency (wire 1.6.0): a retry with the same key replays the first
+    // result only while the params are identical; a different payload under the
+    // same key is -32001 idempotency_key_reused, never a silent replay.
     const idemKey = this.idempotencyKey(params);
-    if (idemKey && this.idempotency.has(idemKey)) {
-      return this.idempotency.get(idemKey) as Record<string, unknown>;
+    const paramsHash = this.canonicalEditParams(params);
+    if (idemKey) {
+      const cached = this.idempotencyGet(idemKey);
+      if (cached) {
+        if (cached.paramsHash !== paramsHash) {
+          throw conflict(
+            `CONFLICT_DETECTED: idempotencyKey ${JSON.stringify(params.idempotencyKey)} was already used with different params`,
+            { reason: 'idempotency_key_reused' }
+          );
+        }
+        return cached.result;
+      }
     }
     const result = await this.applyEditUncached(params);
     if (idemKey && result && result.status === 'APPLIED') {
-      this.idempotency.set(idemKey, result);
+      this.idempotencyPut(idemKey, { paramsHash, result, storedAt: Date.now() });
     }
     return result;
+  }
+
+  /** Canonical hash of the mutation params, minus retry-variable correlation fields. */
+  private canonicalEditParams(params: Record<string, any>): string {
+    const { sessionId, requestId, timeoutMs, idempotencyKey, ...rest } = params;
+    return crypto.createHash('sha256').update(canonicalJson(rest)).digest('hex');
+  }
+
+  private idempotencyGet(key: string): IdempotencyEntry | undefined {
+    const entry = this.idempotency.get(key);
+    if (!entry) return undefined;
+    if (Date.now() - entry.storedAt > IDEMPOTENCY_TTL_MS) {
+      this.idempotency.delete(key);
+      return undefined;
+    }
+    return entry;
+  }
+
+  private idempotencyPut(key: string, entry: IdempotencyEntry): void {
+    this.idempotency.delete(key);
+    this.idempotency.set(key, entry);
+    while (this.idempotency.size > IDEMPOTENCY_LIMIT) {
+      const oldest = this.idempotency.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      this.idempotency.delete(oldest);
+    }
   }
 
   private idempotencyKey(params: Record<string, any>): string | undefined {
@@ -960,8 +1047,18 @@ export class OumvRuntime {
   previewEdit(params: Record<string, any> = {}): Record<string, unknown> {
     if (!this.enabled.mutate) throw permissionDenied('PERMISSION_DENIED: mutate capability is disabled');
     const idemKey = this.idempotencyKey(params);
-    if (idemKey && this.idempotency.has(idemKey)) {
-      return this.idempotency.get(idemKey) as Record<string, unknown>;
+    const paramsHash = this.canonicalEditParams(params);
+    if (idemKey) {
+      const cached = this.idempotencyGet(idemKey);
+      if (cached) {
+        if (cached.paramsHash !== paramsHash) {
+          throw conflict(
+            `CONFLICT_DETECTED: idempotencyKey ${JSON.stringify(params.idempotencyKey)} was already used with different params`,
+            { reason: 'idempotency_key_reused' }
+          );
+        }
+        return cached.result;
+      }
     }
     const items: Array<Record<string, any>> = Array.isArray(params.edits) && params.edits.length > 0
       ? params.edits
@@ -971,7 +1068,7 @@ export class OumvRuntime {
     }
     const previews = items.map((item) => this.previewOne(item));
     const result: Record<string, unknown> = { status: 'PREVIEW', applied: false, previews };
-    if (idemKey) this.idempotency.set(idemKey, result);
+    if (idemKey) this.idempotencyPut(idemKey, { paramsHash, result, storedAt: Date.now() });
     return result;
   }
 
@@ -1264,6 +1361,8 @@ export class OumvRuntime {
       previous?: string;
       created: boolean;
       hunksApplied?: number;
+      expectedVersion?: string;
+      index: number;
     }
 
     const staged: Staged[] = [];
@@ -1309,7 +1408,7 @@ export class OumvRuntime {
             });
           }
           checkSyntax(resolved, replacement);
-          staged.push({ resolved, rel, content: replacement, created: true });
+          staged.push({ resolved, rel, content: replacement, created: true, index });
           return;
         }
         if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
@@ -1353,47 +1452,97 @@ export class OumvRuntime {
             current: currentVersion,
           });
         }
-        staged.push({ resolved, rel, content, previous: current, created: false, hunksApplied });
+        staged.push({
+          resolved,
+          rel,
+          content,
+          previous: current,
+          created: false,
+          hunksApplied,
+          expectedVersion,
+          index,
+        });
       } catch (err) {
         annotate(err);
       }
     });
 
-    const written: Array<{ resolved: string; previous?: string; created: boolean }> = [];
-    for (let index = 0; index < staged.length; index++) {
-      const edit = staged[index];
-      try {
-        if (edit.created) fs.mkdirSync(path.dirname(edit.resolved), { recursive: true });
-        fs.writeFileSync(edit.resolved, edit.content, 'utf-8');
-        written.push({ resolved: edit.resolved, previous: edit.previous, created: edit.created });
-      } catch (err: any) {
-        const failures: string[] = [];
-        for (const wrote of [...written].reverse()) {
+    // Write phase under every affected lock, acquired in sorted order so two
+    // concurrent batches over the same files cannot deadlock. The locks make the
+    // read-check-write pair atomic across processes, so the OCC version is
+    // re-checked here: another writer may have changed a file since staging.
+    return withFileLocks(
+      this.workspaceDir,
+      staged.map((edit) => edit.resolved),
+      () => {
+        for (const edit of staged) {
+          const annotateConflict = (err: any): never => {
+            throw new OumvError(err.code, err.message, {
+              ...(err.data ?? {}),
+              editIndex: edit.index,
+              path: edit.rel,
+            });
+          };
           try {
-            if (wrote.created) fs.rmSync(wrote.resolved, { force: true });
-            else if (wrote.previous !== undefined) fs.writeFileSync(wrote.resolved, wrote.previous, 'utf-8');
-          } catch (restoreErr: any) {
-            failures.push(`${wrote.resolved}: ${restoreErr.message}`);
+            if (edit.created) {
+              if (fs.existsSync(edit.resolved)) {
+                throw conflict('CONFLICT_DETECTED: file already exists; use mode=replace with its version', {
+                  reason: 'file_exists',
+                });
+              }
+              continue;
+            }
+            const current = fs.readFileSync(edit.resolved, 'utf-8');
+            const currentVersion = sha256(current);
+            if (currentVersion !== edit.expectedVersion) {
+              throw conflict('CONFLICT_DETECTED: version mismatch in batch', {
+                reason: 'version_mismatch',
+                expected: edit.expectedVersion,
+                current: currentVersion,
+              });
+            }
+            edit.previous = current;
+          } catch (err: any) {
+            annotateConflict(err);
           }
         }
-        throw new OumvError(ERROR_CODES.INTERNAL_ERROR, `failed to persist edit: ${err.message}`, {
-          editIndex: index,
-          path: edit.rel,
-          rolledBack: failures.length === 0 && written.length > 0,
-          ...(failures.length ? { rollbackErrors: failures } : {}),
-        });
-      }
-    }
 
-    return {
-      status: 'APPLIED',
-      edits: staged.map((edit) => ({
-        path: edit.rel,
-        newVersion: sha256(edit.content),
-        ...(edit.created ? { created: true } : {}),
-        ...(edit.hunksApplied ? { hunksApplied: edit.hunksApplied } : {}),
-      })),
-    };
+        const written: Array<{ resolved: string; previous?: string; created: boolean }> = [];
+        for (const edit of staged) {
+          try {
+            if (edit.created) fs.mkdirSync(path.dirname(edit.resolved), { recursive: true });
+            atomicWriteFile(edit.resolved, edit.content);
+            written.push({ resolved: edit.resolved, previous: edit.previous, created: edit.created });
+          } catch (err: any) {
+            const failures: string[] = [];
+            for (const wrote of [...written].reverse()) {
+              try {
+                if (wrote.created) fs.rmSync(wrote.resolved, { force: true });
+                else if (wrote.previous !== undefined) atomicWriteFile(wrote.resolved, wrote.previous);
+              } catch (restoreErr: any) {
+                failures.push(`${wrote.resolved}: ${restoreErr.message}`);
+              }
+            }
+            throw new OumvError(ERROR_CODES.INTERNAL_ERROR, `failed to persist edit: ${err.message}`, {
+              editIndex: edit.index,
+              path: edit.rel,
+              rolledBack: failures.length === 0 && written.length > 0,
+              ...(failures.length ? { rollbackErrors: failures } : {}),
+            });
+          }
+        }
+
+        return {
+          status: 'APPLIED',
+          edits: staged.map((edit) => ({
+            path: edit.rel,
+            newVersion: sha256(edit.content),
+            ...(edit.created ? { created: true } : {}),
+            ...(edit.hunksApplied ? { hunksApplied: edit.hunksApplied } : {}),
+          })),
+        };
+      }
+    );
   }
 
   /** Applies patch hunks in order to the evolving text (shared by patch and batch). */

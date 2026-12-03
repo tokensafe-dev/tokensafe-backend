@@ -5,8 +5,9 @@ Main OUMV / UARP runtime coordinator.
 
 import ast
 import asyncio
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -14,11 +15,12 @@ import tempfile
 import threading
 import difflib
 import shlex
+import stat
 import subprocess
 import re
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Union
 from tokensafe_python.core.causality import CausalityGraph
 from tokensafe_python.env import build_command_allowed
 from tokensafe_python.core.state import StateManager
@@ -61,7 +63,9 @@ from tokensafe_python.protocol.types import (
 # The credential set the Go/Node jails refuse: a runtime must not hand `.env` or a
 # private key to an agent, even inside the workspace.
 _SENSITIVE_PATH = re.compile(
-    r"(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|credentials\.json|secrets\.ya?ml)$",
+    r"(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|credentials\.json|secrets\.ya?ml|[^\\/]*\.pem|[^\\/]*\.key)$"
+    r"|(^|[\\/])\.git([\\/]|$)"
+    r"|(^|[\\/])\.tokensafe[\\/]keys([\\/]|$)",
     re.IGNORECASE,
 )
 
@@ -119,8 +123,10 @@ class OUMVRuntime:
         self._event_limit = 256
         self._event_seq = 0
         self._event_subscribers: List[asyncio.Queue] = []
-        # §3 idempotency (wire 1.6.0): per-session key -> first final result.
+        # §3 idempotency (wire 1.6.0): per-session key -> (params hash, first
+        # final result, stored-at). Bounded by size and TTL.
         self._idempotency: Dict[str, Any] = {}
+        self._idempotency_order: List[str] = []
         # §14.3 configured build command (None = honest `skipped`).
         self.build_command: Optional[str] = None
         # §14.2 workspace policy: permissions.query: False disables read-only query.
@@ -797,11 +803,14 @@ class OUMVRuntime:
     async def handle_oumv_mutate(self, **kwargs) -> Dict[str, Any]:
         """Applies an OCC source edit — with §3 idempotency replay when a key is given."""
         key = self._idempotency_key(kwargs)
-        if key and key in self._idempotency:
-            return self._idempotency[key]
+        params_hash = self._canonical_params(kwargs)
+        if key:
+            cached = self._idempotency_lookup(key, params_hash)
+            if cached is not None:
+                return cached
         result = await self._apply_edit_dispatch(**kwargs)
         if key and isinstance(result, dict) and result.get("status") == "APPLIED":
-            self._idempotency[key] = result
+            self._idempotency_store(key, params_hash, result)
         return result
 
     def _idempotency_key(self, kwargs: Dict[str, Any]) -> Optional[str]:
@@ -810,6 +819,41 @@ class OUMVRuntime:
         if not key:
             return None
         return f"{kwargs.get('sessionId') or 'default'}:{key}"
+
+    _IDEMPOTENCY_LIMIT = 1024
+    _IDEMPOTENCY_TTL_SECONDS = 3600
+    _ENVELOPE_FIELDS = frozenset({"sessionId", "requestId", "timeoutMs", "idempotencyKey"})
+
+    @classmethod
+    def _canonical_params(cls, params: Dict[str, Any]) -> str:
+        """SHA-256 of the mutation params, minus retry-variable envelope fields."""
+        canonical = {key: value for key, value in params.items() if key not in cls._ENVELOPE_FIELDS}
+        payload = json.dumps(canonical, sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _idempotency_lookup(self, key: str, params_hash: str) -> Optional[Dict[str, Any]]:
+        entry = self._idempotency.get(key)
+        if entry is None:
+            return None
+        stored_hash, result, stored_at = entry
+        if time.time() - stored_at > self._IDEMPOTENCY_TTL_SECONDS:
+            self._idempotency.pop(key, None)
+            return None
+        if stored_hash != params_hash:
+            raise OumvError(
+                CONFLICT_DETECTED,
+                "CONFLICT_DETECTED: idempotencyKey was already used with different params",
+                {"reason": "idempotency_key_reused"},
+            )
+        return result
+
+    def _idempotency_store(self, key: str, params_hash: str, result: Dict[str, Any]) -> None:
+        if key not in self._idempotency:
+            self._idempotency_order.append(key)
+        self._idempotency[key] = (params_hash, result, time.time())
+        while len(self._idempotency) > self._IDEMPOTENCY_LIMIT and self._idempotency_order:
+            oldest = self._idempotency_order.pop(0)
+            self._idempotency.pop(oldest, None)
 
     async def _apply_edit_dispatch(self, **kwargs) -> Dict[str, Any]:
         """Dispatches applyEdit (replace/create/symbol/delete/rename/patch/batch)."""
@@ -915,8 +959,11 @@ class OUMVRuntime:
     async def handle_oumv_preview(self, **kwargs) -> Dict[str, Any]:
         """§4.4 dry-run: applyEdit's guard order, no bytes written."""
         key = self._idempotency_key(kwargs)
-        if key and key in self._idempotency:
-            return self._idempotency[key]
+        params_hash = self._canonical_params(kwargs)
+        if key:
+            cached = self._idempotency_lookup(key, params_hash)
+            if cached is not None:
+                return cached
         edits = kwargs.get("edits")
         items: List[Dict[str, Any]] = list(edits) if isinstance(edits, list) and edits else [kwargs]
         if not items or len(items) > 16:
@@ -930,7 +977,7 @@ class OUMVRuntime:
             previews.append(self._preview_one(item))
         result = {"status": "PREVIEW", "applied": False, "previews": previews}
         if key:
-            self._idempotency[key] = result
+            self._idempotency_store(key, params_hash, result)
         return result
 
     def _preview_one(self, item: Dict[str, Any]) -> Dict[str, Any]:
@@ -1570,7 +1617,7 @@ class OUMVRuntime:
                     )
                 staged.append(
                     {"abs_path": abs_path, "rel": os.path.relpath(abs_path, root), "content": content,
-                     "previous": None, "created": True, "hunksApplied": 0}
+                     "previous": None, "created": True, "hunksApplied": 0, "expectedVersion": None}
                 )
                 continue
 
@@ -1635,36 +1682,79 @@ class OUMVRuntime:
                 )
             staged.append(
                 {"abs_path": abs_path, "rel": os.path.relpath(abs_path, root), "content": content,
-                 "previous": previous, "created": False, "hunksApplied": hunks_applied}
+                 "previous": previous, "created": False, "hunksApplied": hunks_applied,
+                 "expectedVersion": expected_version}
             )
 
-        written: List[Dict[str, Any]] = []
-        for index, edit in enumerate(staged):
-            try:
+        # Hold every affected lock for the re-check and the write phase, acquired
+        # in sorted order so two concurrent batches cannot deadlock. The staging
+        # read happened before the locks were held, so the OCC version and the
+        # create-target absence are re-checked here.
+        with ExitStack() as stack:
+            for edit in sorted(staged, key=lambda entry: entry["abs_path"]):
+                stack.enter_context(self._file_lock(edit["abs_path"]))
+
+            for index, edit in enumerate(staged):
                 if edit["created"]:
-                    os.makedirs(os.path.dirname(edit["abs_path"]) or root, exist_ok=True)
-                with self._file_lock(edit["abs_path"]):
+                    if os.path.exists(edit["abs_path"]):
+                        raise OumvError(
+                            CONFLICT_DETECTED,
+                            "CONFLICT_DETECTED: file already exists; use mode=replace with its version",
+                            {"reason": "file_exists", "editIndex": index, "path": edit["rel"]},
+                        )
+                    continue
+                try:
+                    with open(edit["abs_path"], "rb") as handle:
+                        current = handle.read()
+                except OSError as exc:
+                    raise OumvError(
+                        RESOURCE_NOT_FOUND,
+                        f"RESOURCE_NOT_FOUND: {edit['rel']}",
+                        {"reason": "resource_not_found", "editIndex": index, "path": edit["rel"]},
+                    ) from exc
+                current_version = "sha256:" + hashlib.sha256(current).hexdigest()
+                if current_version != edit["expectedVersion"]:
+                    raise OumvError(
+                        CONFLICT_DETECTED,
+                        f"CONFLICT_DETECTED: version mismatch: expected {edit['expectedVersion']}, "
+                        f"current is {current_version}",
+                        {
+                            "reason": "version_mismatch",
+                            "expected": edit["expectedVersion"],
+                            "current": current_version,
+                            "editIndex": index,
+                            "path": edit["rel"],
+                        },
+                    )
+                edit["previous"] = current
+
+            written: List[Dict[str, Any]] = []
+            for index, edit in enumerate(staged):
+                try:
+                    if edit["created"]:
+                        os.makedirs(os.path.dirname(edit["abs_path"]) or root, exist_ok=True)
                     self._atomic_write(edit["abs_path"], edit["content"])
-                written.append(edit)
-            except OSError as exc:
-                failures: List[str] = []
-                for done in reversed(written):
-                    try:
-                        if done["created"]:
-                            os.remove(done["abs_path"])
-                        elif done["previous"] is not None:
-                            with open(done["abs_path"], "wb") as handle:
-                                handle.write(done["previous"])
-                    except OSError as restore_exc:
-                        failures.append(f"{done['rel']}: {restore_exc}")
-                data: Dict[str, Any] = {
-                    "editIndex": index,
-                    "path": edit["rel"],
-                    "rolledBack": bool(written) and not failures,
-                }
-                if failures:
-                    data["rollbackErrors"] = failures
-                raise OumvError(INTERNAL_ERROR, f"failed to persist edit: {exc}", data) from exc
+                    written.append(edit)
+                except OSError as exc:
+                    failures: List[str] = []
+                    for done in reversed(written):
+                        try:
+                            if done["created"]:
+                                os.remove(done["abs_path"])
+                            elif done["previous"] is not None:
+                                # The rollback is atomic too: a reader never sees
+                                # a half-restored file.
+                                self._atomic_write(done["abs_path"], done["previous"])
+                        except OSError as restore_exc:
+                            failures.append(f"{done['rel']}: {restore_exc}")
+                    data: Dict[str, Any] = {
+                        "editIndex": index,
+                        "path": edit["rel"],
+                        "rolledBack": bool(written) and not failures,
+                    }
+                    if failures:
+                        data["rollbackErrors"] = failures
+                    raise OumvError(INTERNAL_ERROR, f"failed to persist edit: {exc}", data) from exc
 
         results = []
         for edit in staged:
@@ -1935,20 +2025,44 @@ class OUMVRuntime:
             return None
         root_abs = self._project_root_abs()
         abs_path = os.path.normpath(os.path.join(root_abs, path))
-        # Resolve the deepest existing ancestor, then append the missing tail: a
-        # create target does not exist yet, and resolving only the parent let
-        # `escape/missing/new.py` (escape -> outside) pass the lexical check.
-        probe = abs_path
-        tail: List[str] = []
-        while not os.path.exists(probe):
-            parent = os.path.dirname(probe)
-            if parent == probe:
+        # Lexical containment first: normpath has already collapsed `..`.
+        if abs_path != root_abs and not abs_path.startswith(root_abs + os.sep):
+            raise OumvError(SECURITY_VIOLATION, f"SECURITY_VIOLATION: path traversal blocked: {path}")
+        rel = os.path.relpath(abs_path, root_abs)
+        segments = [] if rel == os.curdir else rel.split(os.sep)
+        # Resolve one component at a time with lstat: a *dangling* symlink is
+        # followed to its real target instead of being treated as a missing tail
+        # and re-appended lexically (`escape -> outside`, then `escape/new.py`).
+        current = root_abs
+        index = 0
+        while index < len(segments):
+            candidate = os.path.join(current, segments[index])
+            try:
+                info = os.lstat(candidate)
+            except FileNotFoundError:
+                # Missing tail: none of the remaining components can be a link.
+                current = candidate
+                index += 1
+                while index < len(segments):
+                    current = os.path.join(current, segments[index])
+                    index += 1
                 break
-            tail.append(os.path.basename(probe))
-            probe = parent
-        real_path = os.path.realpath(probe)
-        for part in reversed(tail):
-            real_path = os.path.join(real_path, part)
+            except OSError as error:
+                raise OumvError(
+                    SECURITY_VIOLATION,
+                    f"SECURITY_VIOLATION: cannot resolve {path}: {error}",
+                ) from error
+            if stat.S_ISLNK(info.st_mode):
+                target = os.readlink(candidate)
+                if not os.path.isabs(target):
+                    target = os.path.join(os.path.dirname(candidate), target)
+                # realpath follows the whole chain, including a dangling final
+                # target, so the boundary check sees where a write would land.
+                current = os.path.realpath(target)
+            else:
+                current = candidate
+            index += 1
+        real_path = os.path.normpath(current)
         if real_path == root_abs or real_path.startswith(root_abs + os.sep):
             if _SENSITIVE_PATH.search(real_path):
                 raise OumvError(
@@ -1999,16 +2113,22 @@ class OUMVRuntime:
             thread_lock.release()
 
     @staticmethod
-    def _atomic_write(abs_path: str, content: str) -> None:
+    def _atomic_write(abs_path: str, content: Union[str, bytes]) -> None:
         """Same-directory temp file + os.replace: no reader ever sees a torn file."""
         directory = os.path.dirname(abs_path) or "."
         os.makedirs(directory, exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=".tokensafe-", suffix=".tmp", dir=directory)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(content)
-                handle.flush()
-                os.fsync(handle.fileno())
+            if isinstance(content, bytes):
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(content)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            else:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(content)
+                    handle.flush()
+                    os.fsync(handle.fileno())
             os.replace(tmp, abs_path)
         finally:
             try:

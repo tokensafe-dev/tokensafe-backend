@@ -36,6 +36,22 @@ export interface ElysiaAdapterOptions extends OumvRuntimeOptions {
   routes?: Array<{ method: string; path: string; handlerName?: string }>;
 }
 
+/**
+ * Bun exposes the TCP peer through `server.requestIP(request)`. Elysia's context
+ * `server` is the Bun server in a real deployment and absent in bare tests, so
+ * the lookup is defensive.
+ */
+function peerAddressOf(server: any, request: Request): string | undefined {
+  try {
+    const info = server?.requestIP?.(request);
+    if (!info) return undefined;
+    const address = typeof info === 'string' ? info : info.address;
+    return typeof address === 'string' && address ? address : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface ElysiaAdapter {
   runtime: OumvRuntime;
   plugin: Elysia;
@@ -86,8 +102,8 @@ export function createElysiaPlugin(options: ElysiaAdapterOptions = {}): ElysiaAd
 
   const plugin = new Elysia({ name: 'tokensafe-oumv' })
     .options(rpcPath, ({ request }) => handlers.OPTIONS(request))
-    .post(rpcPath, ({ request }) => handlers.POST(request))
-    .get(eventsPath, ({ request }) => handlers.GET(request))
+    .post(rpcPath, ({ request, server }) => handlers.POST(request, peerAddressOf(server, request)))
+    .get(eventsPath, ({ request, server }) => handlers.GET(request, peerAddressOf(server, request)))
     .ws(rpcPath, {
       beforeHandle({ request, set }) {
         // WebSocket has no CORS: refuse a foreign Origin / rebinding Host before the upgrade.

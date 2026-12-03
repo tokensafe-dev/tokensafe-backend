@@ -22,7 +22,9 @@ public sealed class SourceEditor
     // Same credential set the Go/Node jails refuse: a runtime must not hand `.env`
     // or a private key to an agent, even inside the workspace.
     private static readonly Regex SensitivePath = new(
-        @"(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|credentials\.json|secrets\.ya?ml)$",
+        @"(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|credentials\.json|secrets\.ya?ml|[^\\/]*\.pem|[^\\/]*\.key)$"
+            + @"|(^|[\\/])\.git([\\/]|$)"
+            + @"|(^|[\\/])\.tokensafe[\\/]keys([\\/]|$)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public SourceEditor(string workspaceRoot)
@@ -53,45 +55,60 @@ public sealed class SourceEditor
         return candidate;
     }
 
-    /// <summary>Resolves symlinks for the jail comparison, including a missing leaf.</summary>
+    /// <summary>
+    /// Resolves symlinks for the jail comparison, ancestor by ancestor, including a
+    /// missing leaf. A dangling link is followed too: probing only the deepest
+    /// existing ancestor treated the link as missing and re-appended it lexically,
+    /// so a write through `escape -> outside` landed outside the workspace.
+    /// </summary>
     private static string RealPath(string path)
     {
         var full = Path.GetFullPath(path);
-        var tail = new Stack<string>();
-        var probe = full;
-        // Create targets do not exist yet: resolve the deepest existing ancestor,
-        // then append the missing tail. Resolving only the leaf let `escape/new.cs`
-        // (escape -> outside) pass the lexical check and write outside the root.
-        while (!File.Exists(probe) && !Directory.Exists(probe))
+        var root = Path.GetPathRoot(full) ?? string.Empty;
+        var segments = full[root.Length..].Split(
+            new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+            StringSplitOptions.RemoveEmptyEntries);
+        var current = root;
+        for (var index = 0; index < segments.Length; index++)
         {
-            var parent = Path.GetDirectoryName(probe);
-            if (string.IsNullOrEmpty(parent) || parent == probe) break;
-            tail.Push(Path.GetFileName(probe));
-            probe = parent;
+            var candidate = Path.Combine(current, segments[index]);
+            // Inspect the component itself before the existence probe: a dangling
+            // symlink does not "exist" but must still be resolved.
+            var link = ResolveLink(candidate);
+            if (link is not null)
+            {
+                current = Path.GetFullPath(link.FullName);
+                continue;
+            }
+            if (!File.Exists(candidate) && !Directory.Exists(candidate))
+            {
+                // Missing tail: no remaining component can be a link.
+                var missing = candidate;
+                for (var rest = index + 1; rest < segments.Length; rest++)
+                    missing = Path.Combine(missing, segments[rest]);
+                return Path.GetFullPath(missing);
+            }
+            current = candidate;
         }
-        string resolved;
+        return Path.GetFullPath(current);
+    }
+
+    /// <summary>Final target of one component link, or null when it is not a link.</summary>
+    private static FileSystemInfo? ResolveLink(string candidate)
+    {
         try
         {
-            var target = File.ResolveLinkTarget(probe, returnFinalTarget: true);
-            if (target is not null)
-            {
-                resolved = Path.GetFullPath(target.FullName);
-            }
-            else
-            {
-                var parent = Path.GetDirectoryName(probe);
-                var parentTarget = !string.IsNullOrEmpty(parent)
-                    ? Directory.ResolveLinkTarget(parent, returnFinalTarget: true)
-                    : null;
-                resolved = parentTarget is not null
-                    ? Path.Combine(Path.GetFullPath(parentTarget.FullName), Path.GetFileName(probe))
-                    : probe;
-            }
+            var target = File.ResolveLinkTarget(candidate, returnFinalTarget: true);
+            if (target is not null) return target;
         }
-        catch (IOException) { resolved = probe; }
-        catch (UnauthorizedAccessException) { resolved = probe; }
-        while (tail.Count > 0) resolved = Path.Combine(resolved, tail.Pop());
-        return resolved;
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        try
+        {
+            return Directory.ResolveLinkTarget(candidate, returnFinalTarget: true);
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>Wire-relative path with forward slashes (what the result reports).</summary>

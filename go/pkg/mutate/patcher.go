@@ -112,8 +112,9 @@ func (p *Patcher) ApplySymbolPatch(relPath, symbol, replacement, expectedVersion
 	// package either. The AST was already parsed and formatted, which is the same
 	// syntax-level pre-flight `mode=replace` applies (spec §4.3).
 
-	// 7. Persist to disk
-	if err := os.WriteFile(cleanPath, formattedBytes, 0644); err != nil {
+	// 7. Persist to disk through a same-directory temp file + rename: a reader
+	// (or a crash) never observes a half-written source file.
+	if err := atomicWriteFile(cleanPath, formattedBytes, 0644); err != nil {
 		return nil, &protocol.OumvError{
 			Code:    protocol.ErrInternalError,
 			Message: "Failed to persist patch: " + err.Error(),
@@ -135,6 +136,31 @@ func (p *Patcher) ApplySymbolPatch(relPath, symbol, replacement, expectedVersion
 		LinesChanged: linesChanged,
 		Formatted:    string(formattedBytes),
 	}, nil
+}
+
+// atomicWriteFile writes through a same-directory temp file + rename.
+func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tokensafe-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, perm); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }
 
 // ValidateASTTypes performs in-memory Go type checking on an AST file.

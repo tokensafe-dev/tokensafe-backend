@@ -134,13 +134,31 @@ def _read_registry(path: str) -> dict:
 
 
 def _write_registry(path: str, registry: dict) -> None:
-    import json
-    import stat
+    """Atomically publishes the registry: temp file 0600, then ``os.replace``.
 
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(registry, handle, indent=2)
-        handle.write("\n")
-    os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    Writing in place leaves a window where the token-bearing descriptor is
+    world-readable (``open()`` honours the umask); a same-directory temp file
+    created 0600 and renamed over the target has no such window.
+    """
+    import json
+    import tempfile
+
+    directory = os.path.dirname(path) or "."
+    fd, tmp_path = tempfile.mkstemp(prefix=".tokensafe-", suffix=".json", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(registry, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def write_descriptor(
