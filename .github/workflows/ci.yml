@@ -167,7 +167,11 @@ jobs:
           php-version: '8.3'
           # The Laravel fixture is a real application: its dependency set needs the
           # extensions the default setup-php list omits (fileinfo/iconv/session/...).
-          extensions: mbstring, dom, fileinfo, iconv, openssl, tokenizer, ctype, filter, session, xml, json, curl, sqlite3, pdo
+          # pcntl is what makes PHP_CLI_SERVER_WORKERS real: without it `php -S`
+          # ignores the worker count and stays single-threaded, so the HTTP wire
+          # probe cannot deliver `oumv/cancel` while a build is in flight and
+          # `cancel-active-build-is-cancelled` fails honestly.
+          extensions: mbstring, dom, fileinfo, iconv, openssl, tokenizer, ctype, filter, session, xml, json, curl, sqlite3, pdo, pcntl
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
