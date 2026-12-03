@@ -132,8 +132,10 @@ def render(reports: list[tuple[str, dict]]) -> str:
     totals = {report.get("total") for _, report in reports}
 
     problems: list[str] = []
-    if len(versions) != 1:
-        problems.append(f"mixed fixtureVersion values: {sorted(str(v) for v in versions)}")
+    # Profiles can be pinned to different fixture suites between releases (the
+    # opt-in production/policy/Bun runs are re-executed separately). Render the
+    # suite next to each certificate instead of refusing the whole block.
+    versions_sorted = sorted(str(v) for v in versions if v is not None)
     # Totals may legitimately differ: capability cases run only for adapters that
     # advertise the claim, so 33 is the base suite, 34 adds the sandbox case.
     # A Level 2 claim is legitimate when the gap is a named case (a sidecar that
@@ -148,25 +150,32 @@ def render(reports: list[tuple[str, dict]]) -> str:
     if problems:
         raise SystemExit("cannot render a truthful block:\n  - " + "\n  - ".join(problems))
 
-    version = versions.pop()
+    version = versions_sorted[0] if len(versions_sorted) == 1 else ""
     total = min(totals)
     level3 = [(n, r) for n, r in reports if r.get("attainedLevel", 0) >= 3 and not r.get("failed")]
     source_level = [(n, r) for n, r in reports if (n, r) not in level3]
 
     if source_level:
         lead = (
-            f"**{len(reports)} adapters certified against the same language-neutral fixtures** "
-            f"(`fixtureVersion` {version}): {len(level3)} at Level 3 and {len(source_level)} "
+            f"**{len(reports)} adapters certified against the language-neutral fixtures** "
+            f"(`fixtureVersion` {', '.join(versions_sorted)}): {len(level3)} at Level 3 and {len(source_level)} "
             "source-level adapter(s) at Level 2 — frozen on the wire 1.5.0 subset they still serve, "
             "each with its single L3 gap named below. The smallest suite in the table is "
             f"{total} cases: a runtime that advertises an optional capability also runs the case "
             "gated on it, and a runtime frozen on an older wire skips the newer-wire cases instead "
             "of failing them."
         )
-    else:
+    elif len(versions_sorted) == 1:
         lead = (
             f"**{len(reports)} adapters certified at Level 3** — {total} language-neutral cases "
             f"(`fixtureVersion` {version}) over the transport an agent actually uses."
+        )
+    else:
+        lead = (
+            f"**{len(reports)} adapters certified at Level 3** — {total} language-neutral cases "
+            f"on `fixtureVersion` {', '.join(versions_sorted)} (the Fixtures column names each "
+            "certificate's suite; opt-in profiles are re-run separately) over the transport an agent "
+            "actually uses."
         )
     lines = [
         lead + " Generated from `certification/*.json` by `scripts/render_certification.py`; "
@@ -176,8 +185,8 @@ def render(reports: list[tuple[str, dict]]) -> str:
 
     def table(rows: list[tuple[str, dict]]) -> list[str]:
         out = [
-            "| Adapter | Framework | Transport exercised | Level | Cases | Report |",
-            "| :--- | :--- | :--- | :--- | :--- | :--- |",
+            "| Adapter | Framework | Transport exercised | Fixtures | Level | Cases | Report |",
+            "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
         ]
         for name, report in rows:
             framework = report.get("framework", "?")
@@ -185,6 +194,7 @@ def render(reports: list[tuple[str, dict]]) -> str:
                 f"| `{report.get('adapterName', Path(name).stem)}` "
                 f"| {FRAMEWORK.get(framework, framework)} "
                 f"| {TRANSPORT.get(framework, '—')} "
+                f"| v{report.get('fixtureVersion', '?')} "
                 f"| **{report['attainedLevel']}** "
                 f"| {report['passed']}/{report['total']} "
                 f"| [certification/{name}](certification/{name}) |"
@@ -218,13 +228,14 @@ def render(reports: list[tuple[str, dict]]) -> str:
             "handshake advertises `capabilities.readOnly`, and the six `read-only-*` cases prove it. "
             f"{len(readonly_reports)} profiles certified, one per runtime:",
             "",
-            "| Certificate | Adapter | Level | Cases |",
-            "| :--- | :--- | :--- | :--- |",
+            "| Certificate | Adapter | Fixtures | Level | Cases |",
+            "| :--- | :--- | :--- | :--- | :--- |",
         ]
         for name, report in readonly_reports:
             lines.append(
                 f"| [certification/{name}](certification/{name}) "
                 f"| `{report.get('adapterName', Path(name).stem)}` "
+                f"| v{report.get('fixtureVersion', '?')} "
                 f"| **{report['attainedLevel']}** "
                 f"| {report['passed']}/{report['total']} |"
             )
@@ -237,13 +248,14 @@ def render(reports: list[tuple[str, dict]]) -> str:
             "`permissions.query` is off: `oumv/query` stays registered and answers `-32007` with "
             "`reason=\"query_disabled\"`, while observation is unaffected (the two `policy-*` cases):",
             "",
-            "| Certificate | Adapter | Level | Cases |",
-            "| :--- | :--- | :--- | :--- |",
+            "| Certificate | Adapter | Fixtures | Level | Cases |",
+            "| :--- | :--- | :--- | :--- | :--- |",
         ]
         for name, report in policy_reports:
             lines.append(
                 f"| [certification/{name}](certification/{name}) "
                 f"| `{report.get('adapterName', Path(name).stem)}` "
+                f"| v{report.get('fixtureVersion', '?')} "
                 f"| **{report['attainedLevel']}** "
                 f"| {report['passed']}/{report['total']} |"
             )
@@ -260,14 +272,15 @@ def render(reports: list[tuple[str, dict]]) -> str:
             "Transport certificates run the same suite over the optional bindings, plus the fixture v8 "
             "push cases (§2.3 `state` with `Last-Event-ID` replay, §2.4 `notifications/oumv.state`):",
             "",
-            "| Certificate | Adapter | Transport | Cases |",
-            "| :--- | :--- | :--- | :--- |",
+            "| Certificate | Adapter | Transport | Fixtures | Cases |",
+            "| :--- | :--- | :--- | :--- | :--- |",
         ]
         for name, report in transport_reports:
             lines.append(
                 f"| [transports/{name}](certification/transports/{name}) "
                 f"| `{report.get('adapterName', Path(name).stem)}` "
                 f"| {report.get('environment', {}).get('transport', '?')} "
+                f"| v{report.get('fixtureVersion', '?')} "
                 f"| {report['passed']}/{report['total']} |"
             )
     return "\n".join(lines) + "\n"
