@@ -542,6 +542,61 @@ describe('OumvRuntime core', () => {
       expect(runtime.eventsSince(0)).toHaveLength(0);
     });
 
+    it('replays an idempotency key only while the params are identical', async () => {
+      const workspace = createWorkspace();
+      cleanup = workspace.cleanup;
+      const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
+      const params = {
+        path: 'idem_create.js',
+        mode: 'create',
+        replacement: 'export const idem = 1;\n',
+        idempotencyKey: 'idem-key-1',
+        sessionId: 'sess-idem',
+      };
+
+      const first: any = await runtime.applyEdit(params);
+      expect(first.status).toBe('APPLIED');
+      // A retry may carry a new requestId: still the same mutation.
+      const replay: any = await runtime.applyEdit({ ...params, requestId: 'retry-request' });
+      expect(replay.newVersion).toBe(first.newVersion);
+      expect(replay.created).toBe(true);
+
+      // A different payload under the same key must not replay.
+      await expect(
+        runtime.applyEdit({ ...params, replacement: 'export const idem = 2;\n' })
+      ).rejects.toMatchObject({ code: -32001, data: { reason: 'idempotency_key_reused' } });
+    });
+
+    it('writes batch items atomically and restores the first when a later write fails', async () => {
+      const workspace = createWorkspace();
+      cleanup = workspace.cleanup;
+      const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
+      const first = 'batch_atomic_a.js';
+      const second = 'locked/batch_atomic_b.js';
+      const before = 'export const a = 1;\n';
+      const beforeSecond = 'export const b = 1;\n';
+      fs.writeFileSync(path.join(workspace.dir, first), before);
+      fs.mkdirSync(path.join(workspace.dir, 'locked'));
+      fs.writeFileSync(path.join(workspace.dir, second), beforeSecond);
+      // The second write cannot create its temp file in a read-only directory.
+      fs.chmodSync(path.join(workspace.dir, 'locked'), 0o555);
+      try {
+        await expect(
+          runtime.applyEdit({
+            edits: [
+              { path: first, mode: 'replace', replacement: 'export const a = 2;\n', expectedVersion: sha(before) },
+              { path: second, mode: 'replace', replacement: 'export const b = 2;\n', expectedVersion: sha(beforeSecond) },
+            ],
+          })
+        ).rejects.toMatchObject({ code: -32603, data: { rolledBack: true } });
+      } finally {
+        fs.chmodSync(path.join(workspace.dir, 'locked'), 0o755);
+      }
+      // The first item was written, then rolled back atomically to the old bytes.
+      expect(fs.readFileSync(path.join(workspace.dir, first), 'utf-8')).toBe(before);
+      expect(fs.readFileSync(path.join(workspace.dir, second), 'utf-8')).toBe(beforeSecond);
+    });
+
     it('answers -32011 verify_not_batchable over JSON-RPC and writes nothing', async () => {
       const workspace = createWorkspace();
       cleanup = workspace.cleanup;

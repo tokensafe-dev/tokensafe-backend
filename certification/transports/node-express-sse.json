@@ -2,7 +2,7 @@
   "adapterName": "node-express-sse",
   "framework": "express",
   "specVersion": "1.11.0",
-  "fixtureVersion": 30,
+  "fixtureVersion": 31,
   "total": 88,
   "passed": 88,
   "failed": 0,
@@ -264,11 +264,6 @@
       "status": "passed"
     },
     {
-      "id": "timeout-answers-runtime-unavailable",
-      "level": 3,
-      "status": "passed"
-    },
-    {
       "id": "sse-state-after-edit",
       "level": 2,
       "status": "passed"
@@ -300,6 +295,11 @@
     },
     {
       "id": "apply-edit-idempotency-key-replays",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-idempotency-key-conflicts-on-different-params",
       "level": 3,
       "status": "passed"
     },
@@ -469,7 +469,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T22:42:16.577Z",
+  "generatedAt": "2026-12-03T02:36:21.170Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

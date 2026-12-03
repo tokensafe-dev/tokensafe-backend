@@ -2,9 +2,9 @@
   "adapterName": "go-stdhttp",
   "framework": "net/http",
   "specVersion": "1.11.0",
-  "fixtureVersion": 30,
-  "total": 86,
-  "passed": 86,
+  "fixtureVersion": 31,
+  "total": 88,
+  "passed": 88,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -293,6 +293,11 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-idempotency-key-conflicts-on-different-params",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "cancel-unknown-request-id-is-not-an-error",
       "level": 1,
       "status": "passed"
@@ -378,6 +383,11 @@
       "status": "passed"
     },
     {
+      "id": "cancel-active-build-is-cancelled",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "discovery-descriptor-registers-backend",
       "level": 1,
       "status": "passed"
@@ -458,5 +468,5 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T21:43:10Z"
+  "generatedAt": "2026-12-03T02:33:42Z"
 }

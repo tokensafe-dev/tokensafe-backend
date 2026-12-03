@@ -2,9 +2,9 @@
   "adapterName": "java-spring",
   "framework": "spring",
   "specVersion": "1.11.0",
-  "fixtureVersion": 30,
-  "total": 75,
-  "passed": 75,
+  "fixtureVersion": 31,
+  "total": 77,
+  "passed": 77,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -264,6 +264,11 @@
       "status": "passed"
     },
     {
+      "id": "cancel-active-build-is-cancelled",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-batch-applies-all",
       "level": 3,
       "status": "passed"
@@ -285,6 +290,11 @@
     },
     {
       "id": "apply-edit-idempotency-key-replays",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-idempotency-key-conflicts-on-different-params",
       "level": 3,
       "status": "passed"
     },
@@ -404,7 +414,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T21:48:31.981Z",
+  "generatedAt": "2026-12-03T02:37:19.005Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

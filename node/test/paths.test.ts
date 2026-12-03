@@ -28,12 +28,45 @@ describe('workspace path jail', () => {
     expect(() => resolveWorkspacePath('sub/.git/config', root)).toThrow(/VCS internals/i);
   });
 
+  it('refuses the whole golden credential set', () => {
+    const root = tmp('oumv-jail-');
+    for (const name of [
+      '.env.local',
+      'deploy.pem',
+      'signing.key',
+      '.npmrc',
+      '.pypirc',
+      'credentials.json',
+      'secrets.yml',
+      'secrets.yaml',
+      '.tokensafe/keys/wire.pem',
+    ]) {
+      expect(() => resolveWorkspacePath(name, root), name).toThrow(/credential/i);
+    }
+  });
+
   it('refuses a create through a symlinked directory', () => {
     const root = tmp('oumv-jail-');
     const outside = tmp('oumv-outside-');
     fs.symlinkSync(outside, path.join(root, 'escape'));
     expect(() => resolveWorkspacePath('escape/new.ts', root)).toThrow(/escapes/i);
     expect(() => resolveWorkspacePath('escape/missing/new.ts', root)).toThrow(/escapes/i);
+  });
+
+  it('refuses a dangling symlink that points outside the workspace', () => {
+    const root = tmp('oumv-jail-');
+    const outside = tmp('oumv-outside-');
+    fs.symlinkSync(path.join(outside, 'missing.ts'), path.join(root, 'dangling'));
+    expect(() => resolveWorkspacePath('dangling', root)).toThrow(/escapes/i);
+    expect(() => resolveWorkspacePath('dangling/child.ts', root)).toThrow(/escapes/i);
+    expect(fs.existsSync(path.join(outside, 'missing.ts'))).toBe(false);
+  });
+
+  it('refuses a symlink whose target is a credential file inside the workspace', () => {
+    const root = tmp('oumv-jail-');
+    fs.writeFileSync(path.join(root, '.env'), 'SECRET=1\n');
+    fs.symlinkSync(path.join(root, '.env'), path.join(root, 'alias.txt'));
+    expect(() => resolveWorkspacePath('alias.txt', root)).toThrow(/credential/i);
   });
 
   it('still allows a normal create', () => {

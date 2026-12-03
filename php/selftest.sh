@@ -59,11 +59,15 @@ cp "$HERE/testdata/plain/probe.php" "$TMP/laravel/plain-probe.php"
 
 echo
 echo "▸ 1/3 stdio: handshake, observe, getSource, applyEdit, verify, understand (Laravel fixture)"
+# The deployment gate is fail-closed (an unset tier is production-like), so the
+# launcher marker names the dev tier for the sidecars this selftest spawns.
+TOKENSAFE_OUMV_AUTOMOUNT="1" \
 TOKENSAFE_OUMV_BUILD_ALLOWLIST="echo allowlisted-build,sleep 5" \
   "$PHP" "$HERE/selftest.php" "$TMP/laravel" "$ADAPTER"
 
 echo
 echo "▸ 2/3 static scan: Symfony #[Route] attributes"
+TOKENSAFE_OUMV_AUTOMOUNT="1" \
 TOKENSAFE_OUMV_BUILD_ALLOWLIST="echo allowlisted-build,sleep 5" \
   "$PHP" "$HERE/selftest.php" "$TMP/symfony" "$ADAPTER" --symfony
 
@@ -74,6 +78,7 @@ TOKEN_PORT=$(( PORT + 1 ))
 BASE="http://127.0.0.1:${PORT}/__oumv/rpc"
 
 # The allowlists come from the environment here, which also proves the env path.
+TOKENSAFE_OUMV_AUTOMOUNT="1" \
 OUMV_ALLOWED_ORIGINS="https://allowed.example.test" OUMV_ALLOWED_HOSTS="dev.example.test" \
   "$PHP" -S "127.0.0.1:${PORT}" "$ADAPTER" --root "$TMP/laravel" >"$TMP/http.log" 2>&1 &
 SERVER_PIDS+=("$!")

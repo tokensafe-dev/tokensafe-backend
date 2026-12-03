@@ -173,6 +173,19 @@ export function createNextRouteHandlers(options: NextAdapterOptions = {}): NextR
     });
   }
 
+  // Node-runtime Next requests may carry the socket peer (`request.socket` on
+  // some versions/adapters) or `request.ip` behind a proxy-aware server. When
+  // neither exists (in-process Route Handler), the binding treats the caller as
+  // local, exactly like the Node binding does for an absent socket.
+  const peerAddress = (request: Request): string | undefined => {
+    const bag = request as any;
+    const socket = bag?.socket ?? bag?.connection ?? bag?.req?.socket;
+    const address = socket?.remoteAddress ?? bag?.ip;
+    return typeof address === 'string' && address ? address : undefined;
+  };
+  const POST = (request: Request) => handlers.POST(request, peerAddress(request));
+  const GET = (request: Request) => handlers.GET(request, peerAddress(request));
+
   if (options.publicUrl && options.descriptor !== false) {
     writeDescriptor(workspaceDir, {
       type: 'backend',
@@ -189,8 +202,8 @@ export function createNextRouteHandlers(options: NextAdapterOptions = {}): NextR
 
   return {
     runtime,
-    POST: handlers.POST,
-    GET: handlers.GET,
+    POST,
+    GET,
     ...(bridge ? { BRIDGE: bridge } : {}),
     dispose: async () => {
       deleteDescriptor(workspaceDir);

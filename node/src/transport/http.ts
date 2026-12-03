@@ -53,6 +53,15 @@ export function guardOrigin(policy: OriginPolicy, req: IncomingMessage, res: Ser
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1', 'localhost']);
 
+/** True for the textual loopback peers the Node/Bun servers report. */
+export function isLoopbackAddress(address: string): boolean {
+  const value = String(address ?? '').trim().toLowerCase();
+  if (!value) return false;
+  if (LOOPBACK.has(value)) return true;
+  // IPv4-mapped IPv6 and zone-scoped loopback can both appear on a socket.
+  return value.startsWith('127.') || value.startsWith('::ffff:127.') || value === '::1%lo0';
+}
+
 /** True when the request carries the expected auth token (`X-OUMV-Auth-Token`,
  * the legacy `X-OUMV-Session-Token`, or Bearer). */
 export function isAuthorized(req: IncomingMessage, token: string, requireAuth: boolean): boolean {
@@ -204,5 +213,5 @@ export function createHttpHandler(options: HttpHandlerOptions) {
 }
 
 export function isLoopbackRequest(req: IncomingMessage): boolean {
-  return LOOPBACK.has(String(req.socket?.remoteAddress ?? ''));
+  return isLoopbackAddress(String(req.socket?.remoteAddress ?? ''));
 }

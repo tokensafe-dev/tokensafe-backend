@@ -3,6 +3,7 @@ import path from 'node:path';
 import { BridgeBroker, getOrCreateBridgeBroker, peekBridgeBroker } from './bridge.js';
 import type { OumvRuntime } from '../runtime.js';
 import { checkFetchRequest, createOriginPolicy, refusalMessage } from '../transport/origin.js';
+import { oumvDeploymentAllowed } from '../env.js';
 
 /**
  * Bridge Route Handlers for Next.js App Router (spec §7.4).
@@ -32,8 +33,9 @@ export interface NextBridgeHandlerOptions {
   /** Runtime that records browser traces; the RPC route attaches its own if absent. */
   runtime?: OumvRuntime;
   /**
-   * Explicit switch. Defaults to `NODE_ENV !== 'production'`: the bridge is a
-   * development tool and must not exist in a production build.
+   * Explicit switch. Defaults to the shared `oumvDeploymentAllowed()` gate with
+   * no credential: the bridge is a development tool and must not exist in a
+   * production build (an unset tier is production, like everywhere else).
    */
   enabled?: boolean;
   /** Override the served browser module (defaults to the vendored client). */
@@ -73,7 +75,9 @@ export function resolveBridgeWorkspace(explicit?: string): string {
 
 export function createNextBridgeHandlers(options: NextBridgeHandlerOptions = {}): NextBridgeHandlers {
   const workspaceDir = resolveBridgeWorkspace(options.workspaceDir);
-  const enabled = options.enabled ?? process.env.NODE_ENV !== 'production';
+  // The bridge registers tabs without a credential, so a transport token cannot
+  // make it safe: only a development tier (or the launcher marker) enables it.
+  const enabled = options.enabled ?? oumvDeploymentAllowed('');
   // Shared cross-site guard (transport/origin.ts). The in-page bridge runs on the
   // app's own loopback origin, so that path passes; a foreign page or a
   // rebinding Host is refused. `register` is unauthenticated by design (it is how

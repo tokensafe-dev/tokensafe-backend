@@ -15,6 +15,7 @@ transport only and never claims the others.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import inspect
 import json
 import os
@@ -22,7 +23,7 @@ import time
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
 
 from tokensafe_python.core.runtime import OUMVRuntime
-from tokensafe_python.env import is_loopback_host, oumv_deployment_enabled
+from tokensafe_python.env import in_process_peer_allowed, is_loopback_host, oumv_deployment_enabled
 
 # §2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.
 MAX_BODY_BYTES = 8 * 1024 * 1024
@@ -47,7 +48,7 @@ def is_authorized(environ: Dict[str, Any]) -> bool:
     expected = expected_auth_token()
     if not expected:
         return True
-    return credential_from_environ(environ) == expected
+    return hmac.compare_digest(credential_from_environ(environ), expected)
 
 
 def _json_response(
@@ -165,7 +166,9 @@ class WSGIBinding:
             )
         # A token authenticates a remote peer; without one the WSGI server's client
         # address must be loopback (Host is spoofable behind a reverse proxy).
-        if not expected_auth_token() and not is_loopback_host(environ.get("REMOTE_ADDR")):
+        if not expected_auth_token() and not is_loopback_host(
+            environ.get("REMOTE_ADDR"), allow_in_process=in_process_peer_allowed()
+        ):
             return _json_response(
                 start_response,
                 "403 Forbidden",

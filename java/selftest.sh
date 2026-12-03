@@ -56,6 +56,9 @@ fi
 echo "== running selftest against a temp copy of testdata/spring-app"
 # §14.3: the selftest proves an allowlisted command runs and anything else is
 # refused, so one inert command is admitted for the whole child process.
+# The deployment gate is fail-closed (an unset tier is production-like), so the
+# launcher marker names the dev tier for the sidecars this selftest spawns.
+TOKENSAFE_OUMV_AUTOMOUNT="1" \
 TOKENSAFE_OUMV_BUILD_ALLOWLIST="echo allowlisted-build" \
   java -cp "$CLASSPATH" dev.tokensafe.oumv.Selftest \
   "$WORK/app" "$WORK/plain/Probe.java" "$SRC/OumvSpring.java"

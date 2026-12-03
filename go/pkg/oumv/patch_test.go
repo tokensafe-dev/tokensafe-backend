@@ -56,6 +56,45 @@ func readFile(t *testing.T, dir, name string) string {
 	return string(b)
 }
 
+func TestIdempotencyKeyReplaysOnlyTheSameParams(t *testing.T) {
+	rt, _ := newWorkspaceRuntime(t)
+	first, omErr := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+		Path: "idem.txt", Mode: "create", Replacement: "one\n",
+		SessionID: "sess-idem", IdempotencyKey: "key-1",
+	})
+	if omErr != nil {
+		t.Fatalf("first apply: %v", omErr)
+	}
+	if first.Status != "APPLIED" {
+		t.Fatalf("first status = %q", first.Status)
+	}
+
+	// A retry may carry a new requestId; the params are otherwise identical.
+	replay, omErr := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+		Path: "idem.txt", Mode: "create", Replacement: "one\n",
+		SessionID: "sess-idem", IdempotencyKey: "key-1", RequestID: "retry-request-id",
+	})
+	if omErr != nil {
+		t.Fatalf("replay: %v", omErr)
+	}
+	if replay.Status != first.Status || replay.NewVersion != first.NewVersion || !replay.Created {
+		t.Fatalf("replay = %+v, want the cached first result", replay)
+	}
+
+	// The same key with different params must not replay: -32001, key_reused.
+	_, conflict := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+		Path: "idem.txt", Mode: "create", Replacement: "two\n",
+		SessionID: "sess-idem", IdempotencyKey: "key-1",
+	})
+	if conflict == nil || conflict.Code != protocol.ErrConflictDetected {
+		t.Fatalf("conflict = %+v, want -32001", conflict)
+	}
+	data, _ := conflict.Data.(map[string]interface{})
+	if data["reason"] != "idempotency_key_reused" {
+		t.Fatalf("data.reason = %v, want idempotency_key_reused", data["reason"])
+	}
+}
+
 func TestApplyPatchUniqueHunkApplies(t *testing.T) {
 	rt, dir := newWorkspaceRuntime(t)
 	before := "package main\n\nfunc Value() int {\n\treturn 1\n}\n"

@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace TokenSafe.Oumv;
@@ -22,8 +24,11 @@ public sealed class OumvRuntime
     private readonly List<OumvTrace> _traces = new();
     // §3 cooperative cancellation: requestId -> the token its handler observes.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> _inFlight = new();
-    // §3 idempotency (wire 1.6.0): sessionId:idempotencyKey -> the first final result.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset StoredAt, JsonNode Result)> _idempotency = new(StringComparer.Ordinal);
+    // §3 idempotency (wire 1.6.0): sessionId:idempotencyKey -> params hash + the
+    // first final result, bounded by size and TTL.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset StoredAt, string ParamsHash, JsonNode Result)> _idempotency = new(StringComparer.Ordinal);
+    private const int IdempotencyLimit = 1024;
+    private static readonly TimeSpan IdempotencyTtl = TimeSpan.FromHours(1);
     private volatile string _lastRequestId = string.Empty;
     private readonly object _traceGate = new();
     // §4.3 atomicity: the OCC read-check-write pair must not interleave. Two edits
@@ -741,12 +746,27 @@ public sealed class OumvRuntime
 
         var sessionId = OumvJson.Str(parameters["sessionId"]) ?? "default";
         var cacheKey = sessionId + ":" + key;
+        var paramsHash = CanonicalParamsHash(parameters);
         if (_idempotency.TryGetValue(cacheKey, out var cached))
-            return (JsonObject)cached.Result.DeepClone();
+        {
+            if (_time.GetUtcNow() - cached.StoredAt > IdempotencyTtl)
+            {
+                _idempotency.TryRemove(cacheKey, out _);
+            }
+            else
+            {
+                // A reused key with different params is -32001, never a replay.
+                if (cached.ParamsHash != paramsHash)
+                    throw OumvException.Conflict(
+                        "CONFLICT_DETECTED: idempotencyKey was already used with different params",
+                        new Dictionary<string, object?> { ["reason"] = "idempotency_key_reused" });
+                return (JsonObject)cached.Result.DeepClone();
+            }
+        }
 
         var result = await invoke(parameters);
         PruneIdempotency();
-        _idempotency[cacheKey] = (_time.GetUtcNow(), result.DeepClone());
+        _idempotency[cacheKey] = (_time.GetUtcNow(), paramsHash, result.DeepClone());
         return result;
     }
 
@@ -760,25 +780,77 @@ public sealed class OumvRuntime
 
         var sessionId = OumvJson.Str(parameters["sessionId"]) ?? "default";
         var cacheKey = sessionId + ":" + key;
+        var paramsHash = CanonicalParamsHash(parameters);
         if (_idempotency.TryGetValue(cacheKey, out var cached))
-            return (JsonObject)cached.Result.DeepClone();
+        {
+            if (_time.GetUtcNow() - cached.StoredAt > IdempotencyTtl)
+            {
+                _idempotency.TryRemove(cacheKey, out _);
+            }
+            else
+            {
+                if (cached.ParamsHash != paramsHash)
+                    throw OumvException.Conflict(
+                        "CONFLICT_DETECTED: idempotencyKey was already used with different params",
+                        new Dictionary<string, object?> { ["reason"] = "idempotency_key_reused" });
+                return (JsonObject)cached.Result.DeepClone();
+            }
+        }
 
         var result = invoke(parameters);
         PruneIdempotency();
-        _idempotency[cacheKey] = (_time.GetUtcNow(), result.DeepClone());
+        _idempotency[cacheKey] = (_time.GetUtcNow(), paramsHash, result.DeepClone());
         return result;
     }
 
-    /// <summary>Drops replay entries whose session no longer exists, so the map cannot grow forever.</summary>
+    /// <summary>SHA-256 of the canonical params, minus retry-variable envelope fields.</summary>
+    private static string CanonicalParamsHash(JsonObject parameters)
+    {
+        var clone = (JsonObject)parameters.DeepClone();
+        clone.Remove("sessionId");
+        clone.Remove("requestId");
+        clone.Remove("timeoutMs");
+        clone.Remove("idempotencyKey");
+        var canonical = CanonicalJson(clone);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+    }
+
+    /// <summary>Stable JSON: object keys sorted, so a retry with reordered fields hashes equally.</summary>
+    private static string CanonicalJson(JsonNode? node)
+    {
+        switch (node)
+        {
+            case null:
+                return "null";
+            case JsonObject obj:
+                var entries = obj
+                    .OrderBy(kvp => kvp.Key, StringComparer.Ordinal)
+                    .Select(kvp => JsonSerializer.Serialize(kvp.Key) + ":" + CanonicalJson(kvp.Value));
+                return "{" + string.Join(",", entries) + "}";
+            case JsonArray array:
+                return "[" + string.Join(",", array.Select(CanonicalJson)) + "]";
+            default:
+                return node.ToJsonString();
+        }
+    }
+
+    /// <summary>Drops expired and dead-session replay entries, then evicts to the cap.</summary>
     private void PruneIdempotency()
     {
-        if (_idempotency.Count < 256) return;
+        var now = _time.GetUtcNow();
+        // Validate with the same credential binding the session was created with:
+        // a binding-less Validate treats a token-bound session as dead and removes it.
+        var binding = OumvSessions.Fingerprint(_options.AuthToken);
         foreach (var entry in _idempotency)
         {
             var separator = entry.Key.IndexOf(':');
             var sessionId = separator < 0 ? entry.Key : entry.Key[..separator];
-            if (!Sessions.Validate(sessionId)) _idempotency.TryRemove(entry.Key, out _);
+            if (now - entry.Value.StoredAt > IdempotencyTtl || !Sessions.Validate(sessionId, binding))
+                _idempotency.TryRemove(entry.Key, out _);
         }
+        if (_idempotency.Count <= IdempotencyLimit) return;
+        foreach (var entry in _idempotency.OrderBy(e => e.Value.StoredAt).Take(_idempotency.Count - IdempotencyLimit))
+            _idempotency.TryRemove(entry.Key, out _);
     }
 
     private async Task<JsonObject> ApplyEditAsync(JsonObject parameters, CancellationToken cancellationToken)

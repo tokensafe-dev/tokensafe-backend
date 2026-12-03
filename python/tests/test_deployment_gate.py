@@ -1,12 +1,16 @@
 """P0-2/P0-5: deployment gate and §14.3 build allowlist for the Python adapters."""
 
 import json
+import os
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from tokensafe_python.adapters.fastapi import mount_tokensafe
+from tokensafe_python.core.session import descriptor_path
+from tokensafe_python.env import in_process_peer_allowed, is_loopback_host
 
 
 def _app(tmp_path):
@@ -43,6 +47,56 @@ def _clean_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("TOKENSAFE_OUMV_ENABLED", raising=False)
     monkeypatch.delenv("TOKENSAFE_OUMV_AUTH_TOKEN", raising=False)
+    # The suite-wide opt-in for in-process peers is off unless a test turns it on.
+    monkeypatch.delenv("TOKENSAFE_OUMV_IN_PROCESS", raising=False)
+
+
+def test_is_loopback_host_is_fail_closed():
+    assert is_loopback_host("127.0.0.1") is True
+    assert is_loopback_host("::1") is True
+    assert is_loopback_host("localhost") is True
+    assert is_loopback_host("203.0.113.9") is False
+    # An absent peer and a non-IP peer are not loopback without the opt-in.
+    assert is_loopback_host("") is False
+    assert is_loopback_host(None) is False
+    assert is_loopback_host("testclient") is False
+    assert is_loopback_host("", allow_in_process=True) is True
+    assert is_loopback_host("testclient", allow_in_process=True) is True
+    assert in_process_peer_allowed({"TOKENSAFE_OUMV_IN_PROCESS": "1"}) is True
+    assert in_process_peer_allowed({}) is False
+
+
+@pytest.mark.asyncio
+async def test_in_process_peer_needs_explicit_opt_in(tmp_path, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "development")
+    app = _app(tmp_path)
+    refused = await _call(app, "oumv/handshake", client=("testclient", 50000))
+    assert refused.status_code == 403
+    assert refused.json()["error"]["code"] == -32007
+
+    monkeypatch.setenv("TOKENSAFE_OUMV_IN_PROCESS", "1")
+    assert (await _call(app, "oumv/handshake", client=("testclient", 50000))).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_refused_deployment_writes_no_discovery_descriptor(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("TOKENSAFE_HOME", str(home))
+    monkeypatch.setenv("APP_ENV", "production")
+    path = descriptor_path(str(tmp_path))
+    app = FastAPI()
+    mount_tokensafe(app, auto_discover=True, project_root=str(tmp_path))
+    # The startup hook is what writes the descriptor; a refused tier must not.
+    with TestClient(app):
+        assert not os.path.exists(path)
+
+    # The same mount in a development tier does advertise itself. The descriptor
+    # is removed on shutdown, so the assertion runs while the runtime is up.
+    monkeypatch.setenv("APP_ENV", "development")
+    app = FastAPI()
+    mount_tokensafe(app, auto_discover=True, project_root=str(tmp_path))
+    with TestClient(app):
+        assert os.path.exists(path)
 
 
 @pytest.mark.asyncio
@@ -91,6 +145,28 @@ async def test_tokenless_non_loopback_peer_is_refused(tmp_path, monkeypatch):
     assert refused.status_code == 403
     assert refused.json()["error"]["code"] == -32007
     assert (await _call(app, "oumv/handshake")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_oversized_chunked_body_is_refused_without_content_length(tmp_path, monkeypatch):
+    """§2.2: the streamed body is stopped at the ceiling, not buffered whole."""
+    monkeypatch.setenv("APP_ENV", "development")
+    import tokensafe_python.adapters._http_binding as binding_mod
+
+    monkeypatch.setattr(binding_mod, "MAX_BODY_BYTES", 32)
+    app = _app(tmp_path)
+
+    async def body():
+        yield b"x" * 8
+        yield b"x" * 8
+        yield b"x" * 64  # crosses the ceiling mid-stream
+
+    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1234))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        response = await http.post(
+            "/__oumv/rpc", content=body(), headers={"Content-Type": "application/json"}
+        )
+    assert response.status_code == 413
 
 
 @pytest.mark.asyncio

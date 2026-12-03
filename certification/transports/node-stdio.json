@@ -2,7 +2,7 @@
   "adapterName": "node-stdio",
   "framework": "node",
   "specVersion": "1.11.0",
-  "fixtureVersion": 30,
+  "fixtureVersion": 31,
   "total": 72,
   "passed": 72,
   "failed": 0,
@@ -259,11 +259,6 @@
       "status": "passed"
     },
     {
-      "id": "timeout-answers-runtime-unavailable",
-      "level": 3,
-      "status": "passed"
-    },
-    {
       "id": "apply-edit-batch-applies-all",
       "level": 3,
       "status": "passed"
@@ -285,6 +280,11 @@
     },
     {
       "id": "apply-edit-idempotency-key-replays",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-idempotency-key-conflicts-on-different-params",
       "level": 3,
       "status": "passed"
     },
@@ -389,7 +389,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T22:42:17.508Z",
+  "generatedAt": "2026-12-03T02:36:22.139Z",
   "environment": {
     "transport": "stdio",
     "node": "v22.16.0"

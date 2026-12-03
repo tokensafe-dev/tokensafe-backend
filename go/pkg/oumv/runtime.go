@@ -71,8 +71,9 @@ type Runtime struct {
 	inFlight      map[string]*inFlightRequest
 	lastBySession map[string]string
 	cancelHistory map[string]time.Time
-	// §3 idempotency (wire 1.6.0): session:key -> first final applyEdit result.
-	idempotency sync.Map
+	// §3 idempotency (wire 1.6.0): session:key -> params hash + first final
+	// applyEdit result, bounded by idempotencyCache.
+	idempotency *idempotencyCache
 }
 
 // maxRequestTraces bounds the in-memory L4 trace ring buffer.
@@ -104,7 +105,10 @@ type requestTrace struct {
 // isSensitivePath checks if a path references secrets, keys, or VCS internals.
 func isSensitivePath(path string) bool {
 	base := strings.ToLower(filepath.Base(path))
-	if strings.HasPrefix(base, ".env") || base == ".git" || strings.HasPrefix(base, "id_rsa") || strings.HasPrefix(base, "id_ed25519") || strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") {
+	if strings.HasPrefix(base, ".env") || base == ".git" || strings.HasPrefix(base, "id_rsa") || strings.HasPrefix(base, "id_ed25519") ||
+		strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") ||
+		base == ".npmrc" || base == ".pypirc" || base == "credentials.json" ||
+		base == "secrets.yml" || base == "secrets.yaml" {
 		return true
 	}
 	clean := filepath.ToSlash(path)
@@ -1243,18 +1247,35 @@ func idempotencyKey(sessionID, key string) string {
 	return sessionID + ":" + key
 }
 
+// idempotencyStore lazily installs the bounded replay cache. ApplyEdit is the
+// only caller and holds editMu, so the lazy init cannot race.
+func (r *Runtime) idempotencyStore() *idempotencyCache {
+	if r.idempotency == nil {
+		r.idempotency = newIdempotencyCache()
+	}
+	return r.idempotency
+}
+
 // ApplyEdit applies an OCC edit — with §3 idempotency replay when a key is given.
 func (r *Runtime) ApplyEdit(ctx context.Context, params *protocol.ApplyEditParams) (*protocol.ApplyEditResult, *protocol.OumvError) {
 	r.editMu.Lock()
 	defer r.editMu.Unlock()
 	if params != nil && strings.TrimSpace(params.IdempotencyKey) != "" {
 		key := idempotencyKey(params.SessionID, params.IdempotencyKey)
-		if cached, ok := r.idempotency.Load(key); ok {
-			return cached.(*protocol.ApplyEditResult), nil
+		paramsHash := canonicalApplyEditParams(params)
+		cache := r.idempotencyStore()
+		if cached, ok := cache.get(key); ok {
+			if cached.paramsHash != paramsHash {
+				return nil, protocol.NewConflictError(
+					"CONFLICT_DETECTED: idempotencyKey "+params.IdempotencyKey+" was already used with different params",
+					map[string]interface{}{"reason": "idempotency_key_reused"},
+				)
+			}
+			return cached.result, nil
 		}
 		result, err := r.applyEditUncached(ctx, params)
 		if err == nil && result != nil && result.Status == "APPLIED" {
-			r.idempotency.Store(key, result)
+			cache.put(key, idempotencyEntry{paramsHash: paramsHash, result: result})
 		}
 		return result, err
 	}
@@ -1468,7 +1489,9 @@ func (r *Runtime) applyEditBatch(ctx context.Context, params *protocol.ApplyEdit
 				return nil, batchWriteError(written, index, edit.relPath, mkdirErr)
 			}
 		}
-		if writeErr := os.WriteFile(edit.cleanPath, edit.content, 0o644); writeErr != nil {
+		// Same-directory temp file + rename: a concurrent reader (or a crash)
+		// never observes a half-written batch item.
+		if writeErr := atomicWriteFile(edit.cleanPath, edit.content, 0o644); writeErr != nil {
 			return nil, batchWriteError(written, index, edit.relPath, writeErr)
 		}
 		written = append(written, batchWrite{path: edit.cleanPath, previous: previous, created: edit.created})
@@ -1519,7 +1542,7 @@ func restoreBatchWrites(written []batchWrite) (bool, []string) {
 			}
 			continue
 		}
-		if err := os.WriteFile(w.path, w.previous, 0o644); err != nil {
+		if err := atomicWriteFile(w.path, w.previous, 0o644); err != nil {
 			ok = false
 			failures = append(failures, w.path+": "+err.Error())
 		}

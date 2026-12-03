@@ -24,7 +24,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.websockets import WebSocketDisconnect
 
 from tokensafe_python.adapters._origin import OriginPolicy, refusal_body
-from tokensafe_python.env import is_loopback_host, oumv_deployment_enabled
+from tokensafe_python.env import in_process_peer_allowed, is_loopback_host, oumv_deployment_enabled
 
 # §2.2 body ceiling: a larger body is refused with HTTP 413 before parsing.
 MAX_BODY_BYTES = 8 * 1024 * 1024
@@ -243,7 +243,7 @@ class HTTPBinding:
     @staticmethod
     def _peer_refusal(host: Optional[str]) -> Optional[JSONResponse]:
         """A token authenticates a remote peer; without one only loopback is served."""
-        if not expected_auth_token() and not is_loopback_host(host):
+        if not expected_auth_token() and not is_loopback_host(host, allow_in_process=in_process_peer_allowed()):
             return JSONResponse(
                 content={
                     "jsonrpc": "2.0",
@@ -273,16 +273,26 @@ class HTTPBinding:
                 },
                 status_code=415,
             )
-        # §2.2: bodies above maxBodyBytes are refused before parsing.
+        # §2.2: bodies above maxBodyBytes are refused before parsing. A declared
+        # length is only a hint (chunked bodies have none), so the stream is read
+        # incrementally and the 413 answers as soon as the ceiling is crossed —
+        # an oversized body is never buffered whole.
         try:
             declared = int(request.headers.get("content-length") or 0)
         except (TypeError, ValueError):
             declared = 0
         if declared > MAX_BODY_BYTES:
             return Response(status_code=413)
-        raw = await request.body()
-        if len(raw) > MAX_BODY_BYTES:
-            return Response(status_code=413)
+        chunks = []
+        size = 0
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            size += len(chunk)
+            if size > MAX_BODY_BYTES:
+                return Response(status_code=413)
+            chunks.append(chunk)
+        raw = b"".join(chunks)
         try:
             body = _json.loads(raw.decode("utf-8")) if raw else None
         except (ValueError, UnicodeDecodeError) as e:
@@ -372,7 +382,7 @@ class HTTPBinding:
             return
         peer = getattr(websocket, "client", None)
         peer_host = getattr(peer, "host", None) if peer is not None else None
-        if not expected_auth_token() and not is_loopback_host(peer_host):
+        if not expected_auth_token() and not is_loopback_host(peer_host, allow_in_process=in_process_peer_allowed()):
             await websocket.close(code=1008)
             return
         await websocket.accept()
@@ -451,11 +461,16 @@ def write_discovery_descriptor(runtime, *, host: str, port: int, rpc_path: str) 
 
     The writer must remove only its own entry on shutdown; WSGI bindings have no
     shutdown event, so the removal is registered at exit (safe on every binding).
+    A deployment the gate refuses (production without a token) advertises
+    nothing: no descriptor is written, so a client cannot discover a surface the
+    transport would answer 404 to.
     """
     import atexit
 
     from tokensafe_python.core.session import delete_descriptor, write_descriptor
 
+    if not oumv_deployment_enabled():
+        return
     project_root = runtime._project_root_abs()
     write_descriptor(
         project_root=project_root,

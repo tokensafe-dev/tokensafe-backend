@@ -31,3 +31,14 @@ def _development_tier_for_mounts(monkeypatch):
         if os.environ.get(name):
             return
     monkeypatch.setenv("APP_ENV", "development")
+
+
+@pytest.fixture(autouse=True)
+def _in_process_peer_opt_in(monkeypatch):
+    """In-process test clients have no TCP peer (the peer is ``testclient``).
+
+    The tokenless peer gate is fail-closed, so the suite opts in explicitly the
+    way a host serving an in-process transport has to. ``test_deployment_gate``
+    deletes the flag to assert the default refusal.
+    """
+    monkeypatch.setenv("TOKENSAFE_OUMV_IN_PROCESS", "1")

@@ -5,6 +5,7 @@ import type { OumvRuntime } from '../runtime.js';
 import { Dispatcher, dispatchAll, failure, parsePayload, type JsonRpcRequest } from './dispatcher.js';
 import { checkFetchRequest, corsHeadersFor, createOriginPolicy, refusalMessage, type OriginVerdict } from './origin.js';
 import { tokensEqual } from '../secure-compare.js';
+import { isLoopbackAddress } from './http.js';
 
 /**
  * Web `Request`/`Response` binding for runtimes whose host speaks fetch
@@ -27,14 +28,23 @@ export interface FetchHandlerOptions {
   allowedOrigins?: string[];
   /** Host names accepted besides loopback when no token is set (also `OUMV_ALLOWED_HOSTS`). */
   allowedHosts?: string[];
+  /**
+   * TCP peer address of the request when the host exposes one (Bun passes
+   * `server.requestIP(req)`, Next passes the socket peer where available). With
+   * no token configured a non-loopback peer is refused, mirroring `http.ts`:
+   * Host is spoofable, the socket peer is not. Empty/absent means an in-process
+   * caller with no transport peer, which stays allowed (the origin/host guard
+   * and the deployment gate still apply).
+   */
+  remoteAddress?: string | (() => string | undefined);
 }
 
 export interface FetchHandlers {
   /** JSON-RPC over POST (spec §2.2); `OPTIONS` answers the CORS preflight. */
-  POST: (request: Request) => Promise<Response>;
+  POST: (request: Request, remoteAddress?: string) => Promise<Response>;
   OPTIONS: (request?: Request) => Response;
   /** SSE event stream (spec §2.3) with `Last-Event-ID` replay. */
-  GET: (request: Request) => Response;
+  GET: (request: Request, remoteAddress?: string) => Response;
   /** The shared origin/host verdict, for bindings that own another endpoint (WS upgrade). */
   checkOrigin: (request: Request) => OriginVerdict;
 }
@@ -78,6 +88,27 @@ export function createFetchHandlers(options: FetchHandlerOptions): FetchHandlers
 
   const judge = (request: Request): OriginVerdict => checkFetchRequest(policy, request);
 
+  const configuredPeer = (): string => {
+    const configured = options.remoteAddress;
+    const value = typeof configured === 'function' ? configured() : configured;
+    return String(value ?? '').trim();
+  };
+
+  /** Tokenless transports only accept a peer that is provably on loopback. */
+  const peerRefused = (request: Request, remoteAddress?: string): boolean => {
+    if (token) return false;
+    const peer = String(remoteAddress ?? '').trim() || configuredPeer();
+    return Boolean(peer) && !isLoopbackAddress(peer);
+  };
+
+  const peerForbidden = (): Response =>
+    new Response(
+      JSON.stringify(
+        failure(null, ERROR_CODES.PERMISSION_DENIED, 'PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token')
+      ),
+      { status: 403, headers: JSON_HEADERS }
+    );
+
   const withCors = (verdict: OriginVerdict, headers: Record<string, string>): Record<string, string> =>
     emitCors ? { ...headers, ...corsHeadersFor(verdict) } : headers;
 
@@ -95,9 +126,10 @@ export function createFetchHandlers(options: FetchHandlerOptions): FetchHandlers
     return new Response(null, { status: 204, headers: withCors(verdict, {}) });
   };
 
-  const POST = async (request: Request): Promise<Response> => {
+  const POST = async (request: Request, remoteAddress?: string): Promise<Response> => {
     const verdict = judge(request);
     if (!verdict.ok) return forbidden(verdict);
+    if (peerRefused(request, remoteAddress)) return peerForbidden();
     const jsonResponse = (payload: unknown, status = 200): Response =>
       new Response(JSON.stringify(payload), { status, headers: withCors(verdict, JSON_HEADERS) });
     if (!isAuthorizedFetchRequest(request, token)) {
@@ -135,9 +167,10 @@ export function createFetchHandlers(options: FetchHandlerOptions): FetchHandlers
     }
   };
 
-  const GET = (request: Request): Response => {
+  const GET = (request: Request, remoteAddress?: string): Response => {
     const verdict = judge(request);
     if (!verdict.ok) return forbidden(verdict);
+    if (peerRefused(request, remoteAddress)) return peerForbidden();
     if (!isAuthorizedFetchRequest(request, token)) {
       return new Response(
         JSON.stringify(failure(null, ERROR_CODES.PERMISSION_DENIED, 'PERMISSION_DENIED: invalid OUMV session token')),

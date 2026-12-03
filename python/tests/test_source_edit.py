@@ -82,6 +82,99 @@ async def test_create_through_a_symlinked_directory_is_refused(occ_app, tmp_path
 
 
 @pytest.mark.asyncio
+async def test_create_through_a_dangling_symlink_is_refused(occ_app, tmp_path_factory):
+    """A dangling link used to be treated as a missing tail and re-appended lexically."""
+    app, root = occ_app
+    outside = tmp_path_factory.mktemp("outside")
+    os.symlink(outside / "missing.py", root / "dangling")
+
+    direct = await _rpc(app, "oumv/getSource", {"path": "dangling"})
+    assert direct["error"]["code"] == -32003
+    nested = await _rpc(
+        app,
+        "oumv/applyEdit",
+        {"path": "dangling/child.py", "mode": "create", "replacement": "x = 1\n"},
+    )
+    assert nested["error"]["code"] == -32003
+    assert not (outside / "missing.py").exists()
+
+
+@pytest.mark.asyncio
+async def test_credential_denylist_and_symlinked_credentials(occ_app):
+    app, root = occ_app
+    (root / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    for name in (".npmrc", ".pypirc", "credentials.json", "cert.pem", "signing.key", ".git/config",
+                 ".tokensafe/keys/wire.pem", "secrets.yml", "secrets.yaml"):
+        resp = await _rpc(app, "oumv/getSource", {"path": name})
+        assert resp["error"]["code"] == -32003, name
+
+    # A symlink to a credential file is judged on its real target.
+    os.symlink(root / ".env", root / "alias.txt")
+    alias = await _rpc(app, "oumv/getSource", {"path": "alias.txt"})
+    assert alias["error"]["code"] == -32003
+
+
+@pytest.mark.asyncio
+async def test_idempotency_key_replays_only_identical_params(occ_app):
+    app, root = occ_app
+    handshake = await _rpc(app, "oumv/handshake", {})
+    session_id = handshake["result"]["sessionId"]
+    params = {
+        "path": "idem.py",
+        "mode": "create",
+        "replacement": "X = 1\n",
+        "idempotencyKey": "idem-1",
+        "sessionId": session_id,
+    }
+
+    first = await _rpc(app, "oumv/applyEdit", dict(params))
+    assert first["result"]["status"] == "APPLIED"
+
+    # A retry may carry a new requestId: the mutation params are unchanged.
+    replay = await _rpc(app, "oumv/applyEdit", {**params, "requestId": "retry-request"})
+    assert replay["result"]["newVersion"] == first["result"]["newVersion"]
+    assert replay["result"]["created"] is True
+
+    conflict = await _rpc(app, "oumv/applyEdit", {**params, "replacement": "X = 2\n"})
+    assert conflict["error"]["code"] == -32001
+    assert conflict["error"]["data"]["reason"] == "idempotency_key_reused"
+    assert (root / "idem.py").read_text(encoding="utf-8") == "X = 1\n"
+
+
+@pytest.mark.asyncio
+async def test_batch_write_failure_restores_earlier_files(occ_app):
+    """A later item's write failure rewinds the batch atomically (no torn file)."""
+    app, root = occ_app
+    first = root / "batch_a.py"
+    locked = root / "locked"
+    second = locked / "batch_b.py"
+    first.write_text("A = 1\n", encoding="utf-8")
+    locked.mkdir()
+    second.write_text("B = 1\n", encoding="utf-8")
+    locked.chmod(0o555)
+    try:
+        response = await _rpc(
+            app,
+            "oumv/applyEdit",
+            {
+                "edits": [
+                    {"path": "batch_a.py", "mode": "replace", "replacement": "A = 2\n",
+                     "expectedVersion": _sha256_of(first)},
+                    {"path": "locked/batch_b.py", "mode": "replace", "replacement": "B = 2\n",
+                     "expectedVersion": _sha256_of(second)},
+                ]
+            },
+        )
+    finally:
+        locked.chmod(0o755)
+
+    assert response["error"]["code"] == -32603
+    assert response["error"]["data"]["rolledBack"] is True
+    assert first.read_text(encoding="utf-8") == "A = 1\n"
+    assert second.read_text(encoding="utf-8") == "B = 1\n"
+
+
+@pytest.mark.asyncio
 async def test_concurrent_edits_with_one_version_do_not_lose_an_update(occ_app):
     import asyncio
 

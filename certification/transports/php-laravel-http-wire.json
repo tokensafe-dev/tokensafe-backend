@@ -2,9 +2,9 @@
   "adapterName": "php-laravel",
   "framework": "laravel",
   "specVersion": "1.11.0",
-  "fixtureVersion": 30,
-  "total": 14,
-  "passed": 14,
+  "fixtureVersion": 31,
+  "total": 15,
+  "passed": 15,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 1,
@@ -28,6 +28,11 @@
     },
     {
       "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "cancel-active-build-is-cancelled",
       "level": 3,
       "status": "passed"
     },
@@ -92,7 +97,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T21:49:14.579Z",
+  "generatedAt": "2026-12-03T02:37:48.196Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

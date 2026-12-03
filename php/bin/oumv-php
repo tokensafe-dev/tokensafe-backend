@@ -1332,10 +1332,61 @@ function oumv_is_sensitive_path(string $relative, string $absolute): bool
     if (str_starts_with($base, 'id_rsa') || str_starts_with($base, 'id_ed25519')) {
         return true;
     }
-    if (str_ends_with($base, '.pem') || str_ends_with($base, '.key') || $base === 'credentials.json') {
+    if (str_ends_with($base, '.pem') || str_ends_with($base, '.key') || $base === 'credentials.json'
+        || $base === '.npmrc' || $base === '.pypirc'
+        || $base === 'secrets.yml' || $base === 'secrets.yaml') {
         return true;
     }
     return str_contains('/' . $relative, '/.git/') || str_contains('/' . $relative, '/.tokensafe/keys');
+}
+
+/**
+ * Resolves every symlink component, including a dangling one, without ever
+ * falling back to the lexical path: a link pointing outside the workspace must
+ * be refused, not re-appended inside it.
+ */
+function oumv_realpath_segments(string $absolute, int $depth = 0): string
+{
+    if ($depth > 40) {
+        throw new OumvError(-32003, 'SECURITY_VIOLATION: symlink loop blocked', ['reason' => 'path_traversal']);
+    }
+    $segments = [];
+    foreach (explode('/', $absolute) as $segment) {
+        if ($segment === '' || $segment === '.') {
+            continue;
+        }
+        $segments[] = $segment;
+    }
+    $current = '/';
+    $count = count($segments);
+    for ($index = 0; $index < $count; $index++) {
+        $candidate = $current === '/' ? '/' . $segments[$index] : $current . '/' . $segments[$index];
+        clearstatcache(true, $candidate);
+        $stat = @lstat($candidate);
+        if ($stat === false) {
+            // Missing tail: none of the remaining components can be a link.
+            $missing = $candidate;
+            for ($rest = $index + 1; $rest < $count; $rest++) {
+                $missing .= '/' . $segments[$rest];
+            }
+            return $missing;
+        }
+        if (($stat['mode'] & 0170000) === 0120000) { // S_IFLNK
+            $target = @readlink($candidate);
+            if ($target === false || $target === '') {
+                throw new OumvError(
+                    -32003,
+                    'SECURITY_VIOLATION: cannot resolve symlink "' . $candidate . '"',
+                    ['reason' => 'path_traversal']
+                );
+            }
+            $targetAbsolute = $target[0] === '/' ? $target : dirname($candidate) . '/' . $target;
+            $current = oumv_realpath_segments(oumv_lexical_absolute($targetAbsolute, '/'), $depth + 1);
+            continue;
+        }
+        $current = $candidate;
+    }
+    return $current;
 }
 
 function oumv_jail(Workspace $workspace, string $path): SourcePath
@@ -1352,33 +1403,25 @@ function oumv_jail(Workspace $workspace, string $path): SourcePath
             ['reason' => 'path_traversal', 'path' => $path]
         );
     }
-    $relative = ltrim(substr($absolute, strlen($root)), '/');
-    if (oumv_is_sensitive_path($relative, $absolute)) {
+    // Symlink escape: resolve every component, dangling links included, then
+    // re-check both the jail and the credential denylist on the real path.
+    $real = str_replace('\\', '/', oumv_realpath_segments($absolute));
+    if (!($real === $root || str_starts_with($real, $root === '/' ? '/' : $root . '/'))) {
+        throw new OumvError(
+            -32003,
+            'SECURITY_VIOLATION: symlink resolves outside the workspace boundary: "' . $path . '"',
+            ['reason' => 'path_traversal', 'path' => $path]
+        );
+    }
+    $relative = ltrim(substr($real, strlen($root)), '/');
+    if (oumv_is_sensitive_path($relative, $real)) {
         throw new OumvError(
             -32003,
             'SECURITY_VIOLATION: access to a sensitive credential or environment file blocked: "' . $path . '"',
             ['reason' => 'sensitive_path', 'path' => $path]
         );
     }
-    // Symlink escape: resolve the deepest existing ancestor and re-check the jail.
-    $probe = $absolute;
-    while (!file_exists($probe) && dirname($probe) !== $probe) {
-        $probe = dirname($probe);
-    }
-    if (file_exists($probe)) {
-        $real = realpath($probe);
-        if ($real !== false) {
-            $real = str_replace('\\', '/', $real);
-            if (!($real === $root || str_starts_with($real, $root === '/' ? '/' : $root . '/'))) {
-                throw new OumvError(
-                    -32003,
-                    'SECURITY_VIOLATION: symlink resolves outside the workspace boundary: "' . $path . '"',
-                    ['reason' => 'path_traversal', 'path' => $path]
-                );
-            }
-        }
-    }
-    return new SourcePath($absolute, $relative);
+    return new SourcePath($real, $relative);
 }
 
 function oumv_atomic_write(string $absolute, string $content): void
@@ -4110,8 +4153,10 @@ final class Adapter
     public ?string $dbPasswordEnv;
     /** §14.2 workspace policy: keep the capability, refuse every query. */
     public bool $queryDisabled;
-    /** §3 idempotency: sessionId:key -> the first final result. */
+    /** §3 idempotency: sessionId:key -> params hash + the first final result. */
     private array $idempotency = [];
+    private const IDEMPOTENCY_LIMIT = 1024;
+    private const IDEMPOTENCY_TTL_SECONDS = 3600;
     /** §3 cooperative cancellation: requestId -> requested flag. */
     /** §3 (wire 1.6.0): cross-request cancel markers live here (FPM has no shared memory). */
     private string $cancelDir = '';
@@ -4464,12 +4509,74 @@ final class Adapter
             $sessionId = 'default';
         }
         $cacheKey = $sessionId . ':' . $key;
+        $paramsHash = self::canonicalParamsHash($params);
         if (isset($this->idempotency[$cacheKey])) {
-            return $this->idempotency[$cacheKey];
+            $entry = $this->idempotency[$cacheKey];
+            if (time() - $entry['stored_at'] > self::IDEMPOTENCY_TTL_SECONDS) {
+                unset($this->idempotency[$cacheKey]);
+            } else {
+                // A reused key with different params is -32001, never a replay.
+                if (!hash_equals($entry['hash'], $paramsHash)) {
+                    throw new OumvError(
+                        -32001,
+                        'CONFLICT_DETECTED: idempotencyKey "' . $key . '" was already used with different params',
+                        ['reason' => 'idempotency_key_reused']
+                    );
+                }
+                return $entry['result'];
+            }
         }
         $result = $invoke();
-        $this->idempotency[$cacheKey] = $result;
+        $this->pruneIdempotency();
+        $this->idempotency[$cacheKey] = [
+            'hash' => $paramsHash,
+            'result' => $result,
+            'stored_at' => time(),
+        ];
         return $result;
+    }
+
+    /** Drops expired entries, then evicts oldest-first down to the cap. */
+    private function pruneIdempotency(): void
+    {
+        if (count($this->idempotency) <= self::IDEMPOTENCY_LIMIT) {
+            return;
+        }
+        uasort($this->idempotency, static fn(array $a, array $b): int => $a['stored_at'] <=> $b['stored_at']);
+        while (count($this->idempotency) > self::IDEMPOTENCY_LIMIT) {
+            $oldest = array_key_first($this->idempotency);
+            if ($oldest === null) {
+                break;
+            }
+            unset($this->idempotency[$oldest]);
+        }
+    }
+
+    /** SHA-256 of the canonical params, minus retry-variable envelope fields. */
+    private static function canonicalParamsHash(array $params): string
+    {
+        foreach (['sessionId', 'requestId', 'timeoutMs', 'idempotencyKey'] as $field) {
+            unset($params[$field]);
+        }
+        $json = json_encode(self::canonicalize($params), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        return hash('sha256', $json === false ? serialize($params) : $json);
+    }
+
+    /** Stable arrays: object keys sorted, so a retry with reordered fields hashes equally. */
+    private static function canonicalize(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $isList = array_is_list($value);
+        $out = [];
+        foreach ($value as $key => $item) {
+            $out[$key] = self::canonicalize($item);
+        }
+        if (!$isList) {
+            ksort($out, SORT_STRING);
+        }
+        return $out;
     }
 
     /** §3 cancel: a pending request is marked and its build is terminated. */
@@ -4700,27 +4807,12 @@ function oumv_http_authorize(array $options): array
             $provided = trim($matches[1]);
         }
     }
-    // cli-server leaves SERVER_ADDR empty, so judge every host hint we have and
-    // fail closed when none of them is a loopback name.
-    $hosts = [];
-    foreach (['SERVER_ADDR', 'SERVER_NAME'] as $key) {
-        $value = (string) ($_SERVER[$key] ?? '');
-        if ($value !== '') {
-            $hosts[] = $value;
-        }
-    }
-    $httpHost = (string) ($_SERVER['HTTP_HOST'] ?? '');
-    $loopback = $hosts !== [] || $httpHost !== '';
-    foreach ($hosts as $host) {
-        if (!oumv_is_loopback_name($host)) {
-            $loopback = false;
-        }
-    }
-    // The Host header is judged by the same rule as the cross-site guard, so an
-    // allowlisted dev name (--allowed-hosts) is not refused a second time here.
-    if ($httpHost !== '' && !oumv_host_header_allowed($httpHost, $options)) {
-        $loopback = false;
-    }
+    // A token authenticates a remote peer; without one the TCP peer itself must
+    // be loopback. HTTP_HOST and SERVER_NAME are client- or config-controlled
+    // and cannot prove locality — REMOTE_ADDR is the connection's peer. A
+    // missing peer fails closed.
+    $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+    $loopback = $remote !== '' && oumv_is_loopback_name($remote);
 
     if ($expected !== '') {
         if ($provided !== '' && hash_equals($expected, $provided)) {
@@ -4738,7 +4830,7 @@ function oumv_http_authorize(array $options): array
             'status' => 403,
             'error' => new OumvError(
                 -32007,
-                'PERMISSION_DENIED: a non-loopback bind requires --token',
+                'PERMISSION_DENIED: a non-loopback peer requires --token',
                 ['reason' => 'token_required_non_loopback']
             ),
         ];
@@ -5121,7 +5213,10 @@ function oumv_env_argv(): array
 }
 
 /**
- * P0-5: a production/staging sidecar starts only with a session token;
+ * P0-5: an unset tier is production-like (fail-closed), exactly like Go's
+ * DetectEnvironment. A sidecar starts without a token only for an explicit
+ * development tier or the launcher marker (TOKENSAFE_OUMV_AUTOMOUNT=1); an
+ * explicit production/staging value always wins over the marker, and
  * TOKENSAFE_OUMV_ENABLED=false disables every tier.
  */
 function oumv_deployment_enabled(?string $token): bool
@@ -5131,18 +5226,35 @@ function oumv_deployment_enabled(?string $token): bool
         return false;
     }
     $productionLike = false;
+    $developmentTier = false;
+    $tierSet = false;
     foreach (['APP_ENV', 'ENVIRONMENT', 'LARAVEL_ENV'] as $name) {
         $value = getenv($name);
         if (!is_string($value)) {
             continue;
         }
         foreach (explode(',', strtolower($value)) as $tier) {
-            if (in_array(trim($tier), ['production', 'prod', 'staging', 'stage'], true)) {
+            $tier = trim($tier);
+            if ($tier === '') {
+                continue;
+            }
+            $tierSet = true;
+            if (in_array($tier, ['production', 'prod', 'staging', 'stage'], true)) {
                 $productionLike = true;
+            }
+            if (in_array($tier, ['development', 'dev', 'test', 'local', 'localhost'], true)) {
+                $developmentTier = true;
             }
         }
     }
-    return !$productionLike || trim((string) $token) !== '';
+    if (!$tierSet) {
+        $marker = strtolower(trim((string) getenv('TOKENSAFE_OUMV_AUTOMOUNT')));
+        $developmentTier = in_array($marker, ['1', 'true', 'yes', 'on'], true);
+    }
+    if ($productionLike) {
+        $developmentTier = false;
+    }
+    return $developmentTier || trim((string) $token) !== '';
 }
 
 function oumv_main(array $argv): int

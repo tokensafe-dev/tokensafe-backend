@@ -301,16 +301,14 @@ func ResolveRuntimeConfig(base *RuntimeConfig) (RuntimeConfig, error) {
 		}
 	}
 
-	// In Staging or Production:
-	// Mutate can NEVER be enabled by generic Enabled=true alone.
-	// It requires explicit TOKENSAFE_OUMV_MUTATE=true.
-	if (cfg.Environment == EnvProduction || cfg.Environment == EnvStaging) && cfg.Enabled {
-		if mutateEnv, exists := os.LookupEnv("TOKENSAFE_OUMV_MUTATE"); exists {
-			parsed, _ := strconv.ParseBool(strings.TrimSpace(mutateEnv))
-			cfg.Capabilities.Mutate = parsed
-		} else if base == nil || !base.Capabilities.Mutate {
-			cfg.Capabilities.Mutate = false
-		}
+	// In Staging or Production the writing surface is fail-closed: Mutate and
+	// Verify can NEVER be enabled by generic Enabled=true, by an AutoMount
+	// DefaultDevelopmentRuntimeConfig base, or by the presence of an auth token.
+	// Only an explicit TOKENSAFE_OUMV_MUTATE=true / TOKENSAFE_OUMV_VERIFY=true
+	// (the same switch an operator sets deliberately) turns them back on.
+	if cfg.Environment == EnvProduction || cfg.Environment == EnvStaging {
+		cfg.Capabilities.Mutate = envExplicitTrue("TOKENSAFE_OUMV_MUTATE")
+		cfg.Capabilities.Verify = envExplicitTrue("TOKENSAFE_OUMV_VERIFY")
 	}
 
 	// §8.5 read-only deployment: one switch that removes the whole writing surface
@@ -431,6 +429,18 @@ func DefaultDevelopmentRuntimeConfig() *RuntimeConfig {
 	// build the config themselves must get the same policy).
 	cfg.BuildAllowlist = append(cfg.BuildAllowlist, envList("TOKENSAFE_OUMV_BUILD_ALLOWLIST")...)
 	return cfg
+}
+
+// envExplicitTrue reports whether an environment variable is set to a
+// parseable true value. Unset, empty or unparseable values are false, which is
+// the fail-closed stance the production capability gates rely on.
+func envExplicitTrue(name string) bool {
+	val, exists := os.LookupEnv(name)
+	if !exists {
+		return false
+	}
+	parsed, err := strconv.ParseBool(strings.TrimSpace(val))
+	return err == nil && parsed
 }
 
 // envList reads comma-separated environment variables into one trimmed list.
