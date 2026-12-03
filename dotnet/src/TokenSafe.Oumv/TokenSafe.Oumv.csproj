@@ -24,4 +24,9 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.13.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The WS dispatch loop is internal; its regression tests drive it directly. -->
+    <InternalsVisibleTo Include="TokenSafe.Oumv.Tests" />
+  </ItemGroup>
+
 </Project>

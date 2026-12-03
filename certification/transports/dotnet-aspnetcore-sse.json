@@ -489,7 +489,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-03T02:39:29.493Z",
+  "generatedAt": "2026-12-03T18:14:47.386Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

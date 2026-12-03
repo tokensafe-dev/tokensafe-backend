@@ -123,13 +123,27 @@ public sealed class OumvRuntime
     /* --------------------------------------------------------------- json-rpc */
 
     /// <summary>Handles a single request or a JSON-RPC batch; notifications get no reply.</summary>
-    public async Task<JsonNode?> HandleAsync(JsonNode? payload, CancellationToken cancellationToken = default)
+    /// <remarks>
+    /// <paramref name="started"/> fires once, at the latest the moment the request is
+    /// registered for §3 cancellation (or has failed before dispatch). A transport that
+    /// keeps reading while a long request runs (the WebSocket binding) waits on it
+    /// before dispatching a later <c>oumv/cancel</c>, so the cancel can never run
+    /// before the request it targets is addressable. It is idempotent.
+    /// </remarks>
+    public async Task<JsonNode?> HandleAsync(JsonNode? payload, CancellationToken cancellationToken = default, Action? started = null)
     {
+        var startFired = 0;
+        void FireStarted()
+        {
+            if (Interlocked.Exchange(ref startFired, 1) == 0) started?.Invoke();
+        }
+
         if (payload is JsonArray batch)
         {
             if (batch.Count == 0)
             {
                 // §2.2: an empty batch is an invalid request, not an empty array.
+                FireStarted();
                 return new JsonObject
                 {
                     ["jsonrpc"] = "2.0",
@@ -145,16 +159,31 @@ public sealed class OumvRuntime
             foreach (var item in batch)
             {
                 if (item is not JsonObject request) continue;
-                var response = await HandleSingleAsync(request, cancellationToken);
+                var response = await HandleSingleAsync(request, cancellationToken, FireStarted);
                 if (response is not null) responses.Add(response);
             }
+            // No dispatchable item (e.g. an empty array of non-objects): a cancel
+            // queued behind this frame must not be held forever.
+            FireStarted();
             return responses.Count == 0 ? null : responses;
         }
 
-        return payload is JsonObject single ? await HandleSingleAsync(single, cancellationToken) : null;
+        if (payload is JsonObject single)
+        {
+            try
+            {
+                return await HandleSingleAsync(single, cancellationToken, FireStarted);
+            }
+            finally
+            {
+                FireStarted();
+            }
+        }
+        FireStarted();
+        return null;
     }
 
-    private async Task<JsonObject?> HandleSingleAsync(JsonObject request, CancellationToken cancellationToken)
+    private async Task<JsonObject?> HandleSingleAsync(JsonObject request, CancellationToken cancellationToken, Action? started = null)
     {
         var id = request["id"]?.DeepClone();
         var method = OumvJson.Str(request["method"]) ?? string.Empty;
@@ -218,6 +247,9 @@ public sealed class OumvRuntime
                 _inFlight[requestId] = requestCts;
                 _lastRequestId = requestId;
                 effectiveToken = requestCts.Token;
+                // §3: the request is addressable now; a transport that queued a
+                // cancel behind this frame may dispatch it concurrently.
+                started?.Invoke();
             }
 
             JsonNode? result;
@@ -266,6 +298,12 @@ public sealed class OumvRuntime
             return isNotification
                 ? null
                 : ErrorEnvelope(id, OumvException.Internal($"INTERNAL_ERROR: {unexpected.Message}"));
+        }
+        finally
+        {
+            // An early refusal (unknown method, bad session, missing requestId)
+            // never registers, so release the transport's cancel gate here.
+            started?.Invoke();
         }
     }
 

@@ -449,16 +449,37 @@ public sealed class OumvMiddleware
     private async Task HandleWebSocketAsync(HttpContext context)
     {
         using var socket = await context.WebSockets.AcceptWebSocketAsync();
+        await RunWebSocketAsync(socket, context.RequestAborted);
+    }
+
+    /// <summary>
+    /// Serves one WebSocket connection (spec §2.4). Frames that are not cancels stay
+    /// serialised — their replies keep arrival order — but an <c>oumv/cancel</c> is
+    /// dispatched as soon as every earlier frame has started, concurrently with the
+    /// request it targets (Go/Python/Java/PHP parity, fixtures v31). A loop that
+    /// awaited the build inline could not read the cancel until the build finished
+    /// and honestly, but fatally, answered <c>cancelled=false</c>.
+    /// </summary>
+    internal async Task RunWebSocketAsync(WebSocket socket, CancellationToken cancellationToken)
+    {
         using var writer = new SemaphoreSlim(1, 1);
         string? boundSession = null;
 
         async Task SendAsync(JsonNode payload)
         {
-            await writer.WaitAsync(context.RequestAborted);
+            try
+            {
+                await writer.WaitAsync(cancellationToken);
+            }
+            catch (Exception)
+            {
+                // The connection ended (or the writer was disposed) mid-frame.
+                return;
+            }
             try
             {
                 var bytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
-                await socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, context.RequestAborted);
+                await socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, cancellationToken);
             }
             catch (Exception)
             {
@@ -475,7 +496,8 @@ public sealed class OumvMiddleware
             JsonObject data;
             try { data = JsonNode.Parse(json) as JsonObject ?? new JsonObject(); }
             catch { return; }
-            if (!string.IsNullOrEmpty(boundSession)) data["sessionId"] = boundSession;
+            var session = boundSession;
+            if (!string.IsNullOrEmpty(session)) data["sessionId"] = session;
             _ = SendAsync(new JsonObject
             {
                 ["jsonrpc"] = "2.0",
@@ -486,14 +508,20 @@ public sealed class OumvMiddleware
 
         var buffer = new byte[16 * 1024];
         var pending = new MemoryStream();
+        // §3 ordering: `earlier` is the previous frame's completion (replies stay
+        // serial), `lastStarted` is where the previous frame's request is registered —
+        // exactly the point where a cancel may overtake it.
+        var orderGate = new object();
+        Task earlier = Task.CompletedTask;
+        Task lastStarted = Task.CompletedTask;
         try
         {
-            while (socket.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
+            while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
             {
-                var received = await socket.ReceiveAsync(buffer.AsMemory(), context.RequestAborted);
+                var received = await socket.ReceiveAsync(buffer.AsMemory(), cancellationToken);
                 if (received.MessageType == WebSocketMessageType.Close)
                 {
-                    await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "closed", context.RequestAborted);
+                    await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "closed", cancellationToken);
                     break;
                 }
                 pending.Write(buffer, 0, received.Count);
@@ -513,10 +541,51 @@ public sealed class OumvMiddleware
                     continue;
                 }
 
-                var response = await _runtime.HandleAsync(payload, context.RequestAborted);
-                if (response is null) continue;
-                boundSession = ExtractSession(response, boundSession);
-                await SendAsync(response);
+                var frame = payload;
+                var isCancel = frame is JsonObject probe &&
+                    string.Equals(OumvJson.Str(probe["method"]), "oumv/cancel", StringComparison.Ordinal);
+                if (isCancel)
+                {
+                    Task wait;
+                    lock (orderGate) wait = lastStarted;
+                    // Bypass the serial queue: run as soon as every earlier frame
+                    // has registered its request, concurrently with the frame in
+                    // flight, so the build sees the abort (§3, -32008 cancelled).
+                    _ = Task.Run(async () =>
+                    {
+                        try { await wait.ConfigureAwait(false); } catch { /* earlier frame failed */ }
+                        var cancelResponse = await _runtime.HandleAsync(frame, cancellationToken);
+                        if (cancelResponse is null) return;
+                        boundSession = ExtractSession(cancelResponse, boundSession);
+                        await SendAsync(cancelResponse);
+                    });
+                    continue;
+                }
+
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                lock (orderGate)
+                {
+                    var wait = earlier;
+                    earlier = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            try { await wait.ConfigureAwait(false); } catch { /* previous frame failed */ }
+                            var response = await _runtime.HandleAsync(frame, cancellationToken,
+                                () => started.TrySetResult());
+                            if (response is null) return;
+                            boundSession = ExtractSession(response, boundSession);
+                            await SendAsync(response);
+                        }
+                        finally
+                        {
+                            // A frame that never reached dispatch must still release
+                            // a cancel waiting behind it.
+                            started.TrySetResult();
+                        }
+                    });
+                    lastStarted = started.Task;
+                }
             }
         }
         catch (WebSocketException)

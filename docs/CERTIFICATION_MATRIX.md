@@ -8,8 +8,8 @@ Do not edit by hand; re-run the certifier and the script instead.
 | bun-elysia | bun-elysia-query-disabled.json | 3 | 91/91 | 1.11.0 | 31 | auth, capability, cases, discovery, policy, session, wire | 2026-12-03T17:48:47.262Z |
 | bun-elysia | bun-elysia-readonly.json | 3 | 51/51 | 1.11.0 | 31 | auth, capability, cases, discovery, session, wire | 2026-12-03T17:48:44.819Z |
 | bun-elysia | bun-elysia.json | 3 | 91/91 | 1.11.0 | 31 | auth, capability, cases, discovery, session, wire | 2026-12-03T17:48:38.550Z |
-| dotnet-aspnetcore | dotnet-aspnetcore-readonly.json | 3 | 51/51 | 1.11.0 | 31 | auth, capability, cases, discovery, session, wire | 2026-12-03T02:39:38.401Z |
-| dotnet-aspnetcore | dotnet-aspnetcore.json | 3 | 91/91 | 1.11.0 | 31 | auth, capability, cases, discovery, session, wire | 2026-12-03T02:39:23.476Z |
+| dotnet-aspnetcore | dotnet-aspnetcore-readonly.json | 3 | 51/51 | 1.11.0 | 31 | auth, capability, cases, discovery, session, wire | 2026-12-03T18:14:53.917Z |
+| dotnet-aspnetcore | dotnet-aspnetcore.json | 3 | 91/91 | 1.11.0 | 31 | auth, capability, cases, discovery, session, wire | 2026-12-03T18:14:43.354Z |
 | go-chi | go-chi-readonly.json | 3 | 48/48 | 1.11.0 | 31 | capability, cases, discovery, session, wire | 2026-12-03T17:45:13Z |
 | go-chi | go-chi.json | 3 | 88/88 | 1.11.0 | 31 | capability, cases, discovery, session, wire | 2026-12-03T02:33:38Z |
 | go-gin | go-gin-readonly.json | 3 | 48/48 | 1.11.0 | 31 | capability, cases, discovery, session, wire | 2026-12-03T17:45:11Z |
