@@ -1,6 +1,8 @@
 """The Django adapter over WSGI: handshake, URL discovery, read-only absence."""
 
 import os
+import threading
+import time
 
 import django
 import pytest
@@ -99,3 +101,57 @@ def test_read_only_deployment_removes_the_writing_methods(tmp_path):
     assert handshake["capabilities"]["readOnly"] is True
     refused = _rpc(application, "oumv/applyEdit", {"path": "x.py", "replacement": "value = 1\n"})
     assert refused["error"]["code"] == -32601
+
+
+def test_cancel_that_arrives_before_registration_still_cancels_the_build(tmp_path):
+    """§3 over WSGI: the cancel and its build are two threads, in either order.
+
+    A threaded WSGI server can dispatch the cancel before the build it targets
+    was registered — the pre-``asyncio.run`` registration window. The cancel must
+    wait out that window and still answer `cancelled=true`, and the build must
+    answer -32008 reason="cancelled". A cancel for the finished build stays a
+    `finished` result.
+    """
+    from django.core.wsgi import get_wsgi_application
+
+    from tokensafe_python.adapters.django import mount_tokensafe
+
+    mounted = mount_tokensafe(
+        get_wsgi_application(),
+        auto_discover=False,
+        project_root=str(tmp_path),
+    )
+    mounted.runtime.build_command = "sleep 1"
+    session_id = _rpc(mounted.application, "oumv/handshake", {})["result"]["sessionId"]
+
+    built: dict = {}
+
+    def run_build() -> None:
+        # The cancel below reaches the adapter first; the build registers after it.
+        time.sleep(0.1)
+        built["reply"] = _rpc(
+            mounted.application,
+            "oumv/build",
+            {"sessionId": session_id, "requestId": "op-race"},
+        )
+
+    worker = threading.Thread(target=run_build)
+    worker.start()
+    cancel = _rpc(
+        mounted.application,
+        "oumv/cancel",
+        {"sessionId": session_id, "requestId": "op-race"},
+    )
+    worker.join(10)
+    assert not worker.is_alive()
+
+    assert cancel["result"] == {"cancelled": True, "requestId": "op-race"}
+    assert built["reply"]["error"]["code"] == -32008
+    assert built["reply"]["error"]["data"]["reason"] == "cancelled"
+
+    late = _rpc(
+        mounted.application,
+        "oumv/cancel",
+        {"sessionId": session_id, "requestId": "op-race"},
+    )
+    assert late["result"] == {"cancelled": False, "requestId": "op-race", "finished": True}
