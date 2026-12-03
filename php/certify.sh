@@ -249,6 +249,10 @@ fs.writeFileSync(dest, JSON.stringify(out, null, 2) + "\n");
     PHP_CLI_SERVER_WORKERS=2 exec "$PHP" -S "127.0.0.1:$HTTP_PORT" "$ADAPTER" --root "$TMP/app-http" --register \
       --app-url "$APP_URL" --db "sqlite:$TMP/oumv-cert-http.db" ) >"$TMP/http.log" 2>&1 &
 HTTP_PID=$!
+# The cancel case needs a concurrent server: `php -S` only forks when the build
+# has pcntl. Print the facts so a one-worker CI image is diagnosable from the log
+# instead of from a mysterious 14/15.
+echo "▸ php worker support: $( "$PHP" -r 'echo "pcntl_fork=" . (function_exists("pcntl_fork") ? "yes" : "no");' ) · PHP_CLI_SERVER_WORKERS=2"
 HTTP_READY=0
 for _ in $(seq 1 120); do
   if ! kill -0 "$HTTP_PID" 2>/dev/null; then
