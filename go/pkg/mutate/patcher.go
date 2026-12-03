@@ -40,7 +40,10 @@ type PatchResult struct {
 
 // ApplySymbolPatch surgically replaces an exact function or type symbol in a Go file.
 func (p *Patcher) ApplySymbolPatch(relPath, symbol, replacement, expectedVersion string) (*PatchResult, *protocol.OumvError) {
-	cleanPath := filepath.Clean(filepath.Join(p.workspaceDir, relPath))
+	cleanPath, oumvErr := p.resolvePath(relPath)
+	if oumvErr != nil {
+		return nil, oumvErr
+	}
 	currentBytes, err := os.ReadFile(cleanPath)
 	if err != nil {
 		return nil, protocol.NewResourceNotFoundError(relPath)
@@ -136,6 +139,34 @@ func (p *Patcher) ApplySymbolPatch(relPath, symbol, replacement, expectedVersion
 		LinesChanged: linesChanged,
 		Formatted:    string(formattedBytes),
 	}, nil
+}
+
+// resolvePath keeps every patch inside the workspace. The handler validates
+// the path too, but the patcher is a public API and must not rely on that: an
+// absolute path or a relative traversal is refused here.
+func (p *Patcher) resolvePath(relPath string) (string, *protocol.OumvError) {
+	if strings.TrimSpace(relPath) == "" {
+		return "", protocol.NewInvalidParamsError("path is required")
+	}
+	if filepath.IsAbs(relPath) {
+		return "", protocol.NewSecurityViolationError(
+			fmt.Sprintf("path traversal blocked: %q must be relative to the workspace", relPath), nil)
+	}
+	cleanPath := filepath.Clean(filepath.Join(p.workspaceDir, relPath))
+	absWorkspace, err := filepath.Abs(p.workspaceDir)
+	if err != nil {
+		return "", &protocol.OumvError{Code: protocol.ErrInternalError, Message: "failed to resolve workspace directory"}
+	}
+	absTarget, err := filepath.Abs(cleanPath)
+	if err != nil {
+		return "", &protocol.OumvError{Code: protocol.ErrInternalError, Message: "failed to resolve target path"}
+	}
+	rel, err := filepath.Rel(absWorkspace, absTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", protocol.NewSecurityViolationError(
+			fmt.Sprintf("path traversal blocked: %q escapes workspace boundary", relPath), nil)
+	}
+	return cleanPath, nil
 }
 
 // atomicWriteFile writes through a same-directory temp file + rename.

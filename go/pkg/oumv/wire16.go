@@ -327,7 +327,12 @@ func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*pro
 	started := time.Now()
 	cmd := exec.CommandContext(runCtx, fields[0], fields[1:]...)
 	cmd.Dir = r.workspaceDir
-	outBytes, runErr := cmd.CombinedOutput()
+	// §14.3: a build can flood stdout (a log-spamming test suite); capture a
+	// bounded prefix and report the truncation instead of buffering the stream.
+	output := &cappedOutput{limit: buildOutputCap}
+	cmd.Stdout = output
+	cmd.Stderr = output
+	runErr := cmd.Run()
 	durationMs := int(time.Since(started).Milliseconds())
 	// §3: a cancelled build answers -32008 instead of a verdict it never reached;
 	// CommandContext has already killed the child.
@@ -338,7 +343,7 @@ func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*pro
 			Data:    map[string]string{"reason": "cancelled"},
 		}
 	}
-	diagnostics := parseBuildDiagnostics(string(outBytes), fields[0])
+	diagnostics := parseBuildDiagnostics(output.String(), fields[0])
 	for i, diag := range diagnostics {
 		if diag.Severity == "error" && i < 20 {
 			r.appendEvent("diagnostic", diag)
@@ -362,9 +367,12 @@ func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*pro
 		Command:     command,
 		Diagnostics: diagnostics,
 		DurationMs:  durationMs,
-		Truncated:   len(diagnostics) >= 50,
+		Truncated:   output.truncated,
 	}, nil
 }
+
+// buildOutputCap bounds the build output kept in memory (and in diagnostics).
+const buildOutputCap = 4 << 20
 
 // parseBuildDiagnostics turns tool output into §2.6-shaped diagnostics.
 func parseBuildDiagnostics(output string, tool string) []protocol.BuildDiagnostic {

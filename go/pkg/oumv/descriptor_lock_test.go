@@ -26,8 +26,10 @@ func TestLockRegistrySerializesAndReleases(t *testing.T) {
 			t.Errorf("second lock: %v", err)
 			return
 		}
-		close(acquired)
+		// Release before signalling: the lock file exists only while held, so the
+		// parent's Stat below must not race this unlink on another core.
 		u()
+		close(acquired)
 	}()
 	select {
 	case <-acquired:
