@@ -66,12 +66,41 @@ class CancellationRegistry:
         self._finished: Dict[Tuple[str, str], float] = {}
 
     def begin(self, session_id: str, request_id: str) -> InFlightRequest:
-        entry = InFlightRequest(request_id=request_id, session_id=session_id)
+        """Registers a request, or returns the entry a binding already published.
+
+        A binding may register a request before the dispatcher sees it (WSGI has
+        no shared event loop, so it registers while parsing the body). Re-entering
+        must keep that entry — replacing it would drop a cancel that already
+        landed and leave the request unaddressable.
+        """
         with self._lock:
             self._prune_locked()
+            existing = self._active.get((session_id, request_id))
+            if existing is not None:
+                return existing
+            entry = InFlightRequest(request_id=request_id, session_id=session_id)
             self._active[(session_id, request_id)] = entry
             self._last_active[session_id] = request_id
         return entry
+
+    def wait_for(self, session_id: str, request_id: str, timeout: float) -> bool:
+        """Waits (bounded) until the target is known as active or finished.
+
+        A cancel and the request it targets travel on separate connections, and a
+        threaded WSGI server may dispatch them in either order. Waiting here lets
+        a cancel that arrived first still reach the request instead of answering
+        `cancelled=false` to a request the client knows is in flight.
+        """
+        key = (str(session_id or ""), str(request_id or ""))
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            with self._lock:
+                self._prune_locked()
+                if key in self._active or key in self._finished:
+                    return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.002)
 
     def end(self, entry: InFlightRequest) -> None:
         entry.done = True

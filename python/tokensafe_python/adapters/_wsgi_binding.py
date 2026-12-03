@@ -30,6 +30,26 @@ MAX_BODY_BYTES = 8 * 1024 * 1024
 
 from tokensafe_python.adapters._origin import OriginPolicy, refusal_body
 
+# §3: how long a cancel waits for the request it targets to register. WSGI has no
+# shared event loop, so the cancel and its target are dispatched on two threads
+# and may reach the registry in either order; the window is milliseconds, so this
+# only ever stops a manifest race, never a genuinely unknown requestId.
+CANCEL_REGISTRATION_WAIT_SECONDS = 0.5
+
+# §3: requests that are never tracked as cancellable, in step with the dispatcher.
+_UNTRACKED_METHODS = ("oumv/cancel", "oumv/handshake", "oumv/disconnect")
+
+
+def _payload_entries(raw: bytes) -> List[Dict[str, Any]]:
+    """Yields the request objects of a JSON-RPC body (single or batch)."""
+    try:
+        data = json.loads(raw) if raw else None
+    except (TypeError, ValueError):
+        return []
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    return [data] if isinstance(data, dict) else []
+
 
 def expected_auth_token() -> str:
     """Spec §12: a configured token is always required, never fail-open."""
@@ -189,7 +209,42 @@ class WSGIBinding:
         raw = _read_body(environ)
         if len(raw) > MAX_BODY_BYTES:
             return _json_response(start_response, "413 Request Entity Too Large", None, cors)
-        response = asyncio.run(self.runtime.rpc.handle_payload(raw))
+        # §3: WSGI has no shared event loop. A request is addressable only once it
+        # is in the registry, and the per-request ``asyncio.run`` costs milliseconds
+        # before the dispatcher would register it — a cancel arriving in that window
+        # answered `cancelled=false` for a build the client had just started.
+        # Register on this request's own thread, right after the body read.
+        tracked = []
+        entries = _payload_entries(raw)
+        for item in entries:
+            request_method = item.get("method")
+            params = item.get("params") if isinstance(item.get("params"), dict) else {}
+            request_id = str(params.get("requestId") or "").strip()
+            if not request_id or not isinstance(request_method, str) or request_method in _UNTRACKED_METHODS:
+                continue
+            tracked.append(
+                self.runtime.cancellation.begin(str(params.get("sessionId") or ""), request_id)
+            )
+        # A cancel can be dispatched before the request it targets was registered
+        # (two connections, two threads). Wait out that window rather than answer
+        # `cancelled=false` to a request the client knows is in flight.
+        for item in entries:
+            if item.get("method") != "oumv/cancel":
+                continue
+            params = item.get("params") if isinstance(item.get("params"), dict) else {}
+            request_id = str(params.get("requestId") or "").strip()
+            if request_id:
+                self.runtime.cancellation.wait_for(
+                    str(params.get("sessionId") or ""), request_id, CANCEL_REGISTRATION_WAIT_SECONDS
+                )
+        try:
+            response = asyncio.run(self.runtime.rpc.handle_payload(raw))
+        finally:
+            # A request refused before the dispatcher's own begin/end (expired
+            # session, rate limit, unknown method) must not stay addressable.
+            for entry in tracked:
+                if not entry.done:
+                    self.runtime.cancellation.end(entry)
         if response is None:
             return _json_response(start_response, "204 No Content", None, cors)
         return _json_response(start_response, "200 OK", response, cors)
