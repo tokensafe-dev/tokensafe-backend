@@ -2,9 +2,9 @@
   "adapterName": "bun-elysia-sse",
   "framework": "elysia",
   "specVersion": "1.11.0",
-  "fixtureVersion": 30,
-  "total": 90,
-  "passed": 90,
+  "fixtureVersion": 31,
+  "total": 92,
+  "passed": 92,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -269,6 +269,11 @@
       "status": "passed"
     },
     {
+      "id": "cancel-active-build-is-cancelled",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "sse-state-after-edit",
       "level": 2,
       "status": "passed"
@@ -300,6 +305,11 @@
     },
     {
       "id": "apply-edit-idempotency-key-replays",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-idempotency-key-conflicts-on-different-params",
       "level": 3,
       "status": "passed"
     },
@@ -479,7 +489,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T22:42:29.254Z",
+  "generatedAt": "2026-12-03T17:48:41.004Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

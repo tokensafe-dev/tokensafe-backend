@@ -2,7 +2,7 @@
   "adapterName": "python-django",
   "framework": "django",
   "specVersion": "1.11.0",
-  "fixtureVersion": 30,
+  "fixtureVersion": 31,
   "total": 48,
   "passed": 48,
   "failed": 0,
@@ -269,7 +269,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T21:47:41.570Z",
+  "generatedAt": "2026-12-03T17:47:13.026Z",
   "environment": {
     "transport": "http",
     "profile": "backend",
