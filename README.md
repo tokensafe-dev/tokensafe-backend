@@ -364,9 +364,9 @@ reproduced in CI) and a real headless-Chrome session through `next dev`
 
 | Run | Result | Evidence |
 | :--- | :--- | :--- |
-| Conformance | 15 adapters at Level 3, 49-55 cases each | `certification/*.json`, regenerated in CI |
+| Conformance | 18 adapters at Level 3, fixture set v31, 38 adapter + 18 transport certificates | `certification/*.json`, regenerated in CI |
 | Three-arm, order-processing sandbox | `oumv` arm **measured** (740 payload tokens, 5 round trips, oracle 12/12) vs `baseline` **simulated** (33,960 trace tokens, 6 turns, 12/12) | [THREE_ARM_REPORT.md](go/benchmark/THREE_ARM_REPORT.md) |
-| Agent benchmark (DeepSeek, real agent) | **Go, 3 arms: OUMV 9/9, −45.8% input tokens / −33.1% cost vs baseline; TokenSafe-tools arm 7/9** | [OUMV_AGENT_MATRIX.md](go/benchmark/OUMV_AGENT_MATRIX.md) |
+| Agent benchmark (DeepSeek, real agent) | **v7, 15/15 on both arms.** Go: `oumv` −79.2% input / −77.8% cost / −55.1% steps; `tokensafe` −74.4% / −76.4% / −48.3%. React: `oumv` −46.7% / −52.7% / −14.9%; `tokensafe` −34.9% / −50.4% / −12.2% | [OUMV_AGENT_MATRIX_V7.md](go/benchmark/OUMV_AGENT_MATRIX_V7.md) |
 
 The three-arm run is a methodology demonstration, not a speed-up claim: only the OUMV
 arm executes real JSON-RPC against the sandbox, the baseline numbers are fixture traces.
