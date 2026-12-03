@@ -38,6 +38,9 @@ type AppConfig struct {
 	RPCPath      string // Default: "/__oumv/rpc"
 	DB           *sql.DB
 	OUMV         *oumv.RuntimeConfig
+	// WriteTimeout bounds a response write; 0 (the default) leaves it unlimited so
+	// SSE/WebSocket streams are never severed mid-flight.
+	WriteTimeout time.Duration
 }
 
 // App is the first-class agent-native Go backend framework.
@@ -52,34 +55,52 @@ type App struct {
 	dryRunHook    func(http.Handler) http.Handler
 	runtime       *oumv.Runtime
 	runtimeConfig oumv.RuntimeConfig
+	writeTimeout  time.Duration
 	mux           *http.ServeMux
 	mu            sync.RWMutex
 }
 
 // New creates a new TokenSafe application with native OUMV capabilities.
+//
+// It panics when the OUMV configuration is invalid (a wildcard origin with an
+// auth token, a production tier without one, etc.). Use NewWithError when the
+// caller wants to handle that error instead.
 func New(configs ...AppConfig) *App {
+	var cfg AppConfig
+	if len(configs) > 0 {
+		cfg = configs[0]
+	}
+	app, err := NewWithError(cfg)
+	if err != nil {
+		panic(fmt.Sprintf("OUMV configuration error: %v", err))
+	}
+	return app
+}
+
+// NewWithError is New without the panic: it returns the OUMV configuration error
+// so a caller can fail closed (log and exit, or mount without the runtime).
+func NewWithError(config AppConfig) (*App, error) {
 	cfg := AppConfig{
 		Name:         "tokensafe-app",
 		Version:      "0.3.0",
 		WorkspaceDir: ".",
 		RPCPath:      "/__oumv/rpc",
+		WriteTimeout: config.WriteTimeout,
 	}
-	if len(configs) > 0 {
-		if configs[0].Name != "" {
-			cfg.Name = configs[0].Name
-		}
-		if configs[0].Version != "" {
-			cfg.Version = configs[0].Version
-		}
-		if configs[0].WorkspaceDir != "" {
-			cfg.WorkspaceDir = configs[0].WorkspaceDir
-		}
-		if configs[0].RPCPath != "" {
-			cfg.RPCPath = configs[0].RPCPath
-		}
-		cfg.DB = configs[0].DB
-		cfg.OUMV = configs[0].OUMV
+	if config.Name != "" {
+		cfg.Name = config.Name
 	}
+	if config.Version != "" {
+		cfg.Version = config.Version
+	}
+	if config.WorkspaceDir != "" {
+		cfg.WorkspaceDir = config.WorkspaceDir
+	}
+	if config.RPCPath != "" {
+		cfg.RPCPath = config.RPCPath
+	}
+	cfg.DB = config.DB
+	cfg.OUMV = config.OUMV
 
 	app := &App{
 		name:         cfg.Name,
@@ -87,6 +108,7 @@ func New(configs ...AppConfig) *App {
 		workspaceDir: cfg.WorkspaceDir,
 		rpcPath:      cfg.RPCPath,
 		db:           cfg.DB,
+		writeTimeout: cfg.WriteTimeout,
 		routes:       make([]RouteEntry, 0),
 		middlewares:  make([]func(http.Handler) http.Handler, 0),
 		mux:          http.NewServeMux(),
@@ -108,7 +130,7 @@ func New(configs ...AppConfig) *App {
 	}
 	rCfg, err := oumv.ResolveRuntimeConfig(baseCfg)
 	if err != nil {
-		panic(fmt.Sprintf("OUMV configuration error: %v", err))
+		return nil, err
 	}
 	app.runtimeConfig = rCfg
 
@@ -134,7 +156,7 @@ func New(configs ...AppConfig) *App {
 		app.mux.Handle(app.rpcPath, transport.NewHTTPHandler(dispatcher, httpOpts))
 	}
 
-	return app
+	return app, nil
 }
 
 // Runtime returns the internal OUMV runtime adapter.
@@ -287,28 +309,44 @@ func (a *App) Simulate(method, path string, body interface{}, headers ...map[str
 
 // ServeHTTP satisfies http.Handler interface.
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var handler http.Handler = a.mux
+	// Snapshot the dispatch chain under RLock: Use/WithDryRunHook may register
+	// concurrently with in-flight requests (and the in-memory Simulate path).
+	a.mu.RLock()
+	mux := a.mux
+	dryRunHook := a.dryRunHook
+	middlewares := make([]func(http.Handler) http.Handler, len(a.middlewares))
+	copy(middlewares, a.middlewares)
+	a.mu.RUnlock()
+
+	var handler http.Handler = mux
 
 	// If dry-run requested, apply dry-run hook if configured
-	if r.Header.Get("X-TokenSafe-Dry-Run") == "true" && a.dryRunHook != nil {
-		handler = a.dryRunHook(handler)
+	if r.Header.Get("X-TokenSafe-Dry-Run") == "true" && dryRunHook != nil {
+		handler = dryRunHook(handler)
 	}
 
 	// Apply global middlewares in reverse order
-	for i := len(a.middlewares) - 1; i >= 0; i-- {
-		handler = a.middlewares[i](handler)
+	for i := len(middlewares) - 1; i >= 0; i-- {
+		handler = middlewares[i](handler)
 	}
 	handler.ServeHTTP(w, r)
 }
 
-// Run starts the HTTP server listening on the specified address.
-func (a *App) Run(addr string) error {
-	server := &http.Server{
+// newHTTPServer builds the production HTTP server. WriteTimeout defaults to 0
+// (unlimited) so SSE/WebSocket streams survive; set AppConfig.WriteTimeout to
+// bound ordinary responses. ReadTimeout stays at 15s.
+func (a *App) newHTTPServer(addr string) *http.Server {
+	return &http.Server{
 		Addr:         addr,
 		Handler:      a,
 		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
+		WriteTimeout: a.writeTimeout,
 	}
+}
+
+// Run starts the HTTP server listening on the specified address.
+func (a *App) Run(addr string) error {
+	server := a.newHTTPServer(addr)
 
 	if a.runtimeConfig.Enabled && a.runtimeConfig.Transport.Enabled {
 		fmt.Printf("🚀 TokenSafe backend application listening on %s\n", addr)

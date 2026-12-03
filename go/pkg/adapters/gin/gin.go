@@ -4,10 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
-	"reflect"
-	stdruntime "runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -47,31 +44,9 @@ func Mount(r *gin.Engine, rt *oumv.Runtime, opts ...Options) {
 	// available, register its source location too, so observe L3 also accepts the
 	// endpoint target (e.g. "POST /api/products"). Mount may run before the routes
 	// are registered (the injector anchors it at router construction so the trace
-	// middleware reaches every handler), so the capture is repeated on the first
-	// request that sees a larger route table.
-	var routeMu sync.Mutex
-	knownRoutes := -1
-	captureRoutes := func() {
-		routes := r.Routes()
-		if len(routes) == knownRoutes {
-			return
-		}
-		knownRoutes = len(routes)
-		for _, route := range routes {
-			if route.Path == rpcPath {
-				continue
-			}
-			if route.HandlerFunc != nil {
-				pc := reflect.ValueOf(route.HandlerFunc).Pointer()
-				if fn := stdruntime.FuncForPC(pc); fn != nil {
-					file, line := fn.FileLine(pc)
-					rt.RegisterRouteSource(route.Method, route.Path, route.Handler, file, line)
-					continue
-				}
-			}
-			rt.RegisterRoute(route.Method, route.Path, route.Handler)
-		}
-	}
+	// middleware reaches every handler), so the capture is repeated on every request.
+	capturer := newRouteCapturer(rt, rpcPath)
+	captureRoutes := func() { capturer.capture(r.Routes()) }
 	captureRoutes()
 
 	// 2. Trace middleware: records every request execution (L4 evidence for
@@ -79,9 +54,7 @@ func Mount(r *gin.Engine, rt *oumv.Runtime, opts ...Options) {
 	// so the injector mounts the runtime at router construction; a late manual
 	// mount still gets traces only for routes registered afterwards.
 	r.Use(func(c *gin.Context) {
-		routeMu.Lock()
 		captureRoutes()
-		routeMu.Unlock()
 		start := time.Now()
 		c.Next()
 		route := c.FullPath()

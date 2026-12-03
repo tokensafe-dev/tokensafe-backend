@@ -1,10 +1,16 @@
 package oumv
 
 import (
+	"context"
+	"errors"
 	"net"
 	"net/http"
+	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // Serve announces the runtime in the §9.2 discovery registry using the listener's
@@ -28,7 +34,40 @@ func Serve(rt *Runtime, ln net.Listener, handler http.Handler) error {
 		return err
 	}
 	defer func() { _ = rt.DeleteDescriptor() }()
-	return (&http.Server{Handler: handler}).Serve(ln)
+	srv := &http.Server{Handler: handler}
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+	return serveWithShutdown(srv, ln, sigCh)
+}
+
+// shutdownGrace is how long a signaled server waits for in-flight requests
+// before closing their connections.
+const shutdownGrace = 10 * time.Second
+
+// serveWithShutdown serves srv on ln and drains it gracefully when sigCh fires.
+// A signal returns nil (not ErrServerClosed) so Serve's deferred descriptor
+// deletion is the last thing that runs.
+func serveWithShutdown(srv *http.Server, ln net.Listener, sigCh <-chan os.Signal) error {
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+
+	select {
+	case err := <-serveErr:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-sigCh:
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			return err
+		}
+		// Drain the Serve goroutine; Shutdown made it return ErrServerClosed.
+		<-serveErr
+		return nil
+	}
 }
 
 // ListenAndServe binds addr, then behaves like Serve.

@@ -104,10 +104,18 @@ func (r *Runtime) WriteDescriptor(publicURL string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
+	unlock, err := lockRegistry(path)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	registry, err := readRegistry(path)
 	if err != nil {
 		return "", err
 	}
+	// Startup recovery: a backend entry whose process died without its deferred
+	// delete (SIGKILL) must not survive and advertise a dead session token.
+	dropStaleBackend(registry)
 	levels := []string{"L0", "L1", "L2", "L3", "L4"}
 	descriptor := Descriptor{
 		Type:         "backend",
@@ -134,6 +142,11 @@ func (r *Runtime) WriteDescriptor(publicURL string) (string, error) {
 // file once no profile is left in it.
 func (r *Runtime) DeleteDescriptor() error {
 	path := DescriptorPath(r.workspaceDir)
+	unlock, err := lockRegistry(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	registry, err := readRegistry(path)
 	if err != nil {
 		return err
@@ -180,9 +193,37 @@ func writeRegistry(path string, registry map[string]json.RawMessage) error {
 		return err
 	}
 	raw = append(raw, '\n')
-	temp := path + ".tmp"
-	if err := os.WriteFile(temp, raw, 0o600); err != nil {
+	// Unique same-directory temp + rename: concurrent writers never share a temp
+	// path and a reader never observes a half-written registry.
+	temp, err := os.CreateTemp(filepath.Dir(path), ".tokensafe-runtimes-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(temp, path)
+	tempName := temp.Name()
+	keep := true
+	defer func() {
+		if keep {
+			_ = os.Remove(tempName)
+		}
+	}()
+	if _, err := temp.Write(raw); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tempName, path); err != nil {
+		return err
+	}
+	keep = false
+	return nil
 }
