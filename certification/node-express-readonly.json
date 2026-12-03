@@ -259,7 +259,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-03T02:36:21.080Z",
+  "generatedAt": "2026-12-03T17:44:33.450Z",
   "environment": {
     "transport": "http",
     "node": "v22.16.0"

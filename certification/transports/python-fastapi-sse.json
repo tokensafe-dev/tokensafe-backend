@@ -2,9 +2,9 @@
   "adapterName": "python-fastapi-sse",
   "framework": "fastapi",
   "specVersion": "1.11.0",
-  "fixtureVersion": 30,
-  "total": 93,
-  "passed": 93,
+  "fixtureVersion": 31,
+  "total": 95,
+  "passed": 95,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -269,6 +269,11 @@
       "status": "passed"
     },
     {
+      "id": "cancel-active-build-is-cancelled",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "sse-state-after-edit",
       "level": 2,
       "status": "passed"
@@ -300,6 +305,11 @@
     },
     {
       "id": "apply-edit-idempotency-key-replays",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "apply-edit-idempotency-key-conflicts-on-different-params",
       "level": 3,
       "status": "passed"
     },
@@ -494,7 +504,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T21:47:59.178Z",
+  "generatedAt": "2026-12-03T17:49:25.620Z",
   "environment": {
     "transport": "sse",
     "profile": "backend",

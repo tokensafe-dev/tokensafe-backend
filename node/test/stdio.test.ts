@@ -93,4 +93,65 @@ describe('stdio transport (§2.5)', () => {
       await runtime.dispose();
     }
   });
+
+  it('cancels an in-flight build instead of queueing the cancel behind it', async () => {
+    workspace = createWorkspace();
+    const runtime = new OumvRuntime({ workspaceDir: workspace.dir, buildCommand: 'sleep 5' });
+    runtime.setTransports(['stdio']);
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const lines: any[] = [];
+    output.on('data', (chunk) => {
+      for (const line of String(chunk).split('\n').filter(Boolean)) lines.push(JSON.parse(line));
+    });
+    const attachment = attachStdio(runtime, { input, output });
+
+    try {
+      input.write(JSON.stringify({ jsonrpc: '2.0', id: 'session', method: 'oumv/handshake', params: {} }) + '\n');
+      await waitFor(() => lines.length === 1);
+      const sessionId = lines[0].result.sessionId;
+
+      // Both lines land in one chunk. A serial stdio queue would hold the
+      // cancel until the build finished and answer cancelled=false for a
+      // request that is still building.
+      input.write(
+        [
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 'build-1',
+            method: 'oumv/build',
+            params: { sessionId, requestId: 'op-1' },
+          }),
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 'cancel-1',
+            method: 'oumv/cancel',
+            params: { sessionId, requestId: 'op-1' },
+          }),
+          '',
+        ].join('\n')
+      );
+      await waitFor(() => lines.length === 3);
+      const byId = new Map(lines.map((frame) => [frame.id, frame]));
+      expect(byId.get('cancel-1').result).toEqual({ cancelled: true, requestId: 'op-1' });
+      expect(byId.get('build-1').error?.code).toBe(-32008);
+      expect(byId.get('build-1').error?.data?.reason).toBe('cancelled');
+
+      // A cancel for an already-finished request still answers honestly.
+      input.write(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'cancel-2',
+          method: 'oumv/cancel',
+          params: { sessionId, requestId: 'op-1' },
+        }) + '\n'
+      );
+      await waitFor(() => lines.some((frame) => frame.id === 'cancel-2'));
+      const late = lines.find((frame) => frame.id === 'cancel-2');
+      expect(late.result).toEqual({ cancelled: false, requestId: 'op-1', finished: true });
+    } finally {
+      attachment.close();
+      await runtime.dispose();
+    }
+  });
 });

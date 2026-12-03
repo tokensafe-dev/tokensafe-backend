@@ -3,8 +3,8 @@
   "framework": "fastify",
   "specVersion": "1.11.0",
   "fixtureVersion": 31,
-  "total": 86,
-  "passed": 86,
+  "total": 88,
+  "passed": 88,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -264,6 +264,16 @@
       "status": "passed"
     },
     {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "cancel-active-build-is-cancelled",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "verify-sandbox-rolls-back",
       "level": 2,
       "status": "passed"
@@ -459,7 +469,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-03T02:36:21.066Z",
+  "generatedAt": "2026-12-03T17:44:34.409Z",
   "environment": {
     "transport": "http",
     "node": "v22.16.0"

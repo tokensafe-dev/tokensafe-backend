@@ -2,7 +2,7 @@
   "adapterName": "go-chi",
   "framework": "chi",
   "specVersion": "1.11.0",
-  "fixtureVersion": 30,
+  "fixtureVersion": 31,
   "total": 48,
   "passed": 48,
   "failed": 0,
@@ -268,5 +268,5 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T21:43:14Z"
+  "generatedAt": "2026-12-03T17:45:13Z"
 }

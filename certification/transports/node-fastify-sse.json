@@ -3,8 +3,8 @@
   "framework": "fastify",
   "specVersion": "1.11.0",
   "fixtureVersion": 31,
-  "total": 88,
-  "passed": 88,
+  "total": 90,
+  "passed": 90,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -264,6 +264,16 @@
       "status": "passed"
     },
     {
+      "id": "timeout-answers-runtime-unavailable",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "cancel-active-build-is-cancelled",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "sse-state-after-edit",
       "level": 2,
       "status": "passed"
@@ -469,7 +479,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-03T02:36:24.444Z",
+  "generatedAt": "2026-12-03T17:44:39.641Z",
   "environment": {
     "transport": "sse",
     "auth": "required",
