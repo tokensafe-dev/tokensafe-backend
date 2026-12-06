@@ -122,12 +122,13 @@ type BuildDiagnostic struct {
 
 // BuildResult is the structured verdict; "skipped" MUST carry SkipReason.
 type BuildResult struct {
-	Status      string            `json:"status"`
-	Command     string            `json:"command"`
-	Diagnostics []BuildDiagnostic `json:"diagnostics"`
-	DurationMs  int               `json:"durationMs,omitempty"`
-	Truncated   bool              `json:"truncated,omitempty"`
-	SkipReason  string            `json:"skipReason,omitempty"`
+	Status        string            `json:"status"`
+	Command       string            `json:"command"`
+	CommandSource string            `json:"commandSource,omitempty"`
+	Diagnostics   []BuildDiagnostic `json:"diagnostics"`
+	DurationMs    int               `json:"durationMs,omitempty"`
+	Truncated     bool              `json:"truncated,omitempty"`
+	SkipReason    string            `json:"skipReason,omitempty"`
 }
 
 // VersionOf hashes bytes into the OCC token shape.

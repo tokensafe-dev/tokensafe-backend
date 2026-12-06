@@ -1714,18 +1714,98 @@ public sealed class OumvRuntime
         return entries;
     }
 
+    /// <summary>
+    /// The command THIS project declared, or null. Policy <c>commands.build</c>
+    /// wins; otherwise a Makefile <c>build</c> target or a .NET solution/project
+    /// is the project's own entry point. Nothing declared means an honest skip;
+    /// the runtime never substitutes a tool it prefers.
+    /// </summary>
+    private (string Command, string Source)? ProjectBuildCommand()
+    {
+        try
+        {
+            var raw = File.ReadAllText(Path.Combine(_editor.Root, ".tokensafe", "oumv.json"));
+            if (JsonNode.Parse(raw) is JsonObject policy)
+            {
+                var declared = policy["commands"]?["build"] ?? policy["build"]?["command"];
+                if (declared is JsonArray array)
+                {
+                    var argv = array.Select(node => OumvJson.Str(node) ?? string.Empty)
+                        .Where(part => part.Trim().Length > 0)
+                        .Select(QuoteArg)
+                        .ToList();
+                    if (argv.Count > 0) return (string.Join(" ", argv), "policy");
+                }
+                else if (OumvJson.Str(declared) is { } text && text.Trim().Length > 0)
+                {
+                    return (text.Trim(), "policy");
+                }
+            }
+        }
+        catch
+        {
+            // No policy file: fall through to the project's own manifest.
+        }
+        try
+        {
+            var makefile = Path.Combine(_editor.Root, "Makefile");
+            if (File.Exists(makefile))
+            {
+                foreach (var line in File.ReadLines(makefile))
+                {
+                    if (line.StartsWith('\t') || line.StartsWith('#')) continue;
+                    var colon = line.IndexOf(':');
+                    if (colon > 0 && line[..colon].Trim() == "build") return ("make build", "project");
+                }
+            }
+            if (Directory.EnumerateFiles(_editor.Root, "*.sln").Any()
+                || Directory.EnumerateFiles(_editor.Root, "*.csproj").Any())
+            {
+                return ("dotnet build", "project");
+            }
+        }
+        catch
+        {
+            // Unreadable manifest: nothing declared.
+        }
+        return null;
+    }
+
+    private static string QuoteArg(string arg) =>
+        arg.Length > 0 && arg.All(ch => char.IsLetterOrDigit(ch) || "_-.:/\\@%+=,".Contains(ch))
+            ? arg
+            : "'" + arg.Replace("'", "'\\''") + "'";
+
     private async Task<JsonNode> BuildAsync(JsonObject parameters, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var requested = OumvJson.Str(parameters["command"])?.Trim();
-        var command = string.IsNullOrEmpty(requested) ? _options.BuildCommand : requested;
-        var timeoutMs = Math.Clamp(OumvJson.Int(parameters["timeoutMs"]) ?? 120_000, 1_000, 600_000);
-        if (string.IsNullOrEmpty(command))
+        string? command;
+        string source;
+        if (!string.IsNullOrEmpty(requested))
         {
-            return OumvJson.Obj(
-                ("status", "skipped"), ("command", "none"), ("diagnostics", new JsonArray()),
-                ("skipReason", "no build command configured: set OumvOptions.BuildCommand or pass params.command"));
+            command = requested;
+            source = "client";
         }
+        else if (!string.IsNullOrEmpty(_options.BuildCommand))
+        {
+            command = _options.BuildCommand;
+            source = "option";
+        }
+        else
+        {
+            var declared = ProjectBuildCommand();
+            if (declared is null)
+            {
+                return OumvJson.Obj(
+                    ("status", "skipped"), ("command", "none"), ("commandSource", "none"),
+                    ("diagnostics", new JsonArray()),
+                    ("skipReason", "no build command is declared in this project; set commands.build in .tokensafe/oumv.json or pass params.command"));
+            }
+            command = declared.Value.Command;
+            source = declared.Value.Source;
+        }
+        var timeoutMs = Math.Clamp(OumvJson.Int(parameters["timeoutMs"]) ?? 120_000, 1_000, 600_000);
         // §14.3: a client-supplied command is executable code. The host's own default
         // runs as configured; a client-named command must be allowlisted.
         if (!string.IsNullOrEmpty(requested) && !BuildAllowlistEntries().Contains(requested))
@@ -1803,6 +1883,7 @@ public sealed class OumvRuntime
         return OumvJson.Obj(
             ("status", timedOut ? "timeout" : exitCode == 0 ? "passed" : "failed"),
             ("command", command),
+            ("commandSource", source),
             ("exitCode", exitCode),
             ("diagnostics", diagnostics),
             ("durationMs", Math.Round(stopwatch.Elapsed.TotalMilliseconds, 3)),

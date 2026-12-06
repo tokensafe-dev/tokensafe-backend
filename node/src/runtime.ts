@@ -17,7 +17,7 @@ import {
   unsupported,
 } from './errors.js';
 import { resolveWorkspacePath, splitSourceTarget } from './paths.js';
-import { buildCommandAllowed } from './env.js';
+import { buildCommandAllowed, projectBuildCommand } from './env.js';
 import { SessionRegistry, credentialFingerprint } from './sessions.js';
 import { CancellationRegistry, requestCancelled } from './cancellation.js';
 import type { BrowserBridge, BrowserSnapshot } from './browser/types.js';
@@ -1225,15 +1225,26 @@ export class OumvRuntime {
   async build(params: Record<string, any> = {}): Promise<Record<string, unknown>> {
     const { execFile } = await import('node:child_process');
     const requested = String(params.command ?? '').trim();
-    const command = requested || String(this.buildCommand ?? '').trim();
-    if (!command) {
+    // §14.3: a client-supplied command is executable code; the adapter's own
+    // default is host-owned. Without either, run what the project declared
+    // (policy commands.build, then package.json scripts.build); never a tool
+    // we picked ourselves.
+    const selected = requested
+      ? { command: requested, source: 'client' as const }
+      : String(this.buildCommand ?? '').trim()
+        ? { command: String(this.buildCommand).trim(), source: 'option' as const }
+        : projectBuildCommand(this.workspaceDir);
+    if (!selected) {
       return {
         status: 'skipped',
         command: 'none',
         diagnostics: [],
-        skipReason: 'no build command is configured for this runtime (set buildCommand or pass command)',
+        skipReason:
+          'no build command is declared in this project; set commands.build in .tokensafe/oumv.json or pass command',
+        commandSource: 'none',
       };
     }
+    const command = selected.command;
     // §14.3: a client-supplied command is executable code. The host's own default
     // runs as configured; anything the client names must be on the allowlist.
     if (requested && !buildCommandAllowed(requested, this.workspaceDir, this.buildAllowlist)) {
@@ -1285,6 +1296,7 @@ export class OumvRuntime {
     return {
       status: failed ? 'failed' : 'passed',
       command,
+      commandSource: selected.source,
       diagnostics,
       durationMs: Date.now() - started,
       truncated: diagnostics.length >= 50,

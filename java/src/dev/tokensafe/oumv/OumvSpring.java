@@ -4087,22 +4087,24 @@ public final class OumvSpring {
                                 + "(set TOKENSAFE_OUMV_BUILD_ALLOWLIST or .tokensafe/oumv.json build.allowlist)");
             }
             String command = requested;
-            String target = str(params, "target", "").trim();
+            String source = requested.isEmpty() ? "" : "client";
             if (command.isEmpty()) {
-                Path file;
-                try {
-                    file = resolveVerifyFile(target);
-                } catch (RpcException err) {
+                // No client command: run what the project declared (policy, then
+                // the Maven/Gradle wrapper). The per-file verify template answers
+                // "does this file compile", not "does the project build", so it
+                // is never the build default.
+                String[] declared = projectBuildCommand();
+                if (declared == null) {
                     return map(
                             "status", "skipped",
-                            "command", opts.verifyCmd,
-                            "diagnostics", list(map(
-                                    "severity", "info",
-                                    "source", "build",
-                                    "message", "no build target: " + err.getMessage())),
+                            "command", "none",
+                            "commandSource", "none",
+                            "diagnostics", list(),
+                            "skipReason", "no build command is declared in this project; set commands.build in .tokensafe/oumv.json or pass command",
                             "durationMs", 0.0);
                 }
-                command = opts.verifyCmd.replace("{file}", shellQuote(file.toString()));
+                command = declared[0];
+                source = declared[1];
             }
             long started = System.nanoTime();
             VerifyRun run = runCommand(command, intParam(params, "timeoutMs", 0), tokenFor(params));
@@ -4117,8 +4119,71 @@ public final class OumvSpring {
             return map(
                     "status", run.passed ? "passed" : "failed",
                     "command", command,
+                    "commandSource", source,
                     "diagnostics", diagnostics,
                     "durationMs", (System.nanoTime() - started) / 1_000_000.0);
+        }
+
+        /** The command THIS project declared as [command, source], or null. */
+        String[] projectBuildCommand() {
+            try {
+                Path policyPath = ws.root.resolve(".tokensafe").resolve("oumv.json");
+                Object parsed = Json.parse(Files.readString(policyPath));
+                if (parsed instanceof Map<?, ?> policy) {
+                    Object commands = policy.get("commands");
+                    Object declared = commands instanceof Map<?, ?> cm ? cm.get("build") : null;
+                    if (declared == null && policy.get("build") instanceof Map<?, ?> buildTable) {
+                        declared = buildTable.get("command");
+                    }
+                    if (declared instanceof List<?> list) {
+                        StringBuilder argv = new StringBuilder();
+                        for (Object part : list) {
+                            String value = String.valueOf(part).trim();
+                            if (value.isEmpty()) continue;
+                            if (argv.length() > 0) argv.append(' ');
+                            argv.append(shellQuote(value));
+                        }
+                        if (argv.length() > 0) return new String[]{argv.toString(), "policy"};
+                    } else if (declared instanceof String text && !text.trim().isEmpty()) {
+                        return new String[]{text.trim(), "policy"};
+                    }
+                }
+            } catch (Exception ignored) {
+                // No policy file: fall through to the project's own build wrapper.
+            }
+            Path mvnw = ws.root.resolve("mvnw");
+            if (Files.exists(ws.root.resolve("pom.xml"))) {
+                if (Files.isExecutable(mvnw)) return new String[]{mvnw + " -q package", "project"};
+                if (onPath("mvn")) return new String[]{"mvn -q package", "project"};
+                return null;
+            }
+            for (String name : new String[]{"build.gradle", "build.gradle.kts"}) {
+                if (!Files.exists(ws.root.resolve(name))) continue;
+                Path gradlew = ws.root.resolve("gradlew");
+                if (Files.isExecutable(gradlew)) return new String[]{gradlew + " build", "project"};
+                if (onPath("gradle")) return new String[]{"gradle build", "project"};
+                return null;
+            }
+            Path makefile = ws.root.resolve("Makefile");
+            try {
+                for (String line : Files.readAllLines(makefile)) {
+                    if (line.startsWith("\t") || line.startsWith("#") || !line.contains(":")) continue;
+                    if (line.substring(0, line.indexOf(':')).trim().equals("build")) {
+                        return new String[]{"make build", "project"};
+                    }
+                }
+            } catch (Exception ignored) {
+                // No Makefile.
+            }
+            return null;
+        }
+
+        boolean onPath(String executable) {
+            String path = System.getenv().getOrDefault("PATH", "");
+            for (String dir : path.split(java.io.File.pathSeparator)) {
+                if (!dir.isEmpty() && Files.isExecutable(Path.of(dir, executable))) return true;
+            }
+            return false;
         }
 
         CancelToken tokenFor(Map<String, Object> params) {

@@ -11,6 +11,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import shlex
 from pathlib import Path
 from typing import Iterable, List, Mapping, Optional, Sequence
 
@@ -135,3 +136,41 @@ def build_command_allowed(
     env: Optional[Mapping[str, str]] = None,
 ) -> bool:
     return str(command or "").strip() in build_allowlist(workspace_dir, configured, env)
+
+
+def project_build_command(workspace_dir: str) -> Optional[str]:
+    """The command THIS project declared, or None — never a tool we prefer.
+
+    Policy `commands.build` (string or argv) wins; otherwise a ``Makefile``
+    ``build`` target is the project's own entry point. Python has no standard
+    build-script declaration, so anything else is an honest skip.
+    """
+    try:
+        raw = (Path(workspace_dir) / ".tokensafe" / "oumv.json").read_text(encoding="utf-8")
+        policy = json.loads(raw)
+    except (OSError, ValueError):
+        policy = {}
+    if isinstance(policy, dict):
+        commands = policy.get("commands")
+        declared = commands.get("build") if isinstance(commands, dict) else None
+        if declared is None:
+            build = policy.get("build")
+            declared = build.get("command") if isinstance(build, dict) else None
+        if isinstance(declared, list):
+            parts = [str(item).strip() for item in declared if str(item).strip()]
+            if parts:
+                return " ".join(shlex.quote(part) for part in parts)
+        if isinstance(declared, str) and declared.strip():
+            return declared.strip()
+    makefile = Path(workspace_dir) / "Makefile"
+    try:
+        text = makefile.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith(("\t", "#")) or ":" not in line:
+            continue
+        name = line.split(":", 1)[0].strip()
+        if name == "build" and "=" not in name:
+            return "make build"
+    return None

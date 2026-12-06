@@ -86,3 +86,65 @@ export function buildCommandAllowed(
 ): boolean {
   return buildAllowlist(workspaceDir, configured, env).includes(String(command ?? '').trim());
 }
+
+export interface ProjectBuildCommand {
+  command: string;
+  source: 'policy' | 'project';
+}
+
+function packageManager(workspaceDir: string): string {
+  for (const [marker, manager] of [
+    ['bun.lock', 'bun'],
+    ['bun.lockb', 'bun'],
+    ['pnpm-lock.yaml', 'pnpm'],
+    ['yarn.lock', 'yarn'],
+  ] as const) {
+    if (fs.existsSync(path.join(workspaceDir, marker))) return manager;
+  }
+  return 'npm';
+}
+
+function shellJoin(argv: string[]): string {
+  return argv
+    .map((arg) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`))
+    .join(' ');
+}
+
+/**
+ * §14.3 default when the caller passes no command: what THIS project declared.
+ *
+ * Policy `commands.build` wins; otherwise `package.json` `scripts.build` is run
+ * through the lockfile's package manager, so `tsc && node build.js` keeps its
+ * steps. Nothing declared means `null` and an honest skip — the adapter never
+ * substitutes a tool TokenSafe prefers.
+ */
+export function projectBuildCommand(workspaceDir: string): ProjectBuildCommand | null {
+  try {
+    const raw = fs.readFileSync(path.join(workspaceDir, '.tokensafe', 'oumv.json'), 'utf-8');
+    const policy = JSON.parse(raw) as {
+      commands?: { build?: unknown };
+      build?: { command?: unknown };
+    };
+    const declared = policy?.commands?.build ?? policy?.build?.command;
+    if (Array.isArray(declared)) {
+      const argv = declared.map(String).filter((item) => item.trim());
+      if (argv.length) return { command: shellJoin(argv), source: 'policy' };
+    }
+    if (typeof declared === 'string' && declared.trim()) {
+      return { command: declared.trim(), source: 'policy' };
+    }
+  } catch {
+    // No policy file: fall through to package.json.
+  }
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(workspaceDir, 'package.json'), 'utf-8')) as {
+      scripts?: Record<string, unknown>;
+    };
+    if (typeof pkg?.scripts?.build === 'string' && String(pkg.scripts.build).trim()) {
+      return { command: shellJoin([packageManager(workspaceDir), 'run', 'build']), source: 'project' };
+    }
+  } catch {
+    // No package.json: nothing declared.
+  }
+  return null;
+}
