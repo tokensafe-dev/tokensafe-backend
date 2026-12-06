@@ -3737,6 +3737,53 @@ function oumv_build_command_allowed(Workspace $workspace, string $command): bool
     return in_array(trim($command), $allowed, true);
 }
 
+function oumv_project_build_command(Workspace $workspace): ?array
+{
+    /** @return array{command:string,source:string}|null */
+    $policyPath = $workspace->root . '/.tokensafe/oumv.json';
+    if (is_file($policyPath)) {
+        $policy = json_decode((string) @file_get_contents($policyPath), true);
+        if (is_array($policy)) {
+            $declared = $policy['commands']['build'] ?? ($policy['build']['command'] ?? null);
+            if (is_array($declared)) {
+                $argv = [];
+                foreach ($declared as $part) {
+                    $part = trim((string) $part);
+                    if ($part !== '') {
+                        $argv[] = escapeshellarg($part);
+                    }
+                }
+                if ($argv) {
+                    return ['command' => implode(' ', $argv), 'source' => 'policy'];
+                }
+            }
+            if (is_string($declared) && trim($declared) !== '') {
+                return ['command' => trim($declared), 'source' => 'policy'];
+            }
+        }
+    }
+    $composerPath = $workspace->root . '/composer.json';
+    if (is_file($composerPath)) {
+        $composer = json_decode((string) @file_get_contents($composerPath), true);
+        if (is_array($composer) && is_array($composer['scripts'] ?? null) && isset($composer['scripts']['build'])) {
+            return ['command' => 'composer run-script build', 'source' => 'project'];
+        }
+    }
+    $makePath = $workspace->root . '/Makefile';
+    if (is_file($makePath)) {
+        foreach (explode("\n", (string) @file_get_contents($makePath)) as $line) {
+            if (str_starts_with($line, "\t") || str_starts_with($line, '#')) {
+                continue;
+            }
+            $colon = strpos($line, ':');
+            if ($colon !== false && trim(substr($line, 0, $colon)) === 'build') {
+                return ['command' => 'make build', 'source' => 'project'];
+            }
+        }
+    }
+    return null;
+}
+
 function oumv_build(Workspace $workspace, array $params, string $template): array
 {
     $requested = trim(oumv_str($params, 'command'));
@@ -3749,23 +3796,24 @@ function oumv_build(Workspace $workspace, array $params, string $template): arra
         );
     }
     $command = $requested;
+    $source = $requested !== '' ? 'client' : '';
     if ($command === '') {
-        $target = trim(oumv_str($params, 'target'));
-        try {
-            $file = oumv_verify_target_file($workspace, $target);
-        } catch (OumvError $error) {
+        // No client command: run what the project declared (policy, composer
+        // script, Makefile target). Never the per-file verify template — that
+        // answers "does this file parse", not "does the project build".
+        $declared = oumv_project_build_command($workspace);
+        if ($declared === null) {
             return [
                 'status' => 'skipped',
-                'command' => $template,
-                'diagnostics' => [[
-                    'severity' => 'info',
-                    'source' => 'build',
-                    'message' => 'no build target: ' . $error->getMessage(),
-                ]],
+                'command' => 'none',
+                'commandSource' => 'none',
+                'diagnostics' => [],
+                'skipReason' => 'no build command is declared in this project; set commands.build in .tokensafe/oumv.json or pass command',
                 'durationMs' => 0.0,
             ];
         }
-        $command = oumv_verify_command($template, $file, $workspace, $target);
+        $command = $declared['command'];
+        $source = $declared['source'];
     }
     $sessionId = oumv_str($params, 'sessionId');
     $requestId = trim(oumv_str($params, 'requestId'));
@@ -3816,6 +3864,7 @@ function oumv_build(Workspace $workspace, array $params, string $template): arra
     return [
         'status' => ($run['exitCode'] ?? -1) === 0 ? 'passed' : 'failed',
         'command' => $command,
+        'commandSource' => $source,
         'diagnostics' => $diagnostics,
         'durationMs' => (float) ($run['durationMs'] ?? 0.0),
     ];

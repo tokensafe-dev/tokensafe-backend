@@ -1125,6 +1125,19 @@
       ]
     },
     {
+      "id": "build-declares-command-provenance",
+      "level": 3,
+      "requiresCapability": "verify.build",
+      "method": "oumv/build",
+      "params": {},
+      "expectResultFields": [
+        "status",
+        "command",
+        "commandSource",
+        "diagnostics"
+      ]
+    },
+    {
       "id": "read-only-handshake-declares",
       "level": 1,
       "method": "oumv/handshake",
@@ -1845,7 +1858,7 @@
       ]
     }
   ],
-  "fixtureVersion": 31,
+  "fixtureVersion": 32,
   "policyCases": [
     {
       "id": "policy-query-disabled-is-refused",

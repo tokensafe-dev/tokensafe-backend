@@ -69,3 +69,41 @@ func TestBuildRefusesCommandOutsideAllowlist(t *testing.T) {
 		t.Fatalf("configured default status = %q, want failed", result.Status)
 	}
 }
+
+// TestBuildUsesProjectDeclaredCommand pins the §14.3 default: no client command
+// and no host option means the command the project declared, never a tool the
+// runtime prefers. An empty workspace is an honest skip with a reason.
+func TestBuildUsesProjectDeclaredCommand(t *testing.T) {
+	workspace := t.TempDir()
+	policyDir := filepath.Join(workspace, ".tokensafe")
+	if err := os.MkdirAll(policyDir, 0o755); err != nil {
+		t.Fatalf("mkdir policy: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(policyDir, "oumv.json"),
+		[]byte(`{"commands":{"build":["true"]}}`), 0o644); err != nil {
+		t.Fatalf("write policy: %v", err)
+	}
+	cfg := &oumv.RuntimeConfig{Enabled: true, Environment: oumv.EnvDevelopment, WorkspaceDir: workspace}
+	rt := oumv.NewRuntime(oumv.Config{WorkspaceDir: workspace, Runtime: cfg})
+
+	result, err := rt.Build(context.Background(), &protocol.BuildParams{})
+	if err != nil {
+		t.Fatalf("declared build refused: %v", err)
+	}
+	if result.Status != "passed" || result.Command != "true" || result.CommandSource != "policy" {
+		t.Fatalf("declared build = %+v, want passed/true/policy", result)
+	}
+
+	empty := t.TempDir()
+	rtEmpty := oumv.NewRuntime(oumv.Config{
+		WorkspaceDir: empty,
+		Runtime:      &oumv.RuntimeConfig{Enabled: true, Environment: oumv.EnvDevelopment, WorkspaceDir: empty},
+	})
+	result, err = rtEmpty.Build(context.Background(), &protocol.BuildParams{})
+	if err != nil {
+		t.Fatalf("skip path errored: %v", err)
+	}
+	if result.Status != "skipped" || result.CommandSource != "none" || result.SkipReason == "" {
+		t.Fatalf("undeclared build = %+v, want skipped/none with a reason", result)
+	}
+}

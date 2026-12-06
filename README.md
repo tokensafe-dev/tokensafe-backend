@@ -276,7 +276,8 @@ reports `rollbackStatus: "verified"` only when the rollback was observed.
 The wire 1.8.0 surface is implemented as well: `oumv/previewEdit` (the same guard chain as
 applyEdit, no bytes written), `oumv/index` (ranked repo-wide symbol search), `oumv/query`
 (read-only SQL over the discovered `DbContext` connection, writes refused with `-32003`),
-`oumv/build` (`OumvOptions.BuildCommand`, honest `skipped` without one) and `oumv/cancel`
+`oumv/build` (the project-declared `commands.build`/manifest, `OumvOptions.BuildCommand`,
+or an allowlisted client command; honest `skipped` when nothing is declared) and `oumv/cancel`
 (cooperative, `requestId`-scoped).
 
 ---

@@ -282,18 +282,31 @@ func (r *Runtime) Query(ctx context.Context, params *protocol.QueryParams) (*pro
 // and publishes observed errors as diagnostic events (§2.6).
 func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*protocol.BuildResult, *protocol.OumvError) {
 	requested := strings.TrimSpace(params.Command)
-	command := requested
-	if command == "" {
-		command = strings.TrimSpace(r.config.BuildCommand)
+	configured := strings.TrimSpace(r.config.BuildCommand)
+	var argv []string
+	source := ""
+	switch {
+	case requested != "":
+		argv, source = strings.Fields(requested), "client"
+	case configured != "":
+		argv, source = strings.Fields(configured), "option"
+	default:
+		// No client command, no host option: run what the project declared
+		// (policy commands.build, then a Makefile build target). Nothing is
+		// invented — a runtime never substitutes a tool it prefers.
+		declared, declaredSource, ok := r.projectBuildCommand()
+		if !ok {
+			return &protocol.BuildResult{
+				Status:        "skipped",
+				Command:       "none",
+				CommandSource: "none",
+				Diagnostics:   []protocol.BuildDiagnostic{},
+				SkipReason:    "no build command is declared in this project; set commands.build in .tokensafe/oumv.json or pass command",
+			}, nil
+		}
+		argv, source = declared, declaredSource
 	}
-	if command == "" {
-		return &protocol.BuildResult{
-			Status:      "skipped",
-			Command:     "none",
-			Diagnostics: []protocol.BuildDiagnostic{},
-			SkipReason:  "no build command is configured for this runtime (set RuntimeConfig.BuildCommand or pass command)",
-		}, nil
-	}
+	command := strings.Join(argv, " ")
 	// §14.3: a client-supplied command is executable code. Only the host's own
 	// default and explicitly allowlisted commands may run; anything else is a
 	// policy refusal, not a build result.
@@ -316,7 +329,7 @@ func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*pro
 			Data:    map[string]string{"reason": "cancelled"},
 		}
 	}
-	fields := strings.Fields(command)
+	fields := argv
 	timeout := time.Duration(params.TimeoutMs) * time.Millisecond
 	if timeout <= 0 || timeout > 10*time.Minute {
 		timeout = 2 * time.Minute
@@ -363,11 +376,12 @@ func (r *Runtime) Build(ctx context.Context, params *protocol.BuildParams) (*pro
 		status = "failed"
 	}
 	return &protocol.BuildResult{
-		Status:      status,
-		Command:     command,
-		Diagnostics: diagnostics,
-		DurationMs:  durationMs,
-		Truncated:   output.truncated,
+		Status:        status,
+		Command:       command,
+		CommandSource: source,
+		Diagnostics:   diagnostics,
+		DurationMs:    durationMs,
+		Truncated:     output.truncated,
 	}, nil
 }
 

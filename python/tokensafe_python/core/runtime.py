@@ -23,7 +23,7 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Union
 from tokensafe_python.core.causality import CausalityGraph
-from tokensafe_python.env import build_command_allowed
+from tokensafe_python.env import build_command_allowed, project_build_command
 from tokensafe_python.core.state import StateManager
 from tokensafe_python.core.db_sandbox import DBSandbox
 from tokensafe_python.core.discovery import DiscoveryManager
@@ -1220,15 +1220,29 @@ class OUMVRuntime:
                                 timeoutMs: Optional[int] = None, **kwargs) -> Dict[str, Any]:
         """§14.3 run the build/test command and return structured diagnostics."""
         requested = str(command or "").strip()
-        cmd = requested or str(self.build_command or "").strip()
-        if not cmd:
-            return {
-                "status": "skipped",
-                "command": "none",
-                "diagnostics": [],
-                "skipReason": "no build command is configured for this runtime (set build_command or pass command)",
-            }
         root_abs = self._project_root_abs() or "."
+        configured = str(self.build_command or "").strip()
+        if requested:
+            cmd, source = requested, "client"
+        elif configured:
+            cmd, source = configured, "option"
+        else:
+            # No client command, no host option: use what the project declared
+            # (policy commands.build, then a Makefile build target). Nothing is
+            # invented; Python has no standard build-script declaration.
+            declared = project_build_command(root_abs)
+            if not declared:
+                return {
+                    "status": "skipped",
+                    "command": "none",
+                    "diagnostics": [],
+                    "skipReason": (
+                        "no build command is declared in this project; set commands.build "
+                        "in .tokensafe/oumv.json or pass command"
+                    ),
+                    "commandSource": "none",
+                }
+            cmd, source = declared, "project"
         # §14.3: a client-supplied command is executable code. The host's own
         # default runs as configured; a client-named command must be allowlisted.
         if requested and not build_command_allowed(requested, root_abs):
@@ -1303,6 +1317,7 @@ class OUMVRuntime:
         return {
             "status": "passed" if returncode == 0 else "failed",
             "command": cmd,
+            "commandSource": source,
             "diagnostics": diagnostics,
             "durationMs": duration_ms,
             "truncated": len(diagnostics) >= 50,

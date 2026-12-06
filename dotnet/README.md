@@ -52,7 +52,7 @@ markers and can revert it byte for byte.
 | `oumv/previewEdit` | applyEdit's guard chain (jail, existence, OCC, hunks, Roslyn pre-flight) as a dry run: `status: PREVIEW`, `applied: false`, one `previews[]` entry per item; nothing is written |
 | `oumv/index` | repo-wide symbol search over source files, ranked exact > prefix > suffix > substring, `limit` + `truncated`, `filesScanned` |
 | `oumv/query` | `observeQuery.readOnly`: one SELECT/EXPLAIN/PRAGMA/WITH/VALUES/SHOW/DESCRIBE statement over the discovered DbContext's connection inside a rolled-back transaction; a write or stacked statement answers `-32003` + `reason: query_forbidden` |
-| `oumv/build` | runs `OumvOptions.BuildCommand` (or `params.command`) in the workspace root, returns `status`/`command`/`exitCode`/`diagnostics`; no command keeps an honest `skipped` with a reason |
+| `oumv/build` | runs the project-declared build (`commands.build` in `.tokensafe/oumv.json`, then a `Makefile` target or `dotnet build`), `OumvOptions.BuildCommand`, or `params.command`, in the workspace root; returns `status`/`command`/`commandSource`/`exitCode`/`diagnostics`; nothing declared keeps an honest `skipped` with a reason |
 | `oumv/cancel` | cooperative `requestId` cancellation (`target: "last"` alias); an unknown or finished id answers `cancelled: false`, never an error |
 
 ## EF Core sandbox
