@@ -2,9 +2,9 @@
   "adapterName": "python-starlette-ws",
   "framework": "starlette",
   "specVersion": "1.11.0",
-  "fixtureVersion": 31,
-  "total": 80,
-  "passed": 80,
+  "fixtureVersion": 33,
+  "total": 81,
+  "passed": 81,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -22,9 +22,11 @@
     "absenceCases": "n/a",
     "discoveryCases": "ran",
     "wireCases": "ran",
+    "leaseCases": "n/a",
     "policyCases": "n/a",
     "browserCases": "n/a",
-    "sessionCases": "ran"
+    "sessionCases": "ran",
+    "crashCases": "n/a"
   },
   "notRun": [],
   "cases": [
@@ -339,6 +341,11 @@
       "status": "passed"
     },
     {
+      "id": "build-declares-command-provenance",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-inline-verify",
       "level": 2,
       "status": "passed"
@@ -429,7 +436,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-03T18:03:09.555Z",
+  "generatedAt": "2026-12-12T21:04:42.076Z",
   "environment": {
     "transport": "ws",
     "profile": "backend",
