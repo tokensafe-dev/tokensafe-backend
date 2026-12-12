@@ -2,9 +2,9 @@
   "adapterName": "next-app-router-browser",
   "framework": "nextjs",
   "specVersion": "1.11.0",
-  "fixtureVersion": 30,
-  "total": 86,
-  "passed": 86,
+  "fixtureVersion": 33,
+  "total": 88,
+  "passed": 88,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -22,9 +22,11 @@
     "absenceCases": "ran",
     "discoveryCases": "ran",
     "wireCases": "ran",
+    "leaseCases": "n/a",
     "policyCases": "n/a",
     "browserCases": "ran",
-    "sessionCases": "ran"
+    "sessionCases": "ran",
+    "crashCases": "n/a"
   },
   "notRun": [],
   "cases": [
@@ -289,6 +291,11 @@
       "status": "passed"
     },
     {
+      "id": "apply-edit-idempotency-key-conflicts-on-different-params",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "cancel-unknown-request-id-is-not-an-error",
       "level": 1,
       "status": "passed"
@@ -300,6 +307,11 @@
     },
     {
       "id": "build-returns-status-and-diagnostics",
+      "level": 3,
+      "status": "passed"
+    },
+    {
+      "id": "build-declares-command-provenance",
       "level": 3,
       "status": "passed"
     },
@@ -459,7 +471,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-02T21:50:10.527Z",
+  "generatedAt": "2026-12-12T23:26:20.635Z",
   "environment": {
     "transport": "http",
     "profile": "backend",
