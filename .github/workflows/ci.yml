@@ -363,3 +363,15 @@ jobs:
           CHAOS_WORK: ${{ runner.temp }}/oumv-chaos
         run: ./chaos/run.sh
 
+      # A red run has exactly one useful artifact: the report that failed. The PHP
+      # wire probe fails on timing, and the report is the only place the answer the
+      # adapter gave (cancelled=false, or a build that returned a result instead of
+      # -32008) survives the run — the summary line names the case, not the reason.
+      - name: Upload the fresh reports when the run fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cert-fresh
+          path: cert-fresh
+          retention-days: 7
+
