@@ -296,7 +296,10 @@ const bad = r.cases.filter((c) => c.status !== "passed");
 const wire = r.cases.filter((c) => c.id.startsWith("http-"));
 const discovery = r.cases.filter((c) => c.id.startsWith("discovery-"));
 console.log("  HTTP probe: " + r.passed + "/" + r.total + " · " + wire.length + " wire cases · " +
-  discovery.length + " discovery cases" + (bad.length ? " · FAILURES: " + bad.map((c) => c.id).join(", ") : ""));
+  discovery.length + " discovery cases" + (bad.length ? " FAILURES:" : ""));
+// Same shape as the stdio report above: the id alone says which case failed,
+// the error says why (a bare 14/15 is not diagnosable from a CI log).
+for (const c of bad) console.log("    ✗ L" + c.level + " " + c.id + (c.error ? " — " + c.error : ""));
 if (bad.length || wire.length < 6 || discovery.length < 1) process.exit(1);
 ' -- "$TRANSPORT_DIR/php-laravel-http-wire.json"
 echo "  exit code from the run: $http_exit (0 expected)"
