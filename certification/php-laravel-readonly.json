@@ -2,7 +2,7 @@
   "adapterName": "php-laravel",
   "framework": "laravel",
   "specVersion": "1.11.0",
-  "fixtureVersion": 31,
+  "fixtureVersion": 33,
   "total": 36,
   "passed": 36,
   "failed": 0,
@@ -22,9 +22,11 @@
     "absenceCases": "n/a",
     "discoveryCases": "n/a",
     "wireCases": "ran",
+    "leaseCases": "n/a",
     "policyCases": "n/a",
     "browserCases": "n/a",
-    "sessionCases": "ran"
+    "sessionCases": "ran",
+    "crashCases": "n/a"
   },
   "notRun": [],
   "cases": [
@@ -209,7 +211,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-03T18:57:31.810Z",
+  "generatedAt": "2026-12-12T21:02:55.160Z",
   "environment": {
     "transport": "stdio",
     "profile": "backend",

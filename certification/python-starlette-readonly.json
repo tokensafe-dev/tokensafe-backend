@@ -2,7 +2,7 @@
   "adapterName": "python-starlette",
   "framework": "starlette",
   "specVersion": "1.11.0",
-  "fixtureVersion": 31,
+  "fixtureVersion": 33,
   "total": 48,
   "passed": 48,
   "failed": 0,
@@ -22,9 +22,11 @@
     "absenceCases": "n/a",
     "discoveryCases": "ran",
     "wireCases": "ran",
+    "leaseCases": "n/a",
     "policyCases": "n/a",
     "browserCases": "n/a",
-    "sessionCases": "ran"
+    "sessionCases": "ran",
+    "crashCases": "n/a"
   },
   "notRun": [],
   "cases": [
@@ -269,7 +271,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-03T17:49:35.500Z",
+  "generatedAt": "2026-12-12T21:04:38.694Z",
   "environment": {
     "transport": "http",
     "profile": "backend",

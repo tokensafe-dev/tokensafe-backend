@@ -2,9 +2,9 @@
   "adapterName": "python-stdio",
   "framework": "python",
   "specVersion": "1.11.0",
-  "fixtureVersion": 31,
-  "total": 70,
-  "passed": 70,
+  "fixtureVersion": 33,
+  "total": 71,
+  "passed": 71,
   "failed": 0,
   "skipped": 0,
   "familyCoverage": {
@@ -358,6 +358,12 @@
       "error": ""
     },
     {
+      "id": "build-declares-command-provenance",
+      "level": 3,
+      "status": "passed",
+      "error": ""
+    },
+    {
       "id": "apply-edit-inline-verify",
       "level": 2,
       "status": "passed",
@@ -448,7 +454,7 @@
       "error": ""
     }
   ],
-  "generatedAt": "2026-12-03T02:34:41Z",
+  "generatedAt": "2026-12-12T20:49:42Z",
   "environment": {
     "transport": "stdio",
     "python": "3.13.5"

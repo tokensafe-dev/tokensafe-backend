@@ -250,7 +250,7 @@ async def test_read_only_conformance_certification(tmp_path, monkeypatch):
 
 def test_fixture_file_has_level_tagged_v6_shape():
     data = json.loads(FIXTURES.read_text(encoding="utf-8"))
-    assert data["fixtureVersion"] == 32
+    assert data["fixtureVersion"] == 33
     assert data["protocolVersion"] == "1.11.0"
     assert sorted(data["levelDefinitions"]) == ["1", "2", "3"]
     # Push cases belong to transport certificates; the native runners assert the
@@ -269,6 +269,13 @@ def test_fixture_file_has_level_tagged_v6_shape():
     # language-neutral file, so every runner sees the same families.
     discovery = data.get("discoveryCases", [])
     assert discovery and all(case["expectDescriptor"]["fields"] for case in discovery)
+    # v33 (revision v1.40): the per-path If-Match lease and the host-side crash probe
+    # are opt-in families, so every runner sees them but asserts them only on request.
+    lease = data.get("leaseCases", [])
+    assert lease and all(case.get("headers", {}).get("If-Match") for case in lease)
+    assert all(case["method"] == "oumv/applyEdit" for case in lease)
+    crash = data.get("crashCases", [])
+    assert crash and all({"path", "originalContent", "replacement"} <= set(case) for case in crash)
     wire = data.get("wireCases", [])
     assert wire and all(case["transports"] for case in wire)
     wire_ids = {case["id"] for case in wire}
