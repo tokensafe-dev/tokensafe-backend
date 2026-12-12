@@ -279,6 +279,28 @@ if [ "$HTTP_WORKERS" -lt 2 ]; then
   echo "  install the pcntl extension for the CLI SAPI on this image (setup-php: extensions: pcntl)." >&2
   exit 1
 fi
+# The certifier reports only `cancelled=false` when this case fails, and that is
+# ambiguous: the cancel found the build already finished, or it never saw it at
+# all. The adapter distinguishes the two (`finished` vs `not_running`) and no one
+# else prints the answer, so ask the same question directly, once, before the
+# certifier takes the surface. Costs one build.
+if [ "$PCNTL_FORK" = "yes" ] && command -v curl >/dev/null 2>&1; then
+  RPC="http://127.0.0.1:$HTTP_PORT/__oumv/rpc"
+  PROBE_SESSION="$(curl -s -X POST -H 'Content-Type: application/json' \
+    -d '{"jsonrpc":"2.0","id":"probe-handshake","method":"oumv/handshake","params":{"protocolVersion":"1.0.0"}}' "$RPC" \
+    | "$NODE" -e 'let raw="";process.stdin.on("data",(c)=>{raw+=c}).on("end",()=>{let id="";try{id=String(JSON.parse(raw).result.sessionId||"")}catch{}process.stdout.write(id)})')"
+  PROBE_ID="probe-cancel-$$"
+  curl -s -o "$TMP/probe-build.json" -X POST -H 'Content-Type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":\"$PROBE_ID\",\"method\":\"oumv/build\",\"params\":{\"command\":\"sleep 2\",\"timeoutMs\":5000,\"requestId\":\"$PROBE_ID\",\"sessionId\":\"$PROBE_SESSION\"}}" \
+    "$RPC" &
+  PROBE_BUILD_PID=$!
+  sleep 0.05
+  PROBE_CANCEL="$(curl -s -X POST -H 'Content-Type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":\"$PROBE_ID-cancel\",\"method\":\"oumv/cancel\",\"params\":{\"requestId\":\"$PROBE_ID\",\"sessionId\":\"$PROBE_SESSION\"}}" "$RPC")"
+  wait "$PROBE_BUILD_PID" || true
+  PROBE_BUILD="$("$NODE" -e 'const r=require(process.argv[1]);const e=r.error;process.stdout.write(e?e.code+" "+String((e.data&&e.data.reason)||""):"a result")' -- "$TMP/probe-build.json")"
+  echo "▸ cancel probe: cancel ${PROBE_CANCEL} · build ${PROBE_BUILD}"
+fi
 echo "  endpoint: http://127.0.0.1:$HTTP_PORT/__oumv/rpc"
 set +e
 "$NODE" "$CERTIFY" --adapter php-laravel --framework laravel --profile backend \
