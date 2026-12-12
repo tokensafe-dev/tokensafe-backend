@@ -2,9 +2,9 @@
   "adapterName": "node-fastify-sse",
   "framework": "fastify",
   "specVersion": "1.11.0",
-  "fixtureVersion": 31,
-  "total": 90,
-  "passed": 90,
+  "fixtureVersion": 33,
+  "total": 91,
+  "passed": 91,
   "failed": 0,
   "skipped": 0,
   "attainedLevel": 3,
@@ -22,9 +22,11 @@
     "absenceCases": "n/a",
     "discoveryCases": "ran",
     "wireCases": "ran",
+    "leaseCases": "n/a",
     "policyCases": "n/a",
     "browserCases": "n/a",
-    "sessionCases": "ran"
+    "sessionCases": "ran",
+    "crashCases": "n/a"
   },
   "notRun": [],
   "cases": [
@@ -329,6 +331,11 @@
       "status": "passed"
     },
     {
+      "id": "build-declares-command-provenance",
+      "level": 3,
+      "status": "passed"
+    },
+    {
       "id": "apply-edit-inline-verify",
       "level": 2,
       "status": "passed"
@@ -479,7 +486,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-03T17:44:39.641Z",
+  "generatedAt": "2026-12-12T22:53:24.937Z",
   "environment": {
     "transport": "sse",
     "auth": "required",

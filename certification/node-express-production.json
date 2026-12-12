@@ -2,7 +2,7 @@
   "adapterName": "node-express",
   "framework": "express",
   "specVersion": "1.11.0",
-  "fixtureVersion": 31,
+  "fixtureVersion": 33,
   "total": 2,
   "passed": 2,
   "failed": 0,
@@ -27,7 +27,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-03T17:48:34.149Z",
+  "generatedAt": "2026-12-12T22:54:33.025Z",
   "environment": {
     "transport": "http",
     "production": "gate",

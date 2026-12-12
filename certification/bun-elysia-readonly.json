@@ -2,7 +2,7 @@
   "adapterName": "bun-elysia",
   "framework": "elysia",
   "specVersion": "1.11.0",
-  "fixtureVersion": 31,
+  "fixtureVersion": 33,
   "total": 51,
   "passed": 51,
   "failed": 0,
@@ -22,9 +22,11 @@
     "absenceCases": "n/a",
     "discoveryCases": "ran",
     "wireCases": "ran",
+    "leaseCases": "n/a",
     "policyCases": "n/a",
     "browserCases": "n/a",
-    "sessionCases": "ran"
+    "sessionCases": "ran",
+    "crashCases": "n/a"
   },
   "notRun": [],
   "cases": [
@@ -284,7 +286,7 @@
       "status": "passed"
     }
   ],
-  "generatedAt": "2026-12-03T17:48:44.819Z",
+  "generatedAt": "2026-12-12T22:55:00.820Z",
   "environment": {
     "transport": "http",
     "auth": "required",
