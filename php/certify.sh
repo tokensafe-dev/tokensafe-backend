@@ -249,10 +249,11 @@ fs.writeFileSync(dest, JSON.stringify(out, null, 2) + "\n");
     PHP_CLI_SERVER_WORKERS=2 exec "$PHP" -S "127.0.0.1:$HTTP_PORT" "$ADAPTER" --root "$TMP/app-http" --register \
       --app-url "$APP_URL" --db "sqlite:$TMP/oumv-cert-http.db" ) >"$TMP/http.log" 2>&1 &
 HTTP_PID=$!
-# The cancel case needs a concurrent server: `php -S` only forks when the build
-# has pcntl. Print the facts so a one-worker CI image is diagnosable from the log
-# instead of from a mysterious 14/15.
-echo "▸ php worker support: $( "$PHP" -r 'echo "pcntl_fork=" . (function_exists("pcntl_fork") ? "yes" : "no");' ) · PHP_CLI_SERVER_WORKERS=2"
+# The cancel case needs a concurrent server: `php -S` only forks workers when the
+# build has pcntl, and the fork is silent when it does not — the run then reports a
+# mysterious 14/15. Measure the real fan-out from the process tree instead of
+# echoing the variable we set: the number below is what the cancel case depends on.
+PCNTL_FORK="$( "$PHP" -r 'echo function_exists("pcntl_fork") ? "yes" : "no";' )"
 HTTP_READY=0
 for _ in $(seq 1 120); do
   if ! kill -0 "$HTTP_PID" 2>/dev/null; then
@@ -267,6 +268,17 @@ for _ in $(seq 1 120); do
   sleep 0.25
 done
 [ "$HTTP_READY" -eq 1 ] || { echo "✗ the PHP HTTP sidecar did not answer /__oumv/health; log:" >&2; tail -40 "$TMP/http.log" >&2; exit 1; }
+# Workers are forked on the first accepted connection, which the readiness probe
+# just made; give the fork a moment, then count the server's children.
+sleep 0.5
+HTTP_WORKERS="$(pgrep -P "$HTTP_PID" 2>/dev/null | wc -l | tr -d ' ')"
+echo "▸ php worker support: pcntl_fork=$PCNTL_FORK · PHP_CLI_SERVER_WORKERS=2 · forked workers=$HTTP_WORKERS"
+if [ "$HTTP_WORKERS" -lt 2 ]; then
+  echo "✗ a single-process 'php -S' cannot answer oumv/cancel while a build is in flight;" >&2
+  echo "  the cancel case needs PHP_CLI_SERVER_WORKERS>=2 and a pcntl-enabled CLI binary." >&2
+  echo "  install the pcntl extension for the CLI SAPI on this image (setup-php: extensions: pcntl)." >&2
+  exit 1
+fi
 echo "  endpoint: http://127.0.0.1:$HTTP_PORT/__oumv/rpc"
 set +e
 "$NODE" "$CERTIFY" --adapter php-laravel --framework laravel --profile backend \
