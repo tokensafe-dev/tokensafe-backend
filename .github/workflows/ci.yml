@@ -132,7 +132,7 @@ jobs:
           repository: tokensafe-dev/oumv
           # Pinned, not `main`: the certificate this job re-derives must be the one
           # the committed reports claim. Bump together with certification/*.json.
-          ref: v1.18.0
+          ref: v1.18.1
           path: vendor/oumv
 
       - name: Install pnpm

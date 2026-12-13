@@ -4320,12 +4320,15 @@ final class Adapter
      * The build frame and the cancel frame ride different connections, so the
      * cancel can win the race by a few milliseconds; answering "not running"
      * inside that window would be a lie about a request the client just sent.
+     *
+     * `registerCancel` runs before dispatch, so the window only has to span the
+     * request being read, never the build running. It stays short on purpose:
+     * a `php -S` worker or an FPM child serving the cancel is blocked for the
+     * whole window, and a window as long as the client's own request timeout
+     * turns a cancel into a client-side timeout with no answer at all. A marker
+     * that is already gone still answers cancelled=false immediately.
      */
-    // A cancel rides its own connection and can reach a worker before the build
-    // request has finished parsing (a cold CI run bootstraps Laravel first), so
-    // the window covers parse latency, not just the marker write. A marker that
-    // is already gone still answers cancelled=false immediately.
-    private const CANCEL_GRACE_SECONDS = 10.0;
+    private const CANCEL_GRACE_SECONDS = 2.0;
     /** §3 cooperative cancellation: requestId -> requested flag. */
     /** §3 (wire 1.6.0): cross-request cancel markers live here (FPM has no shared memory). */
     private string $cancelDir = '';
