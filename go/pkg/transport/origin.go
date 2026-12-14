@@ -88,7 +88,10 @@ func (p OriginPolicy) Guard(w http.ResponseWriter, r *http.Request) (OriginDecis
 func (p OriginPolicy) originListed(origin string) bool {
 	for _, o := range p.AllowedOrigins {
 		o = strings.TrimSpace(o)
-		if o == "*" || strings.EqualFold(strings.TrimSuffix(o, "/"), origin) {
+		if o == "" || o == "*" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSuffix(o, "/"), origin) {
 			return true
 		}
 	}
@@ -106,10 +109,10 @@ func (p OriginPolicy) hostAllowed(hostHeader string) bool {
 	}
 	for _, h := range p.AllowedHosts {
 		h = strings.TrimSpace(h)
-		if h == "" {
+		if h == "" || h == "*" {
 			continue
 		}
-		if h == "*" || strings.EqualFold(h, hostHeader) || strings.EqualFold(hostnameOf(h), hostname) {
+		if strings.EqualFold(h, hostHeader) || strings.EqualFold(hostnameOf(h), hostname) {
 			return true
 		}
 	}

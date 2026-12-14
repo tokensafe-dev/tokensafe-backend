@@ -10,6 +10,7 @@ export interface WsOptions {
   runtime: OumvRuntime;
   authToken?: string;
   requireAuth?: boolean;
+  maxBodyBytes?: number;
   allowedOrigins?: string[];
   allowedHosts?: string[];
 }
@@ -31,7 +32,8 @@ export function attachWebSocket(server: HttpServer, options: WsOptions): WsAttac
   if (!oumvDeploymentAllowed(token)) {
     return { close: async () => {} };
   }
-  const wss = new WebSocketServer({ noServer: true });
+  const maxPayload = Math.max(1024, options.maxBodyBytes ?? runtime.maxBodyBytes);
+  const wss = new WebSocketServer({ noServer: true, maxPayload });
   const policy = originPolicyFor(runtime, options, token);
 
   const onUpgrade = (req: any, socket: Duplex, head: Buffer) => {

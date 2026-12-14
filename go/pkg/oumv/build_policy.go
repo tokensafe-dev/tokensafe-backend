@@ -33,25 +33,52 @@ func (r *Runtime) buildAllowlist() []string {
 	for _, command := range r.config.BuildAllowlist {
 		add(command)
 	}
-	// Read at call time: the policy file is edited between runs and the allowlist
-	// changes an operator makes must take effect without restarting the server.
-	dir := r.config.WorkspaceDir
-	if strings.TrimSpace(dir) == "" {
-		dir = r.workspaceDir
+	if raw, err := os.ReadFile(userBuildPolicyPath()); err == nil {
+		addPolicyAllowlist(raw, add)
 	}
-	if raw, err := os.ReadFile(filepath.Join(dir, ".tokensafe", "oumv.json")); err == nil {
-		var policy struct {
-			Build struct {
-				Allowlist []string `json:"allowlist"`
-			} `json:"build"`
+	// Read at call time when opted in: in-repo .tokensafe/oumv.json is untrusted by default.
+	if repoBuildPolicyAllowed() {
+		dir := r.config.WorkspaceDir
+		if strings.TrimSpace(dir) == "" {
+			dir = r.workspaceDir
 		}
-		if json.Unmarshal(raw, &policy) == nil {
-			for _, command := range policy.Build.Allowlist {
-				add(command)
-			}
+		if raw, err := os.ReadFile(filepath.Join(dir, ".tokensafe", "oumv.json")); err == nil {
+			addPolicyAllowlist(raw, add)
 		}
 	}
 	return out
+}
+
+func repoBuildPolicyAllowed() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("TOKENSAFE_OUMV_ALLOW_REPO_BUILD"))) {
+	case "1", "true", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
+func userBuildPolicyPath() string {
+	if home := strings.TrimSpace(os.Getenv("TOKENSAFE_HOME")); home != "" {
+		return filepath.Join(home, "oumv.json")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".tokensafe", "oumv.json")
+	}
+	return ""
+}
+
+func addPolicyAllowlist(raw []byte, add func(string)) {
+	var policy struct {
+		Build struct {
+			Allowlist []string `json:"allowlist"`
+		} `json:"build"`
+	}
+	if json.Unmarshal(raw, &policy) == nil {
+		for _, command := range policy.Build.Allowlist {
+			add(command)
+		}
+	}
 }
 
 // buildCommandAllowed reports whether a client-supplied command may run.
@@ -75,21 +102,14 @@ func (r *Runtime) projectBuildCommand() ([]string, string, bool) {
 	if dir == "" {
 		dir = r.workspaceDir
 	}
-	if raw, err := os.ReadFile(filepath.Join(dir, ".tokensafe", "oumv.json")); err == nil {
-		var policy struct {
-			Commands struct {
-				Build json.RawMessage `json:"build"`
-			} `json:"commands"`
-			Build struct {
-				Command json.RawMessage `json:"command"`
-			} `json:"build"`
+	if raw, err := os.ReadFile(userBuildPolicyPath()); err == nil {
+		if argv, ok := readDeclaredBuildArgv(raw); ok {
+			return argv, "policy", true
 		}
-		if json.Unmarshal(raw, &policy) == nil {
-			declared := policy.Commands.Build
-			if len(declared) == 0 {
-				declared = policy.Build.Command
-			}
-			if argv := rawCommandArgv(declared); len(argv) > 0 {
+	}
+	if repoBuildPolicyAllowed() {
+		if raw, err := os.ReadFile(filepath.Join(dir, ".tokensafe", "oumv.json")); err == nil {
+			if argv, ok := readDeclaredBuildArgv(raw); ok {
 				return argv, "policy", true
 			}
 		}
@@ -105,6 +125,27 @@ func (r *Runtime) projectBuildCommand() ([]string, string, bool) {
 		}
 	}
 	return nil, "", false
+}
+
+func readDeclaredBuildArgv(raw []byte) ([]string, bool) {
+	var policy struct {
+		Commands struct {
+			Build json.RawMessage `json:"build"`
+		} `json:"commands"`
+		Build struct {
+			Command json.RawMessage `json:"command"`
+		} `json:"build"`
+	}
+	if json.Unmarshal(raw, &policy) == nil {
+		declared := policy.Commands.Build
+		if len(declared) == 0 {
+			declared = policy.Build.Command
+		}
+		if argv := rawCommandArgv(declared); len(argv) > 0 {
+			return argv, true
+		}
+	}
+	return nil, false
 }
 
 // rawCommandArgv accepts a JSON string or an array of strings.

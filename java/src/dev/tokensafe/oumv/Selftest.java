@@ -65,6 +65,11 @@ public final class Selftest {
                 -32003, "a delete statement is -32003");
         expectError(client.call("oumv/query", OumvSpring.map("sql", "SELECT 1; DROP TABLE oumv_selftest")),
                 -32003, "a stacked statement is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql",
+                        "WITH d AS (DELETE FROM oumv_selftest RETURNING id) SELECT * FROM d")),
+                -32003, "a data-modifying CTE is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "PRAGMA writable_schema = 1")),
+                -32003, "a mutating PRAGMA is -32003");
     }
 
     static void runQueryPolicy(Client client) throws Exception {

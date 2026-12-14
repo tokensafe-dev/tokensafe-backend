@@ -94,10 +94,13 @@ func TestHTTPAllowlistedOriginIsAccepted(t *testing.T) {
 	if rec := serve(h, rpcRequest(http.MethodPost, "127.0.0.1:8080", "https://other.example.com")); rec.Code != http.StatusForbidden {
 		t.Fatalf("unlisted origin: status = %d, want 403", rec.Code)
 	}
-	// An explicit `*` allowlist is an operator choice and keeps working.
-	wild := newRPCHandler(transport.HTTPOptions{AllowedOrigins: []string{"*"}})
-	if rec := serve(wild, rpcRequest(http.MethodPost, "127.0.0.1:8080", "https://any.example")); rec.Code != http.StatusOK {
-		t.Fatalf("explicit * allowlist: status = %d, want 200", rec.Code)
+	// Wildcard `*` allowlists must never bypass origin or host checks.
+	wild := newRPCHandler(transport.HTTPOptions{AllowedOrigins: []string{"*"}, AllowedHosts: []string{"*"}})
+	if rec := serve(wild, rpcRequest(http.MethodPost, "127.0.0.1:8080", "https://any.example")); rec.Code != http.StatusForbidden {
+		t.Fatalf("wildcard * origin: status = %d, want 403", rec.Code)
+	}
+	if rec := serve(wild, rpcRequest(http.MethodPost, "evil.example", "")); rec.Code != http.StatusForbidden {
+		t.Fatalf("wildcard * host: status = %d, want 403", rec.Code)
 	}
 }
 

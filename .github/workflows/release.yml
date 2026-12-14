@@ -15,12 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c5129aa768e1baff # v5
         with:
           go-version: '1.23'
           cache-dependency-path: go/go.sum
@@ -34,7 +34,7 @@ jobs:
         run: go test -v -race ./...
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4022e16d87065 # v5
         with:
           python-version: '3.12'
 
@@ -52,13 +52,13 @@ jobs:
           python -m build
 
       - name: Upload package artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tokensafe-python-dist
           path: python/dist/
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.x'
 
@@ -73,7 +73,7 @@ jobs:
         run: dotnet pack src/TokenSafe.Oumv/TokenSafe.Oumv.csproj -c Release -o dist --nologo
 
       - name: Upload NuGet package artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tokensafe-dotnet-dist
           path: dotnet/dist/
@@ -86,7 +86,7 @@ jobs:
         id: nuget-login
         if: startsWith(github.ref, 'refs/tags/v')
         continue-on-error: true
-        uses: NuGet/login@v1
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
         with:
           user: ${{ secrets.NUGET_USER }}   # nuget.org profile name, not email
 
@@ -99,12 +99,12 @@ jobs:
         run: dotnet nuget push "dist/*.nupkg" --source https://api.nuget.org/v3/index.json --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --skip-duplicate
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22.x
           registry-url: 'https://registry.npmjs.org'
@@ -120,7 +120,7 @@ jobs:
           if npm view "tokensafe-backend-node@$VERSION" version >/dev/null 2>&1; then
             echo "tokensafe-backend-node@$VERSION is already published — skipping"
           else
-            pnpm install --no-frozen-lockfile
+            pnpm install --frozen-lockfile
             pnpm build
             pnpm publish --access public --no-git-checks
           fi
@@ -163,7 +163,7 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           generate_release_notes: true

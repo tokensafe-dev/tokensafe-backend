@@ -58,7 +58,8 @@ public sealed class OumvCrossSiteGuard
     {
         var hasOrigin = request.Headers.TryGetValue("Origin", out var originValues);
         if (hasOrigin && !IsOriginAllowed(originValues.ToString().Trim())) return OriginNotAllowed;
-        if (!tokenConfigured && request.Host.HasValue && !IsHostAllowed(request.Host)) return HostNotAllowed;
+        if (!tokenConfigured && (!request.Host.HasValue || string.IsNullOrWhiteSpace(request.Host.Host) || !IsHostAllowed(request.Host)))
+            return HostNotAllowed;
         return null;
     }
 

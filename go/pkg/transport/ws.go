@@ -32,6 +32,8 @@ type WSOptions struct {
 	// the 101. The zero value is the safe default: loopback origins/hosts only. An
 	// enabled Auth marks the token as configured, which skips the Host check.
 	Origin OriginPolicy
+	// MaxBodyBytes caps each incoming WebSocket message (defaults to MaxBodyBytes).
+	MaxBodyBytes int64
 }
 
 // NewWSHandler implements the optional WebSocket binding from spec §2.4:
@@ -72,6 +74,11 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 		if err != nil {
 			return
 		}
+		maxRead := opt.MaxBodyBytes
+		if maxRead <= 0 {
+			maxRead = MaxBodyBytes
+		}
+		conn.SetReadLimit(maxRead)
 		defer func() { _ = conn.Close() }()
 
 		var writeMu sync.Mutex

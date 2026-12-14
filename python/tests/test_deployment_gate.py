@@ -186,5 +186,9 @@ async def test_build_command_must_be_allowlisted(tmp_path, monkeypatch):
     (policy / "oumv.json").write_text(
         json.dumps({"build": {"allowlist": ["python3 -c pass"]}}), encoding="utf-8"
     )
+    still_refused = await _call(app, "oumv/build", {"command": "python3 -c pass"})
+    assert still_refused.json()["error"]["code"] == -32003
+
+    monkeypatch.setenv("TOKENSAFE_OUMV_ALLOW_REPO_BUILD", "1")
     allowed = await _call(app, "oumv/build", {"command": "python3 -c pass"})
     assert allowed.json()["result"]["status"] == "passed"

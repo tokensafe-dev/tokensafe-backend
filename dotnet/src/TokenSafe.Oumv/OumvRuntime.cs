@@ -1690,7 +1690,89 @@ public sealed class OumvRuntime
 
     /* ---------------------------------------------------- §14.3 oumv/build */
 
-    /// <summary>§14.3 allowlist: option, env and <workspace>/.tokensafe/oumv.json build.allowlist.</summary>
+    private static bool RepoBuildPolicyTrusted()
+    {
+        var raw = (Environment.GetEnvironmentVariable("TOKENSAFE_OUMV_ALLOW_REPO_BUILD") ?? string.Empty).Trim().ToLowerInvariant();
+        return raw is "1" or "true" or "yes";
+    }
+
+    private IEnumerable<string> TrustedBuildPolicyPaths()
+    {
+        if (RepoBuildPolicyTrusted())
+        {
+            yield return Path.Combine(_editor.Root, ".tokensafe", "oumv.json");
+        }
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(home))
+        {
+            yield return Path.Combine(home, ".tokensafe", "oumv.json");
+        }
+    }
+
+    private static IReadOnlyList<string> TokenizeCommand(string command)
+    {
+        var argv = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var inToken = false;
+        char quote = '\0';
+        for (var i = 0; i < command.Length; i++)
+        {
+            var ch = command[i];
+            if (ch == '\0')
+                throw new OumvException(OumvErrorCode.InvalidParams, "INVALID_PARAMS: build command contains NUL byte");
+            if (quote != '\0')
+            {
+                if (ch == quote)
+                {
+                    quote = '\0';
+                    inToken = true;
+                }
+                else if (quote == '"' && ch == '\\' && i + 1 < command.Length)
+                {
+                    current.Append(command[++i]);
+                    inToken = true;
+                }
+                else
+                {
+                    current.Append(ch);
+                    inToken = true;
+                }
+                continue;
+            }
+            if (ch is '\'' or '"')
+            {
+                quote = ch;
+                inToken = true;
+                continue;
+            }
+            if (ch == '\\' && i + 1 < command.Length)
+            {
+                current.Append(command[++i]);
+                inToken = true;
+                continue;
+            }
+            if (char.IsWhiteSpace(ch))
+            {
+                if (inToken)
+                {
+                    argv.Add(current.ToString());
+                    current.Clear();
+                    inToken = false;
+                }
+                continue;
+            }
+            current.Append(ch);
+            inToken = true;
+        }
+        if (quote != '\0')
+            throw new OumvException(OumvErrorCode.InvalidParams, "INVALID_PARAMS: unterminated quote in build command");
+        if (inToken) argv.Add(current.ToString());
+        if (argv.Count == 0)
+            throw new OumvException(OumvErrorCode.InvalidParams, "INVALID_PARAMS: empty build command");
+        return argv;
+    }
+
+    /// <summary>§14.3 allowlist: option, env and trusted user/opted-in repo oumv.json build.allowlist.</summary>
     private HashSet<string> BuildAllowlistEntries()
     {
         var entries = new HashSet<string>(StringComparer.Ordinal) { "true", "false" };
@@ -1698,53 +1780,65 @@ public sealed class OumvRuntime
             entries.Add((entry ?? string.Empty).Trim());
         foreach (var entry in (Environment.GetEnvironmentVariable("TOKENSAFE_OUMV_BUILD_ALLOWLIST") ?? string.Empty).Split(','))
             entries.Add(entry.Trim());
-        try
+        foreach (var policyPath in TrustedBuildPolicyPaths())
         {
-            var raw = File.ReadAllText(Path.Combine(_editor.Root, ".tokensafe", "oumv.json"));
-            if (JsonNode.Parse(raw) is JsonObject policy && policy["build"]?["allowlist"] is JsonArray list)
+            try
             {
-                foreach (var node in list) entries.Add((OumvJson.Str(node) ?? string.Empty).Trim());
+                if (!File.Exists(policyPath)) continue;
+                var raw = File.ReadAllText(policyPath);
+                if (JsonNode.Parse(raw) is JsonObject policy && policy["build"]?["allowlist"] is JsonArray list)
+                {
+                    foreach (var node in list) entries.Add((OumvJson.Str(node) ?? string.Empty).Trim());
+                }
             }
-        }
-        catch
-        {
-            // No policy file (or an unreadable one): only the configured entries apply.
+            catch
+            {
+                // Unreadable policy file: keep other configured entries.
+            }
         }
         entries.Remove(string.Empty);
         return entries;
     }
 
     /// <summary>
-    /// The command THIS project declared, or null. Policy <c>commands.build</c>
+    /// The command THIS project declared, or null. Trusted policy <c>commands.build</c>
     /// wins; otherwise a Makefile <c>build</c> target or a .NET solution/project
     /// is the project's own entry point. Nothing declared means an honest skip;
     /// the runtime never substitutes a tool it prefers.
     /// </summary>
-    private (string Command, string Source)? ProjectBuildCommand()
+    private (string Command, IReadOnlyList<string> Argv, string Source)? ProjectBuildCommand()
     {
-        try
+        foreach (var policyPath in TrustedBuildPolicyPaths())
         {
-            var raw = File.ReadAllText(Path.Combine(_editor.Root, ".tokensafe", "oumv.json"));
-            if (JsonNode.Parse(raw) is JsonObject policy)
+            try
             {
-                var declared = policy["commands"]?["build"] ?? policy["build"]?["command"];
-                if (declared is JsonArray array)
+                if (!File.Exists(policyPath)) continue;
+                var raw = File.ReadAllText(policyPath);
+                if (JsonNode.Parse(raw) is JsonObject policy)
                 {
-                    var argv = array.Select(node => OumvJson.Str(node) ?? string.Empty)
-                        .Where(part => part.Trim().Length > 0)
-                        .Select(QuoteArg)
-                        .ToList();
-                    if (argv.Count > 0) return (string.Join(" ", argv), "policy");
-                }
-                else if (OumvJson.Str(declared) is { } text && text.Trim().Length > 0)
-                {
-                    return (text.Trim(), "policy");
+                    var declared = policy["commands"]?["build"] ?? policy["build"]?["command"];
+                    if (declared is JsonArray array)
+                    {
+                        var argv = array.Select(node => (OumvJson.Str(node) ?? string.Empty).Trim())
+                            .Where(part => part.Length > 0)
+                            .ToList();
+                        if (argv.Count > 0)
+                        {
+                            var display = string.Join(" ", argv.Select(QuoteArg));
+                            return (display, argv, "policy");
+                        }
+                    }
+                    else if (OumvJson.Str(declared) is { } text && text.Trim().Length > 0)
+                    {
+                        var trimmed = text.Trim();
+                        return (trimmed, TokenizeCommand(trimmed), "policy");
+                    }
                 }
             }
-        }
-        catch
-        {
-            // No policy file: fall through to the project's own manifest.
+            catch
+            {
+                // No/invalid policy file: try next source.
+            }
         }
         try
         {
@@ -1755,13 +1849,14 @@ public sealed class OumvRuntime
                 {
                     if (line.StartsWith('\t') || line.StartsWith('#')) continue;
                     var colon = line.IndexOf(':');
-                    if (colon > 0 && line[..colon].Trim() == "build") return ("make build", "project");
+                    if (colon > 0 && line[..colon].Trim() == "build")
+                        return ("make build", new[] { "make", "build" }, "project");
                 }
             }
             if (Directory.EnumerateFiles(_editor.Root, "*.sln").Any()
                 || Directory.EnumerateFiles(_editor.Root, "*.csproj").Any())
             {
-                return ("dotnet build", "project");
+                return ("dotnet build", new[] { "dotnet", "build" }, "project");
             }
         }
         catch
@@ -1780,16 +1875,32 @@ public sealed class OumvRuntime
     {
         cancellationToken.ThrowIfCancellationRequested();
         var requested = OumvJson.Str(parameters["command"])?.Trim();
-        string? command;
+        string command;
+        IReadOnlyList<string> argv;
         string source;
         if (!string.IsNullOrEmpty(requested))
         {
             command = requested;
             source = "client";
+            // §14.3: check allowlist BEFORE tokenizing so disallowed commands fail with security_violation.
+            if (!BuildAllowlistEntries().Contains(requested))
+            {
+                throw new OumvException(
+                    OumvErrorCode.SecurityViolation,
+                    "SECURITY_VIOLATION: build command is not in the configured allowlist " +
+                    "(set TOKENSAFE_OUMV_BUILD_ALLOWLIST or trusted ~/.tokensafe/oumv.json build.allowlist)",
+                    new Dictionary<string, object?>
+                    {
+                        ["reason"] = "build_command_not_allowed",
+                        ["command"] = requested,
+                    });
+            }
+            argv = TokenizeCommand(requested);
         }
         else if (!string.IsNullOrEmpty(_options.BuildCommand))
         {
             command = _options.BuildCommand;
+            argv = TokenizeCommand(_options.BuildCommand);
             source = "option";
         }
         else
@@ -1800,38 +1911,26 @@ public sealed class OumvRuntime
                 return OumvJson.Obj(
                     ("status", "skipped"), ("command", "none"), ("commandSource", "none"),
                     ("diagnostics", new JsonArray()),
-                    ("skipReason", "no build command is declared in this project; set commands.build in .tokensafe/oumv.json or pass params.command"));
+                    ("skipReason", "no build command is declared in this project; set TOKENSAFE_OUMV_ALLOW_REPO_BUILD=1 for .tokensafe/oumv.json or pass params.command"));
             }
             command = declared.Value.Command;
+            argv = declared.Value.Argv;
             source = declared.Value.Source;
         }
         var timeoutMs = Math.Clamp(OumvJson.Int(parameters["timeoutMs"]) ?? 120_000, 1_000, 600_000);
-        // §14.3: a client-supplied command is executable code. The host's own default
-        // runs as configured; a client-named command must be allowlisted.
-        if (!string.IsNullOrEmpty(requested) && !BuildAllowlistEntries().Contains(requested))
-        {
-            throw new OumvException(
-                OumvErrorCode.SecurityViolation,
-                "SECURITY_VIOLATION: build command is not in the configured allowlist " +
-                "(set TOKENSAFE_OUMV_BUILD_ALLOWLIST or .tokensafe/oumv.json build.allowlist)",
-                new Dictionary<string, object?>
-                {
-                    ["reason"] = "build_command_not_allowed",
-                    ["command"] = requested,
-                });
-        }
 
-        var isWindows = OperatingSystem.IsWindows();
         var startInfo = new ProcessStartInfo
         {
-            FileName = isWindows ? "cmd.exe" : "/bin/sh",
+            FileName = argv[0],
             WorkingDirectory = _editor.Root,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
         };
-        if (isWindows) { startInfo.ArgumentList.Add("/c"); startInfo.ArgumentList.Add(command); }
-        else { startInfo.ArgumentList.Add("-c"); startInfo.ArgumentList.Add(command); }
+        for (var i = 1; i < argv.Count; i++)
+        {
+            startInfo.ArgumentList.Add(argv[i]);
+        }
 
         var stopwatch = Stopwatch.StartNew();
         using var process = new Process { StartInfo = startInfo };
@@ -1953,35 +2052,93 @@ public sealed class OumvRuntime
             ("truncated", outcome.Truncated), ("driver", _sandbox.Driver));
     }
 
+    private static string StripSqlCommentsAndStrings(string sql)
+    {
+        var sb = new System.Text.StringBuilder(sql.Length);
+        var n = sql.Length;
+        var i = 0;
+        while (i < n)
+        {
+            var ch = sql[i];
+            var next = i + 1 < n ? sql[i + 1] : '\0';
+            if (ch == '-' && next == '-')
+            {
+                i += 2;
+                while (i < n && sql[i] != '\n') i++;
+                sb.Append(' ');
+                continue;
+            }
+            if (ch == '/' && next == '*')
+            {
+                i += 2;
+                while (i + 1 < n && !(sql[i] == '*' && sql[i + 1] == '/')) i++;
+                i = Math.Min(n, i + 2);
+                sb.Append(' ');
+                continue;
+            }
+            if (ch is '\'' or '"' or '`')
+            {
+                var quote = ch;
+                i++;
+                while (i < n)
+                {
+                    var cur = sql[i];
+                    if (cur == '\\' && quote != '"' && i + 1 < n)
+                    {
+                        i += 2;
+                        continue;
+                    }
+                    if (cur == quote)
+                    {
+                        if (i + 1 < n && sql[i + 1] == quote)
+                        {
+                            i += 2;
+                            continue;
+                        }
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                sb.Append(quote == '\'' ? " ' ' " : " ident ");
+                continue;
+            }
+            sb.Append(ch);
+            i++;
+        }
+        return sb.ToString();
+    }
+
     private static bool IsReadOnlySql(string sql)
     {
-        var trimmed = sql.TrimStart();
-        while (true)
+        var stripped = System.Text.RegularExpressions.Regex.Replace(StripSqlCommentsAndStrings(sql), "\\s+", " ").Trim().ToUpperInvariant();
+        while (stripped.EndsWith(';')) stripped = stripped[..^1].TrimEnd();
+        if (string.IsNullOrEmpty(stripped)) return false;
+        if (stripped.Contains(';')) return false;
+
+        var match = System.Text.RegularExpressions.Regex.Match(stripped, "^[A-Z]+");
+        if (!match.Success) return false;
+        var keyword = match.Value;
+        if (keyword is not ("SELECT" or "EXPLAIN" or "PRAGMA" or "WITH" or "VALUES" or "SHOW" or "DESCRIBE"))
+            return false;
+
+        if (System.Text.RegularExpressions.Regex.IsMatch(
+                stripped,
+                "\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|MERGE|UPSERT|CALL|EXEC|EXECUTE|ATTACH|DETACH|VACUUM|REINDEX|GRANT|REVOKE|COPY|LOAD|IMPORT|WRITABLE_SCHEMA)\\b")
+            || System.Text.RegularExpressions.Regex.IsMatch(stripped, "\\bINTO\\s+(OUTFILE|DUMPFILE)\\b"))
         {
-            if (trimmed.StartsWith("--", StringComparison.Ordinal))
-            {
-                var newline = trimmed.IndexOf('\n');
-                if (newline < 0) return false;
-                trimmed = trimmed[(newline + 1)..].TrimStart();
-                continue;
-            }
-            if (trimmed.StartsWith("/*", StringComparison.Ordinal))
-            {
-                var end = trimmed.IndexOf("*/", StringComparison.Ordinal);
-                if (end < 0) return false;
-                trimmed = trimmed[(end + 2)..].TrimStart();
-                continue;
-            }
-            break;
+            return false;
         }
 
-        var match = System.Text.RegularExpressions.Regex.Match(trimmed, "^[A-Za-z]+");
-        if (!match.Success) return false;
-        var keyword = match.Value.ToUpperInvariant();
-        if (keyword is not ("SELECT" or "EXPLAIN" or "PRAGMA" or "WITH" or "VALUES" or "SHOW" or "DESCRIBE")) return false;
-        // One statement only: a stacked write after a semicolon is a write.
-        var withoutTrailing = trimmed.TrimEnd().TrimEnd(';');
-        return !withoutTrailing.Contains(';');
+        if (keyword == "PRAGMA" && (stripped.Contains('=')
+            || System.Text.RegularExpressions.Regex.IsMatch(
+                stripped,
+                "^PRAGMA\\s+(?:[A-Z0-9_]+\\.)?(WRITABLE_SCHEMA|JOURNAL_MODE|SYNCHRONOUS|FOREIGN_KEYS|TEMP_STORE|LOCKING_MODE|AUTO_VACUUM|USER_VERSION|APPLICATION_ID)\\b")))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private static Dictionary<string, string> ReadHeaders(JsonNode? node)

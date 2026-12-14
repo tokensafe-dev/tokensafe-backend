@@ -17,7 +17,7 @@ import {
   unsupported,
 } from './errors.js';
 import { resolveWorkspacePath, splitSourceTarget } from './paths.js';
-import { buildCommandAllowed, projectBuildCommand } from './env.js';
+import { buildCommandAllowed, projectBuildCommand, tokenizeCommand } from './env.js';
 import { SessionRegistry, credentialFingerprint } from './sessions.js';
 import { CancellationRegistry, requestCancelled } from './cancellation.js';
 import type { BrowserBridge, BrowserSnapshot } from './browser/types.js';
@@ -1259,7 +1259,11 @@ export class OumvRuntime {
       String(params.sessionId ?? ''),
       String(params.requestId ?? '')
     );
-    const [argv0, ...argvRest] = command.split(/\s+/);
+    const argv = 'argv' in selected && Array.isArray(selected.argv) ? selected.argv : tokenizeCommand(command);
+    if (argv.length === 0) {
+      throw invalidParams('build command is empty');
+    }
+    const [argv0, ...argvRest] = argv;
     const timeoutMs = Math.max(1000, Math.min(Number(params.timeoutMs) || 120000, 600000));
     const started = Date.now();
     const diagnostics: Array<Record<string, unknown>> = [];

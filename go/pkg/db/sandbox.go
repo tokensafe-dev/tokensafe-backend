@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -56,6 +57,70 @@ var allowedQueryPrefixes = map[string]bool{
 	"SELECT": true, "EXPLAIN": true, "PRAGMA": true, "WITH": true,
 }
 
+var forbiddenReadQueryKeywords = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|GRANT|REVOKE|LOCK|SET|LOAD_FILE|LO_EXPORT|LO_IMPORT)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b`)
+
+// stripSQLCommentsAndStrings removes comments and string literals so validation
+// rejects stacked statements and mutating DML/DDL keywords outside quotes.
+func stripSQLCommentsAndStrings(sql string) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(sql))
+	n := len(sql)
+	for i := 0; i < n; {
+		ch := sql[i]
+		next := byte(0)
+		if i+1 < n {
+			next = sql[i+1]
+		}
+		if ch == '-' && next == '-' {
+			nl := strings.IndexByte(sql[i:], '\n')
+			if nl < 0 {
+				return b.String(), true
+			}
+			b.WriteByte(' ')
+			i += nl + 1
+			continue
+		}
+		if ch == '/' && next == '*' {
+			end := strings.Index(sql[i+2:], "*/")
+			if end < 0 {
+				return "", false
+			}
+			b.WriteByte(' ')
+			i += 2 + end + 2
+			continue
+		}
+		if ch == '\'' || ch == '"' || ch == '`' {
+			quote := ch
+			i++
+			closed := false
+			for i < n {
+				if sql[i] == quote {
+					if i+1 < n && sql[i+1] == quote {
+						i += 2
+						continue
+					}
+					closed = true
+					i++
+					break
+				}
+				if sql[i] == '\\' && quote != '"' {
+					i += 2
+					continue
+				}
+				i++
+			}
+			if !closed {
+				return "", false
+			}
+			b.WriteString(" _LIT_ ")
+			continue
+		}
+		b.WriteByte(ch)
+		i++
+	}
+	return b.String(), true
+}
+
 // ReadQuery executes a read-only statement with a hard row cap. Non-read-only
 // statements are refused with an error the runtime maps to -32003.
 func (s *Sandbox) ReadQuery(ctx context.Context, statement string, args []interface{}, limit int) (*ReadQueryResult, error) {
@@ -69,9 +134,27 @@ func (s *Sandbox) ReadQuery(ctx context.Context, statement string, args []interf
 	if trimmed == "" {
 		return nil, fmt.Errorf("empty statement")
 	}
-	first := strings.FieldsFunc(trimmed, func(r rune) bool { return r == ' ' || r == '(' || r == '\n' || r == '\t' })[0]
-	if !allowedQueryPrefixes[strings.ToUpper(first)] {
+	stripped, ok := stripSQLCommentsAndStrings(trimmed)
+	if !ok {
+		return nil, fmt.Errorf("malformed SQL comment or string literal")
+	}
+	strippedTrimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(stripped), ";"))
+	if strippedTrimmed == "" || strings.Contains(strippedTrimmed, ";") {
+		return nil, fmt.Errorf("only a single read-only statement is accepted")
+	}
+	fields := strings.FieldsFunc(strippedTrimmed, func(r rune) bool { return r == ' ' || r == '(' || r == '\n' || r == '\t' })
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("empty statement")
+	}
+	first := strings.ToUpper(fields[0])
+	if !allowedQueryPrefixes[first] {
 		return nil, fmt.Errorf("only SELECT/EXPLAIN/PRAGMA/WITH statements are accepted")
+	}
+	if first == "PRAGMA" && (strings.Contains(strippedTrimmed, "=") || strings.Contains(strings.ToUpper(strippedTrimmed), "WRITABLE_SCHEMA")) {
+		return nil, fmt.Errorf("mutating PRAGMA statements are forbidden")
+	}
+	if forbiddenReadQueryKeywords.MatchString(strippedTrimmed) {
+		return nil, fmt.Errorf("mutating SQL statements are forbidden in read-only query")
 	}
 	if limit <= 0 {
 		limit = 100

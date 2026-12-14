@@ -359,13 +359,25 @@ public sealed class RuntimeTests : IDisposable
         var baseline = await Call("oumv/build", new JsonObject { ["command"] = "false" });
         Assert.Equal("failed", baseline!["result"]!["status"]!.GetValue<string>());
 
-        // The workspace policy admits exactly the configured command.
+        // Repo-local .tokensafe/oumv.json is ignored by default unless explicitly opted in.
         Directory.CreateDirectory(Path.Combine(_workspace, ".tokensafe"));
         File.WriteAllText(
             Path.Combine(_workspace, ".tokensafe", "oumv.json"),
             "{\"build\":{\"allowlist\":[\"echo allowed\"]}}");
-        var allowed = await Call("oumv/build", new JsonObject { ["command"] = "echo allowed" });
-        Assert.Equal("passed", allowed!["result"]!["status"]!.GetValue<string>());
+        var unopted = await Call("oumv/build", new JsonObject { ["command"] = "echo allowed" });
+        Assert.Equal(-32003, unopted!["error"]!["code"]!.GetValue<int>());
+
+        var prevOptIn = Environment.GetEnvironmentVariable("TOKENSAFE_OUMV_ALLOW_REPO_BUILD");
+        Environment.SetEnvironmentVariable("TOKENSAFE_OUMV_ALLOW_REPO_BUILD", "1");
+        try
+        {
+            var allowed = await Call("oumv/build", new JsonObject { ["command"] = "echo allowed" });
+            Assert.Equal("passed", allowed!["result"]!["status"]!.GetValue<string>());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TOKENSAFE_OUMV_ALLOW_REPO_BUILD", prevOptIn);
+        }
     }
 
     [Fact]
@@ -762,6 +774,13 @@ public sealed class RuntimeTests : IDisposable
 
         var stacked = await Call("oumv/query", new JsonObject { ["sql"] = "SELECT 1; DROP TABLE fixture" });
         Assert.Equal(OumvErrorCode.SecurityViolation, ErrorCode(stacked));
+
+        var cteWrite = await Call("oumv/query",
+            new JsonObject { ["sql"] = "WITH d AS (DELETE FROM fixture RETURNING id) SELECT * FROM d" });
+        Assert.Equal(OumvErrorCode.SecurityViolation, ErrorCode(cteWrite));
+
+        var pragmaWrite = await Call("oumv/query", new JsonObject { ["sql"] = "PRAGMA writable_schema = 1" });
+        Assert.Equal(OumvErrorCode.SecurityViolation, ErrorCode(pragmaWrite));
     }
 
     [Fact]

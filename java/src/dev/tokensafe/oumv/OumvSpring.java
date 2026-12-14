@@ -211,7 +211,8 @@ public final class OumvSpring {
             if (origin != null && !originAllowed(origin.trim())) {
                 return "origin_not_allowed";
             }
-            if (!tokenConfigured && hostHeader != null && !hostAllowed(hostHeader.trim())) {
+            if (!tokenConfigured
+                    && (hostHeader == null || hostHeader.trim().isEmpty() || !hostAllowed(hostHeader.trim()))) {
                 return "host_not_allowed";
             }
             return null;
@@ -3937,6 +3938,99 @@ public final class OumvSpring {
         private static final List<String> READ_QUERY_PREFIXES =
                 Arrays.asList("SELECT", "EXPLAIN", "PRAGMA", "WITH");
 
+        private static final java.util.regex.Pattern FORBIDDEN_READ_SQL_KEYWORDS =
+                java.util.regex.Pattern.compile(
+                        "\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|MERGE|UPSERT|CALL|EXEC|EXECUTE|ATTACH|DETACH|VACUUM|REINDEX|GRANT|REVOKE|COPY|LOAD|IMPORT|WRITABLE_SCHEMA)\\b");
+
+        private static final java.util.regex.Pattern INTO_OUTFILE_PATTERN =
+                java.util.regex.Pattern.compile("\\bINTO\\s+(OUTFILE|DUMPFILE)\\b");
+
+        private static final java.util.regex.Pattern MUTATING_PRAGMA_PATTERN =
+                java.util.regex.Pattern.compile(
+                        "^PRAGMA\\s+(?:[A-Z0-9_]+\\.)?(WRITABLE_SCHEMA|JOURNAL_MODE|SYNCHRONOUS|FOREIGN_KEYS|TEMP_STORE|LOCKING_MODE|AUTO_VACUUM|USER_VERSION|APPLICATION_ID)\\b");
+
+        /** Strip SQL line/block comments and quoted literals so checks inspect syntax only. */
+        static String stripSqlCommentsAndStrings(String sql) {
+            StringBuilder out = new StringBuilder(sql.length());
+            int n = sql.length();
+            int i = 0;
+            while (i < n) {
+                char ch = sql.charAt(i);
+                char next = i + 1 < n ? sql.charAt(i + 1) : '\0';
+                if (ch == '-' && next == '-') {
+                    i += 2;
+                    while (i < n && sql.charAt(i) != '\n') i++;
+                    out.append(' ');
+                    continue;
+                }
+                if (ch == '/' && next == '*') {
+                    i += 2;
+                    while (i + 1 < n && !(sql.charAt(i) == '*' && sql.charAt(i + 1) == '/')) i++;
+                    i = Math.min(n, i + 2);
+                    out.append(' ');
+                    continue;
+                }
+                if (ch == '\'' || ch == '"' || ch == '`') {
+                    char quote = ch;
+                    i++;
+                    while (i < n) {
+                        char cur = sql.charAt(i);
+                        if (cur == '\\' && quote != '"' && i + 1 < n) {
+                            i += 2;
+                            continue;
+                        }
+                        if (cur == quote) {
+                            if (i + 1 < n && sql.charAt(i + 1) == quote) {
+                                i += 2;
+                                continue;
+                            }
+                            i++;
+                            break;
+                        }
+                        i++;
+                    }
+                    out.append(quote == '\'' ? " ' ' " : " ident ");
+                    continue;
+                }
+                out.append(ch);
+                i++;
+            }
+            return out.toString();
+        }
+
+        static String validateReadOnlySql(String sql) {
+            String stripped = stripSqlCommentsAndStrings(sql).replaceAll("\\s+", " ").trim().toUpperCase(Locale.ROOT);
+            while (stripped.endsWith(";")) {
+                stripped = stripped.substring(0, stripped.length() - 1).trim();
+            }
+            if (stripped.isEmpty()) {
+                return "empty_sql";
+            }
+            if (stripped.contains(";")) {
+                return "multiple_statements";
+            }
+            boolean readOnlyStatement = false;
+            for (String prefix : READ_QUERY_PREFIXES) {
+                if (stripped.equals(prefix) || stripped.startsWith(prefix + " ")) {
+                    readOnlyStatement = true;
+                    break;
+                }
+            }
+            if (!readOnlyStatement) {
+                return "prefix_forbidden";
+            }
+            if (FORBIDDEN_READ_SQL_KEYWORDS.matcher(stripped).find()
+                    || INTO_OUTFILE_PATTERN.matcher(stripped).find()) {
+                return "mutating_keyword";
+            }
+            if (stripped.startsWith("PRAGMA ")) {
+                if (stripped.contains("=") || MUTATING_PRAGMA_PATTERN.matcher(stripped).find()) {
+                    return "mutating_pragma";
+                }
+            }
+            return null;
+        }
+
         Map<String, Object> query(Map<String, Object> params) throws RpcException {
             // §3.1 rule 5 / §14.2: workspace policy keeps the method registered and the
             // capability advertised; the refusal happens before the statement allow-list.
@@ -3952,24 +4046,14 @@ public final class OumvSpring {
             if (sql.isEmpty()) {
                 throw RpcException.invalidParams("missing_sql", "oumv/query requires a sql string");
             }
-            String normalized = sql.replaceAll("\\s+", " ").trim().toUpperCase(Locale.ROOT);
-            // One statement only: a stacked "SELECT 1; DROP TABLE" is not a read.
-            String withoutTrailingSemicolon = normalized.endsWith(";")
-                    ? normalized.substring(0, normalized.length() - 1) : normalized;
-            if (withoutTrailingSemicolon.contains(";")) {
+            String sqlError = validateReadOnlySql(sql);
+            if ("multiple_statements".equals(sqlError)) {
                 throw RpcException.security("query_forbidden",
                         "oumv/query accepts a single read-only statement");
             }
-            boolean readOnlyStatement = false;
-            for (String prefix : READ_QUERY_PREFIXES) {
-                if (withoutTrailingSemicolon.equals(prefix) || withoutTrailingSemicolon.startsWith(prefix + " ")) {
-                    readOnlyStatement = true;
-                    break;
-                }
-            }
-            if (!readOnlyStatement) {
+            if (sqlError != null) {
                 throw RpcException.security("query_forbidden",
-                        "only " + String.join("/", READ_QUERY_PREFIXES) + " statements are accepted");
+                        "only read-only " + String.join("/", READ_QUERY_PREFIXES) + " statements are accepted");
             }
             int limit = 100;
             Object requestedLimit = params.get("limit");
@@ -4001,7 +4085,30 @@ public final class OumvSpring {
                 try {
                     connection.setReadOnly(true);
                 } catch (SQLException ignored) {
-                    // Some drivers refuse the hint; the allow-list above still holds.
+                    // Some drivers refuse the hint; read-only tx + rollback below still hold.
+                }
+                boolean previousAutoCommit = true;
+                boolean txStarted = false;
+                try {
+                    previousAutoCommit = connection.getAutoCommit();
+                    if (previousAutoCommit) {
+                        connection.setAutoCommit(false);
+                        txStarted = true;
+                    }
+                } catch (SQLException ignored) {
+                    // Drivers without transaction support fall back to autocommit read.
+                }
+                String urlLower = opts.dbUrl.toLowerCase(Locale.ROOT);
+                try (java.sql.Statement ro = connection.createStatement()) {
+                    if (urlLower.startsWith("jdbc:sqlite:")) {
+                        ro.execute("PRAGMA query_only = 1");
+                    } else if (urlLower.startsWith("jdbc:postgresql:")
+                            || urlLower.startsWith("jdbc:mysql:")
+                            || urlLower.startsWith("jdbc:mariadb:")) {
+                        ro.execute("SET TRANSACTION READ ONLY");
+                    }
+                } catch (SQLException ignored) {
+                    // Driver/DB dialect did not accept session read-only pragma; tx rollback still rolls back writes.
                 }
                 try (PreparedStatement statement = connection.prepareStatement(sql)) {
                     statement.setMaxRows(limit + 1);
@@ -4034,6 +4141,17 @@ public final class OumvSpring {
                             rows.add(row);
                         }
                     }
+                } finally {
+                    if (txStarted) {
+                        try {
+                            connection.rollback();
+                        } catch (SQLException ignored) {
+                        }
+                        try {
+                            connection.setAutoCommit(previousAutoCommit);
+                        } catch (SQLException ignored) {
+                        }
+                    }
                 }
             } catch (SQLException error) {
                 throw new RpcException(-32603, "INTERNAL_ERROR: query failed: " + error.getMessage(),
@@ -4051,7 +4169,85 @@ public final class OumvSpring {
 
         // ---- build (wire 1.6.0, §14.3): run a command, return structured diagnostics
 
-        /** §14.3 allowlist: options/env plus .tokensafe/oumv.json build.allowlist. */
+        static boolean repoBuildPolicyTrusted() {
+            String raw = System.getenv("TOKENSAFE_OUMV_ALLOW_REPO_BUILD");
+            if (raw == null) return false;
+            String normalized = raw.trim().toLowerCase(Locale.ROOT);
+            return normalized.equals("1") || normalized.equals("true") || normalized.equals("yes");
+        }
+
+        List<Path> trustedBuildPolicyPaths() {
+            List<Path> paths = new ArrayList<>();
+            if (repoBuildPolicyTrusted()) {
+                paths.add(ws.root.resolve(".tokensafe").resolve("oumv.json"));
+            }
+            String home = System.getProperty("user.home");
+            if (home != null && !home.isBlank()) {
+                paths.add(Path.of(home, ".tokensafe", "oumv.json"));
+            }
+            return paths;
+        }
+
+        /** Split a shell-style command string into argv without invoking /bin/sh. */
+        static List<String> tokenizeCommand(String command) throws RpcException {
+            List<String> argv = new ArrayList<>();
+            StringBuilder current = new StringBuilder();
+            boolean inToken = false;
+            char quote = '\0';
+            for (int i = 0; i < command.length(); i++) {
+                char ch = command.charAt(i);
+                if (ch == '\0') {
+                    throw RpcException.invalidParams("invalid_command", "command contains NUL byte");
+                }
+                if (quote != '\0') {
+                    if (ch == quote) {
+                        quote = '\0';
+                        inToken = true;
+                    } else if (quote == '"' && ch == '\\' && i + 1 < command.length()) {
+                        current.append(command.charAt(++i));
+                        inToken = true;
+                    } else {
+                        current.append(ch);
+                        inToken = true;
+                    }
+                    continue;
+                }
+                if (ch == '\'' || ch == '"') {
+                    quote = ch;
+                    inToken = true;
+                    continue;
+                }
+                if (ch == '\\' && i + 1 < command.length()) {
+                    current.append(command.charAt(++i));
+                    inToken = true;
+                    continue;
+                }
+                if (Character.isWhitespace(ch)) {
+                    if (inToken) {
+                        argv.add(current.toString());
+                        current.setLength(0);
+                        inToken = false;
+                    }
+                    continue;
+                }
+                current.append(ch);
+                inToken = true;
+            }
+            if (quote != '\0') {
+                throw RpcException.invalidParams("invalid_command", "unterminated quote in command");
+            }
+            if (inToken) {
+                argv.add(current.toString());
+            }
+            if (argv.isEmpty()) {
+                throw RpcException.invalidParams("invalid_command", "empty build command");
+            }
+            return argv;
+        }
+
+        private record BuildCommandSpec(String displayCommand, List<String> argv, String source) {}
+
+        /** §14.3 allowlist: options/env plus trusted user policy (or repo policy when opted in). */
         boolean buildCommandAllowed(String command) {
             List<String> allowed = new ArrayList<>(List.of("true", "false"));
             if (opts.buildAllowlist != null) {
@@ -4059,22 +4255,25 @@ public final class OumvSpring {
                     allowed.add(entry.trim());
                 }
             }
-            try {
-                String raw = Files.readString(ws.root.resolve(".tokensafe").resolve("oumv.json"));
-                Object parsed = Json.parse(raw);
-                if (parsed instanceof Map<?, ?>) {
-                    Object build = ((Map<?, ?>) parsed).get("build");
-                    if (build instanceof Map<?, ?>) {
-                        Object list = ((Map<?, ?>) build).get("allowlist");
-                        if (list instanceof List<?>) {
-                            for (Object entry : (List<?>) list) {
-                                allowed.add(String.valueOf(entry).trim());
+            for (Path policyPath : trustedBuildPolicyPaths()) {
+                try {
+                    if (!Files.exists(policyPath)) continue;
+                    String raw = Files.readString(policyPath);
+                    Object parsed = Json.parse(raw);
+                    if (parsed instanceof Map<?, ?>) {
+                        Object build = ((Map<?, ?>) parsed).get("build");
+                        if (build instanceof Map<?, ?>) {
+                            Object list = ((Map<?, ?>) build).get("allowlist");
+                            if (list instanceof List<?>) {
+                                for (Object entry : (List<?>) list) {
+                                    allowed.add(String.valueOf(entry).trim());
+                                }
                             }
                         }
                     }
+                } catch (Exception ignored) {
+                    // Unreadable policy file: keep other configured entries.
                 }
-            } catch (Exception ignored) {
-                // No policy file (or an unreadable one): the configured entries stand.
             }
             return allowed.contains(command.trim());
         }
@@ -4084,30 +4283,34 @@ public final class OumvSpring {
             if (!requested.isEmpty() && !buildCommandAllowed(requested)) {
                 throw RpcException.security("build_command_not_allowed",
                         "build command is not in the configured allowlist "
-                                + "(set TOKENSAFE_OUMV_BUILD_ALLOWLIST or .tokensafe/oumv.json build.allowlist)");
+                                + "(set TOKENSAFE_OUMV_BUILD_ALLOWLIST or trusted ~/.tokensafe/oumv.json build.allowlist)");
             }
             String command = requested;
+            List<String> argv;
             String source = requested.isEmpty() ? "" : "client";
             if (command.isEmpty()) {
-                // No client command: run what the project declared (policy, then
+                // No client command: run what the project declared (trusted policy, then
                 // the Maven/Gradle wrapper). The per-file verify template answers
                 // "does this file compile", not "does the project build", so it
                 // is never the build default.
-                String[] declared = projectBuildCommand();
+                BuildCommandSpec declared = projectBuildCommand();
                 if (declared == null) {
                     return map(
                             "status", "skipped",
                             "command", "none",
                             "commandSource", "none",
                             "diagnostics", list(),
-                            "skipReason", "no build command is declared in this project; set commands.build in .tokensafe/oumv.json or pass command",
+                            "skipReason", "no build command is declared in this project; set TOKENSAFE_OUMV_ALLOW_REPO_BUILD=1 for .tokensafe/oumv.json or pass command",
                             "durationMs", 0.0);
                 }
-                command = declared[0];
-                source = declared[1];
+                command = declared.displayCommand();
+                argv = declared.argv();
+                source = declared.source();
+            } else {
+                argv = tokenizeCommand(command);
             }
             long started = System.nanoTime();
-            VerifyRun run = runCommand(command, intParam(params, "timeoutMs", 0), tokenFor(params));
+            VerifyRun run = runCommandArgv(argv, command, intParam(params, "timeoutMs", 0), tokenFor(params));
             List<Object> diagnostics = new ArrayList<>();
             if (!run.passed) {
                 diagnostics.add(map(
@@ -4124,44 +4327,63 @@ public final class OumvSpring {
                     "durationMs", (System.nanoTime() - started) / 1_000_000.0);
         }
 
-        /** The command THIS project declared as [command, source], or null. */
-        String[] projectBuildCommand() {
-            try {
-                Path policyPath = ws.root.resolve(".tokensafe").resolve("oumv.json");
-                Object parsed = Json.parse(Files.readString(policyPath));
-                if (parsed instanceof Map<?, ?> policy) {
-                    Object commands = policy.get("commands");
-                    Object declared = commands instanceof Map<?, ?> cm ? cm.get("build") : null;
-                    if (declared == null && policy.get("build") instanceof Map<?, ?> buildTable) {
-                        declared = buildTable.get("command");
-                    }
-                    if (declared instanceof List<?> list) {
-                        StringBuilder argv = new StringBuilder();
-                        for (Object part : list) {
-                            String value = String.valueOf(part).trim();
-                            if (value.isEmpty()) continue;
-                            if (argv.length() > 0) argv.append(' ');
-                            argv.append(shellQuote(value));
+        /** The command THIS project declared from trusted policies or standard wrappers, or null. */
+        BuildCommandSpec projectBuildCommand() {
+            for (Path policyPath : trustedBuildPolicyPaths()) {
+                try {
+                    if (!Files.exists(policyPath)) continue;
+                    Object parsed = Json.parse(Files.readString(policyPath));
+                    if (parsed instanceof Map<?, ?> policy) {
+                        Object commands = policy.get("commands");
+                        Object declared = commands instanceof Map<?, ?> cm ? cm.get("build") : null;
+                        if (declared == null && policy.get("build") instanceof Map<?, ?> buildTable) {
+                            declared = buildTable.get("command");
                         }
-                        if (argv.length() > 0) return new String[]{argv.toString(), "policy"};
-                    } else if (declared instanceof String text && !text.trim().isEmpty()) {
-                        return new String[]{text.trim(), "policy"};
+                        if (declared instanceof List<?> list) {
+                            List<String> argv = new ArrayList<>();
+                            StringBuilder display = new StringBuilder();
+                            for (Object part : list) {
+                                String value = String.valueOf(part).trim();
+                                if (value.isEmpty()) continue;
+                                argv.add(value);
+                                if (display.length() > 0) display.append(' ');
+                                display.append(value.indexOf(' ') >= 0 ? shellQuote(value) : value);
+                            }
+                            if (!argv.isEmpty()) {
+                                return new BuildCommandSpec(display.toString(), argv, "policy");
+                            }
+                        } else if (declared instanceof String text && !text.trim().isEmpty()) {
+                            String trimmed = text.trim();
+                            return new BuildCommandSpec(trimmed, tokenizeCommand(trimmed), "policy");
+                        }
                     }
+                } catch (Exception ignored) {
+                    // Unreadable/invalid policy file: try next source.
                 }
-            } catch (Exception ignored) {
-                // No policy file: fall through to the project's own build wrapper.
             }
             Path mvnw = ws.root.resolve("mvnw");
             if (Files.exists(ws.root.resolve("pom.xml"))) {
-                if (Files.isExecutable(mvnw)) return new String[]{mvnw + " -q package", "project"};
-                if (onPath("mvn")) return new String[]{"mvn -q package", "project"};
+                if (Files.isExecutable(mvnw)) {
+                    List<String> argv = List.of(mvnw.toString(), "-q", "package");
+                    return new BuildCommandSpec(String.join(" ", argv), argv, "project");
+                }
+                if (onPath("mvn")) {
+                    List<String> argv = List.of("mvn", "-q", "package");
+                    return new BuildCommandSpec("mvn -q package", argv, "project");
+                }
                 return null;
             }
             for (String name : new String[]{"build.gradle", "build.gradle.kts"}) {
                 if (!Files.exists(ws.root.resolve(name))) continue;
                 Path gradlew = ws.root.resolve("gradlew");
-                if (Files.isExecutable(gradlew)) return new String[]{gradlew + " build", "project"};
-                if (onPath("gradle")) return new String[]{"gradle build", "project"};
+                if (Files.isExecutable(gradlew)) {
+                    List<String> argv = List.of(gradlew.toString(), "build");
+                    return new BuildCommandSpec(String.join(" ", argv), argv, "project");
+                }
+                if (onPath("gradle")) {
+                    List<String> argv = List.of("gradle", "build");
+                    return new BuildCommandSpec("gradle build", argv, "project");
+                }
                 return null;
             }
             Path makefile = ws.root.resolve("Makefile");
@@ -4169,7 +4391,7 @@ public final class OumvSpring {
                 for (String line : Files.readAllLines(makefile)) {
                     if (line.startsWith("\t") || line.startsWith("#") || !line.contains(":")) continue;
                     if (line.substring(0, line.indexOf(':')).trim().equals("build")) {
-                        return new String[]{"make build", "project"};
+                        return new BuildCommandSpec("make build", List.of("make", "build"), "project");
                     }
                 }
             } catch (Exception ignored) {
@@ -4192,12 +4414,17 @@ public final class OumvSpring {
         }
 
         VerifyRun runCommand(String command, int timeoutMs, CancelToken token) throws RpcException {
+            return runCommandArgv(tokenizeCommand(command), command, timeoutMs, token);
+        }
+
+        VerifyRun runCommandArgv(List<String> argv, String displayCommand, int timeoutMs, CancelToken token)
+                throws RpcException {
             VerifyRun run = new VerifyRun();
-            run.command = command;
+            run.command = displayCommand;
             long effectiveTimeout = timeoutMs > 0 ? timeoutMs : opts.verifyTimeoutMs;
             Process process = null;
             try {
-                ProcessBuilder builder = new ProcessBuilder("/bin/sh", "-c", command);
+                ProcessBuilder builder = new ProcessBuilder(argv);
                 builder.directory(ws.root.toFile());
                 builder.redirectErrorStream(true);
                 process = builder.start();

@@ -208,6 +208,23 @@ describe('Elysia cross-site guard', () => {
       app.stop();
     }
   });
+
+  it('requires auth token on the Elysia WebSocket upgrade when configured', async () => {
+    const { adapter, app, port } = await start({ authToken: 'secret-ws-token', requireAuth: true });
+    try {
+      const wsUrl = `ws://127.0.0.1:${port}/__oumv/rpc`;
+      expect(await opened(wsUrl, { Origin: 'http://localhost:3000' })).toBe(false);
+      expect(
+        await opened(wsUrl, {
+          Origin: 'http://localhost:3000',
+          'X-OUMV-Session-Token': 'secret-ws-token',
+        }),
+      ).toBe(true);
+    } finally {
+      await adapter.dispose();
+      app.stop();
+    }
+  });
 });
 
 afterAll(() => {

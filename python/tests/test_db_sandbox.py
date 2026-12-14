@@ -207,3 +207,16 @@ def test_fastapi_adopts_the_engine_the_app_already_holds(tmp_path):
     plain = FastAPI()
     unmounted = TokenSafeFastAPI(plain, auto_discover=False, project_root=str(tmp_path))
     assert unmounted.runtime.db_sandbox.has_engine() is False
+
+
+async def test_query_blocks_mutating_ctes_pragmas_and_comment_bypass():
+    engine = _engine_with_row()
+    runtime = OUMVRuntime(db_engine=engine)
+    for bad_sql in (
+        "WITH d AS (DELETE FROM items RETURNING id) SELECT * FROM d",
+        "SELECT /* ; */ 1; DROP TABLE items",
+        "PRAGMA writable_schema = 1",
+    ):
+        with pytest.raises(OumvError) as excinfo:
+            await runtime.handle_oumv_query(sql=bad_sql)
+        assert excinfo.value.code == -32003, f"{bad_sql!r} should be blocked"

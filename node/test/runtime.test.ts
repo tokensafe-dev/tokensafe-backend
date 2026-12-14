@@ -181,8 +181,18 @@ describe('OumvRuntime core', () => {
       JSON.stringify({ build: { allowlist: ['node -e process.exit(0)'] } }),
       'utf-8'
     );
-    const allowed = await runtime.build({ command: 'node -e process.exit(0)' });
-    expect(allowed.status).toBe('passed');
+    const blockedDefault = await runtime.build({ command: 'node -e process.exit(0)' }).catch((error: any) => error);
+    expect(blockedDefault.code).toBe(-32003);
+
+    const prevAllow = process.env.TOKENSAFE_OUMV_ALLOW_REPO_BUILD;
+    process.env.TOKENSAFE_OUMV_ALLOW_REPO_BUILD = '1';
+    try {
+      const allowed = await runtime.build({ command: 'node -e process.exit(0)' });
+      expect(allowed.status).toBe('passed');
+    } finally {
+      if (prevAllow === undefined) delete process.env.TOKENSAFE_OUMV_ALLOW_REPO_BUILD;
+      else process.env.TOKENSAFE_OUMV_ALLOW_REPO_BUILD = prevAllow;
+    }
   });
 
   it('creates a new file with mode=create and never overwrites', async () => {
@@ -711,6 +721,19 @@ describe('OumvRuntime core', () => {
       expect(refused.error.code).toBe(-32012);
       expect(refused.error.data.reason).toBe('rate_limited');
       expect(refused.error.data.retryAfterMs).toBeGreaterThan(0);
+    });
+
+    it('runs allowlisted quoted oumv/build commands without shell interpolation', async () => {
+      const workspace = createWorkspace();
+      cleanup = workspace.cleanup;
+      const runtime = new OumvRuntime({
+        workspaceDir: workspace.dir,
+        buildAllowlist: ['node -e "console.log(process.argv[1])" $(echo pwned)'],
+      });
+      const built: any = await runtime.build({
+        command: 'node -e "console.log(process.argv[1])" $(echo pwned)',
+      });
+      expect(built.status).toBe('passed');
     });
   });
 

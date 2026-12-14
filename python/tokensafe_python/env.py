@@ -102,23 +102,46 @@ def is_loopback_host(host: Optional[str], *, allow_in_process: bool = False) -> 
         return allow_in_process
 
 
+def repo_build_policy_allowed(env: Optional[Mapping[str, str]] = None) -> bool:
+    values = _env(env)
+    raw = str(values.get("TOKENSAFE_OUMV_ALLOW_REPO_BUILD") or "").strip().lower()
+    return raw in ("1", "true", "yes")
+
+
+def _user_policy_path(env: Optional[Mapping[str, str]] = None) -> Optional[Path]:
+    values = _env(env)
+    home = str(values.get("TOKENSAFE_HOME") or "").strip()
+    if home:
+        return Path(home) / "oumv.json"
+    return Path.home() / ".tokensafe" / "oumv.json"
+
+
+def _read_policy_allowlist(path: Optional[Path]) -> List[str]:
+    if path is None:
+        return []
+    try:
+        raw = path.read_text(encoding="utf-8")
+        policy = json.loads(raw)
+        allowlist = policy.get("build", {}).get("allowlist") if isinstance(policy, dict) else None
+        if isinstance(allowlist, list):
+            return [str(item) for item in allowlist]
+    except (OSError, ValueError):
+        pass
+    return []
+
+
 def build_allowlist(
     workspace_dir: str,
     configured: Sequence[str] = (),
     env: Optional[Mapping[str, str]] = None,
 ) -> List[str]:
-    """§14.3 allowlist: option, env, and <workspace>/.tokensafe/oumv.json build.allowlist."""
+    """§14.3 allowlist: option, env, user policy, and opted-in .tokensafe/oumv.json."""
     values = _env(env)
     entries: List[str] = list(DEFAULT_BUILD_ALLOWLIST) + [str(item) for item in configured]
     entries.extend(str(values.get("TOKENSAFE_OUMV_BUILD_ALLOWLIST") or "").split(","))
-    try:
-        raw = (Path(workspace_dir) / ".tokensafe" / "oumv.json").read_text(encoding="utf-8")
-        policy = json.loads(raw)
-        allowlist = policy.get("build", {}).get("allowlist") if isinstance(policy, dict) else None
-        if isinstance(allowlist, list):
-            entries.extend(str(item) for item in allowlist)
-    except (OSError, ValueError):
-        pass
+    entries.extend(_read_policy_allowlist(_user_policy_path(env)))
+    if repo_build_policy_allowed(env):
+        entries.extend(_read_policy_allowlist(Path(workspace_dir) / ".tokensafe" / "oumv.json"))
     seen = set()
     out: List[str] = []
     for item in entries:
@@ -138,18 +161,14 @@ def build_command_allowed(
     return str(command or "").strip() in build_allowlist(workspace_dir, configured, env)
 
 
-def project_build_command(workspace_dir: str) -> Optional[str]:
-    """The command THIS project declared, or None — never a tool we prefer.
-
-    Policy `commands.build` (string or argv) wins; otherwise a ``Makefile``
-    ``build`` target is the project's own entry point. Python has no standard
-    build-script declaration, so anything else is an honest skip.
-    """
+def _read_declared_policy_build(path: Optional[Path]) -> Optional[str]:
+    if path is None:
+        return None
     try:
-        raw = (Path(workspace_dir) / ".tokensafe" / "oumv.json").read_text(encoding="utf-8")
+        raw = path.read_text(encoding="utf-8")
         policy = json.loads(raw)
     except (OSError, ValueError):
-        policy = {}
+        return None
     if isinstance(policy, dict):
         commands = policy.get("commands")
         declared = commands.get("build") if isinstance(commands, dict) else None
@@ -162,6 +181,26 @@ def project_build_command(workspace_dir: str) -> Optional[str]:
                 return " ".join(shlex.quote(part) for part in parts)
         if isinstance(declared, str) and declared.strip():
             return declared.strip()
+    return None
+
+
+def project_build_command(
+    workspace_dir: str,
+    env: Optional[Mapping[str, str]] = None,
+) -> Optional[str]:
+    """The command THIS project declared, or None — never a tool we prefer.
+
+    User-owned `~/.tokensafe/oumv.json` (or opted-in in-repo `.tokensafe/oumv.json`)
+    `commands.build` wins; otherwise a ``Makefile`` ``build`` target is the
+    project's own entry point. Python has no standard build-script declaration.
+    """
+    user_cmd = _read_declared_policy_build(_user_policy_path(env))
+    if user_cmd:
+        return user_cmd
+    if repo_build_policy_allowed(env):
+        repo_cmd = _read_declared_policy_build(Path(workspace_dir) / ".tokensafe" / "oumv.json")
+        if repo_cmd:
+            return repo_cmd
     makefile = Path(workspace_dir) / "Makefile"
     try:
         text = makefile.read_text(encoding="utf-8", errors="replace")

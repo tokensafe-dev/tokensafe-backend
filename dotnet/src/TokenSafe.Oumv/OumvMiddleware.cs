@@ -524,6 +524,17 @@ public sealed class OumvMiddleware
                     await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "closed", cancellationToken);
                     break;
                 }
+                if (pending.Length + received.Count > MaxBodyBytes)
+                {
+                    if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                    {
+                        await socket.CloseAsync(
+                            WebSocketCloseStatus.MessageTooBig,
+                            "payload_too_large",
+                            cancellationToken);
+                    }
+                    break;
+                }
                 pending.Write(buffer, 0, received.Count);
                 if (!received.EndOfMessage) continue;
 

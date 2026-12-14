@@ -1186,14 +1186,14 @@ class OUMVRuntime:
                 "UNSUPPORTED_CAPABILITY: no database engine is wired into this runtime",
                 {"reason": "capability_not_advertised"},
             )
-        statement = str(sql or "").strip().rstrip(";")
-        first = re.split(r"[\s(]+", statement, maxsplit=1)[0].upper() if statement else ""
-        if first not in ("SELECT", "EXPLAIN", "PRAGMA", "WITH"):
+        raw_sql = str(sql or "").strip()
+        if not self._is_read_only_sql(raw_sql):
             raise OumvError(
                 SECURITY_VIOLATION,
-                "SECURITY_VIOLATION: only SELECT/EXPLAIN/PRAGMA statements are accepted",
+                "SECURITY_VIOLATION: only single read-only SELECT/EXPLAIN/PRAGMA/WITH statements are accepted",
                 {"reason": "query_forbidden"},
             )
+        statement = raw_sql.rstrip(";").strip()
         from sqlalchemy import text as sa_text
 
         target = getattr(engine, "sync_engine", engine)
@@ -1204,7 +1204,15 @@ class OUMVRuntime:
             # cannot persist even when it slips past the prefix allow-list.
             transaction = conn.begin()
             try:
-                result = conn.execute(sa_text(statement), tuple(params or []))
+                dialect = getattr(getattr(target, "dialect", None), "name", "")
+                if dialect == "postgresql":
+                    conn.execute(sa_text("SET TRANSACTION READ ONLY"))
+                elif dialect == "sqlite":
+                    conn.execute(sa_text("PRAGMA query_only = 1"))
+                if params:
+                    result = conn.execute(sa_text(statement), tuple(params))
+                else:
+                    result = conn.execute(sa_text(statement))
                 columns = [str(c) for c in (result.keys() or [])]
                 rows = [list(r) for r in result.fetchmany(cap)]
             finally:
@@ -1215,6 +1223,77 @@ class OUMVRuntime:
             "rowCount": len(rows),
             "truncated": len(rows) >= cap,
         }
+
+    @staticmethod
+    def _strip_sql_comments_and_strings(sql: str) -> Optional[str]:
+        out: List[str] = []
+        n = len(sql)
+        i = 0
+        while i < n:
+            ch = sql[i]
+            nxt = sql[i + 1] if i + 1 < n else ""
+            if ch == "-" and nxt == "-":
+                nl = sql.find("\n", i)
+                if nl == -1:
+                    return "".join(out)
+                out.append(" ")
+                i = nl + 1
+                continue
+            if ch == "/" and nxt == "*":
+                end = sql.find("*/", i + 2)
+                if end == -1:
+                    return None
+                out.append(" ")
+                i = end + 2
+                continue
+            if ch in ("'", '"', "`"):
+                quote = ch
+                i += 1
+                closed = False
+                while i < n:
+                    if sql[i] == quote:
+                        if i + 1 < n and sql[i + 1] == quote:
+                            i += 2
+                            continue
+                        closed = True
+                        i += 1
+                        break
+                    if sql[i] == "\\" and quote != '"':
+                        i += 2
+                        continue
+                    i += 1
+                if not closed:
+                    return None
+                out.append(" _LIT_ ")
+                continue
+            out.append(ch)
+            i += 1
+        return "".join(out)
+
+    @classmethod
+    def _is_read_only_sql(cls, sql: str) -> bool:
+        stripped = cls._strip_sql_comments_and_strings(sql)
+        if stripped is None:
+            return False
+        single = stripped.strip()
+        if single.endswith(";"):
+            single = single[:-1].strip()
+        if not single or ";" in single:
+            return False
+        first_match = re.match(r"^([A-Za-z]+)\b", single)
+        if not first_match:
+            return False
+        first = first_match.group(1).upper()
+        if first not in ("SELECT", "EXPLAIN", "PRAGMA", "WITH"):
+            return False
+        if first == "PRAGMA" and ("=" in single or re.search(r"\bWRITABLE_SCHEMA\b", single, re.I)):
+            return False
+        forbidden = (
+            r"\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|"
+            r"ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|GRANT|REVOKE|LOCK|SET|"
+            r"LOAD_FILE|LO_EXPORT|LO_IMPORT)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b"
+        )
+        return re.search(forbidden, single, re.I) is None
 
     async def handle_oumv_build(self, command: Optional[str] = None, target: Optional[str] = None,
                                 timeoutMs: Optional[int] = None, **kwargs) -> Dict[str, Any]:

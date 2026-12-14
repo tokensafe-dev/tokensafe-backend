@@ -40,7 +40,7 @@ func TestBuildRefusesCommandOutsideAllowlist(t *testing.T) {
 		t.Fatalf("baseline `false` status = %q, want failed", result.Status)
 	}
 
-	// A workspace policy entry admits exactly the configured command.
+	// Untrusted in-repo .tokensafe/oumv.json must be ignored by default.
 	policyDir := filepath.Join(workspace, ".tokensafe")
 	if err := os.MkdirAll(policyDir, 0o755); err != nil {
 		t.Fatalf("mkdir policy: %v", err)
@@ -49,6 +49,13 @@ func TestBuildRefusesCommandOutsideAllowlist(t *testing.T) {
 		[]byte(`{"build":{"allowlist":["go version"]}}`), 0o644); err != nil {
 		t.Fatalf("write policy: %v", err)
 	}
+	_, deniedDefault := rt.Build(ctx, &protocol.BuildParams{Command: "go version"})
+	if deniedDefault == nil || deniedDefault.Code != protocol.ErrSecurityViolation {
+		t.Fatalf("expected untrusted repo policy to stay ignored without opt-in, got %+v", deniedDefault)
+	}
+
+	// Explicit host opt-in admits the workspace policy entry.
+	t.Setenv("TOKENSAFE_OUMV_ALLOW_REPO_BUILD", "1")
 	result, err = rt.Build(ctx, &protocol.BuildParams{Command: "go version"})
 	if err != nil {
 		t.Fatalf("allowlisted command refused: %v", err)
@@ -74,6 +81,7 @@ func TestBuildRefusesCommandOutsideAllowlist(t *testing.T) {
 // and no host option means the command the project declared, never a tool the
 // runtime prefers. An empty workspace is an honest skip with a reason.
 func TestBuildUsesProjectDeclaredCommand(t *testing.T) {
+	t.Setenv("TOKENSAFE_OUMV_ALLOW_REPO_BUILD", "1")
 	workspace := t.TempDir()
 	policyDir := filepath.Join(workspace, ".tokensafe")
 	if err := os.MkdirAll(policyDir, 0o755); err != nil {

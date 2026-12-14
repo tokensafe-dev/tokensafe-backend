@@ -156,6 +156,10 @@ public sealed class CrossSiteTests : IDisposable
         Assert.Equal(401, missingToken.Response.StatusCode);
         var foreignWithToken = await Send("POST", origin: "https://evil.example", token: Token, tokenServer: Token);
         Assert.Equal(403, foreignWithToken.Response.StatusCode);
+
+        var emptyHost = await Send("POST", host: string.Empty);
+        Assert.Equal(403, emptyHost.Response.StatusCode);
+        Assert.Equal("host_not_allowed", Reason(emptyHost));
     }
 
     [Fact]

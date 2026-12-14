@@ -3,6 +3,7 @@ import { deleteDescriptor, writeDescriptor } from '../descriptor.js';
 import { createReadOnlyRuntime } from '../readonly.js';
 import { OumvRuntime, type OumvRuntimeOptions } from '../runtime.js';
 import { createFetchHandlers, isAuthorizedFetchRequest, webHandlerToNode } from '../transport/fetch.js';
+import { isLoopbackAddress } from '../transport/http.js';
 import { bindWsSession, type WsSessionBinding } from '../transport/ws-core.js';
 import { oumvDeploymentAllowed } from '../env.js';
 
@@ -32,6 +33,8 @@ export interface ElysiaAdapterOptions extends OumvRuntimeOptions {
   descriptor?: boolean;
   /** §8.5: register a read-only runtime (no applyEdit/previewEdit/verify/build). */
   readOnly?: boolean;
+  /** Require an auth token on all requests (fails closed if true without token). */
+  requireAuth?: boolean;
   /** Extra host routes when the composed app is not introspectable (tests, custom routers). */
   routes?: Array<{ method: string; path: string; handlerName?: string }>;
 }
@@ -105,7 +108,7 @@ export function createElysiaPlugin(options: ElysiaAdapterOptions = {}): ElysiaAd
     .post(rpcPath, ({ request, server }) => handlers.POST(request, peerAddressOf(server, request)))
     .get(eventsPath, ({ request, server }) => handlers.GET(request, peerAddressOf(server, request)))
     .ws(rpcPath, {
-      beforeHandle({ request, set }) {
+      beforeHandle({ request, server, set }) {
         // WebSocket has no CORS: refuse a foreign Origin / rebinding Host before the upgrade.
         const verdict = handlers.checkOrigin(request);
         if (!verdict.ok) {
@@ -120,10 +123,22 @@ export function createElysiaPlugin(options: ElysiaAdapterOptions = {}): ElysiaAd
             },
           };
         }
-        // §12: a configured token is required on the upgrade too, before the socket opens.
+        // Fail closed if requireAuth is requested without a token, or enforce configured token.
+        if (options.requireAuth && !token) {
+          set.status = 401;
+          return { error: 'PERMISSION_DENIED: OUMV session token required' };
+        }
         if (token && !isAuthorizedFetchRequest(request, token)) {
           set.status = 401;
           return { error: 'PERMISSION_DENIED: invalid OUMV session token' };
+        }
+        // Tokenless mode must only accept loopback peers.
+        if (!token) {
+          const peer = peerAddressOf(server, request);
+          if (peer && !isLoopbackAddress(peer)) {
+            set.status = 403;
+            return { error: 'PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token' };
+          }
         }
       },
       message(ws, message) {

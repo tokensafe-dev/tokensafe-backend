@@ -23,8 +23,9 @@ use Illuminate\Support\Facades\DB;
  *   unverified      the rollback threw, or the probe row survived it
  *   not_applicable  the connection cannot start a transaction (no default DB)
  *
- * Activation is header-gated (X-TokenSafe-Dry-Run: 1|true), so mounting it is safe
- * in every environment; without the header the request is untouched.
+ * Activation is header-gated (X-TokenSafe-Dry-Run: 1|true) and disabled in
+ * production/staging unless TOKENSAFE_OUMV_ALLOW_DRY_RUN=1 is explicitly set;
+ * without the header the request is untouched.
  *
  * Registration (Laravel 11 `bootstrap/app.php`):
  *   ->withMiddleware(fn ($middleware) => $middleware->append(\App\Http\Middleware\OumvSandbox::class))
@@ -95,6 +96,47 @@ class OumvSandbox
     private function isDryRun(Request $request): bool
     {
         $raw = (string) $request->header(self::DRY_RUN_HEADER, '');
-        return in_array(strtolower(trim($raw)), ['1', 'true', 'yes'], true);
+        if (!in_array(strtolower(trim($raw)), ['1', 'true', 'yes'], true)) {
+            return false;
+        }
+        return $this->dryRunAllowed();
+    }
+
+    /**
+     * A dry-run header is not an authentication boundary: in production/staging
+     * any client could roll back its own writes while external side effects execute.
+     * Require TOKENSAFE_OUMV_ALLOW_DRY_RUN=1 to allow dry-runs outside dev/test.
+     */
+    private function dryRunAllowed(): bool
+    {
+        $allow = getenv('TOKENSAFE_OUMV_ALLOW_DRY_RUN');
+        if (is_string($allow) && in_array(strtolower(trim($allow)), ['1', 'true', 'yes'], true)) {
+            return true;
+        }
+        if (function_exists('app')) {
+            try {
+                $app = app();
+                if (is_object($app) && method_exists($app, 'environment')) {
+                    if ($app->environment(['production', 'prod', 'staging', 'stage'])) {
+                        return false;
+                    }
+                }
+            } catch (\Throwable $ignored) {
+                // Fall back to environment variable checks when no Laravel container is booted.
+            }
+        }
+        foreach (['APP_ENV', 'ENVIRONMENT', 'LARAVEL_ENV'] as $var) {
+            $value = getenv($var);
+            if (!is_string($value) || trim($value) === '') {
+                continue;
+            }
+            foreach (explode(',', $value) as $part) {
+                $tier = strtolower(trim($part));
+                if (in_array($tier, ['production', 'prod', 'staging', 'stage'], true)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 }

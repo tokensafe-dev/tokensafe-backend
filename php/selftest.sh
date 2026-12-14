@@ -187,11 +187,29 @@ http_check "Host: evil.example with a token is 200" "200" \
 http_check "foreign Origin is 403 even with a token" "403" \
   "$(status_of -X POST "$TOKEN_BASE" -H 'Content-Type: application/json' -H 'Origin: https://evil.example' \
      -H 'X-OUMV-Session-Token: selftest-token' -d "$RPC_BODY")"
+http_check "empty Host without a token is 403" "403" \
+  "$(status_of "${post_args[@]}" -H 'Host:')"
 
 if [ "$http_failures" -ne 0 ]; then
   echo "HTTP transport: ${http_failures} failure(s)" >&2
   exit 1
 fi
+
+echo
+echo "▸ Laravel dry-run middleware: disabled in production/staging without opt-in"
+APP_ENV=production "$PHP" -r '
+  namespace Illuminate\Http { class Request { public function header($k, $d = "") { return "1"; } } }
+  namespace {
+    require "'"$HERE"'/laravel/OumvSandbox.php";
+    $sb = new \App\Http\Middleware\OumvSandbox();
+    $m = new \ReflectionMethod($sb, "isDryRun");
+    $m->setAccessible(true);
+    if ($m->invoke($sb, new \Illuminate\Http\Request()) !== false) { exit(1); }
+    putenv("TOKENSAFE_OUMV_ALLOW_DRY_RUN=1");
+    if ($m->invoke($sb, new \Illuminate\Http\Request()) !== true) { exit(2); }
+  }
+'
+echo "  ✓ production disables X-TokenSafe-Dry-Run unless TOKENSAFE_OUMV_ALLOW_DRY_RUN=1"
 
 echo
 echo "▸ deployment gate: production without a token refuses to start (P0-5)"

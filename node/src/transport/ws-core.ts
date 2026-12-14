@@ -40,8 +40,16 @@ export function bindWsSession(runtime: OumvRuntime, sendJson: (payload: unknown)
       try {
         // `ws` hands over a Buffer, Bun/Elysia hands over an already-parsed object.
         if (typeof raw === 'string') {
+          if (Buffer.byteLength(raw, 'utf-8') > runtime.maxBodyBytes) {
+            sendJson(failure(null, -32600, 'INVALID_REQUEST: body too large'));
+            return;
+          }
           payload = JSON.parse(raw);
         } else if (raw instanceof Uint8Array) {
+          if (raw.byteLength > runtime.maxBodyBytes) {
+            sendJson(failure(null, -32600, 'INVALID_REQUEST: body too large'));
+            return;
+          }
           payload = JSON.parse(new TextDecoder().decode(raw));
         } else if (raw && typeof raw === 'object') {
           payload = raw as JsonRpcRequest | JsonRpcRequest[];
