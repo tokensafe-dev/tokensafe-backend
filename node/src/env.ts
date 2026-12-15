@@ -30,6 +30,7 @@ export function isProductionDeployment(env: NodeJS.ProcessEnv = process.env): bo
  * set; an explicit `NODE_ENV=production` always wins.
  */
 export function isDevelopmentDeployment(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (isProductionDeployment(env)) return false;
   let tierSet = false;
   for (const name of ['NODE_ENV', 'APP_ENV', 'ENVIRONMENT']) {
     const value = String(env[name] ?? '').trim().toLowerCase();

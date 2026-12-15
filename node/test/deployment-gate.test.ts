@@ -198,4 +198,13 @@ describe('deployment gate', () => {
     set('NODE_ENV', 'development');
     expect((await make().GET(request)).status).toBe(200);
   });
+
+  it('refuses mixed production + development env variables (NODE_ENV=production wins)', async () => {
+    set('NODE_ENV', 'production');
+    set('APP_ENV', 'development');
+    clear('TOKENSAFE_OUMV_AUTH_TOKEN');
+    clear('TOKENSAFE_OUMV_ENABLED');
+    const url = await start();
+    expect((await observe(url)).status).toBe(404);
+  });
 });

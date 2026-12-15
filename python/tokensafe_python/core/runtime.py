@@ -1214,14 +1214,16 @@ class OUMVRuntime:
                 else:
                     result = conn.execute(sa_text(statement))
                 columns = [str(c) for c in (result.keys() or [])]
-                rows = [list(r) for r in result.fetchmany(cap)]
+                fetched = [list(r) for r in result.fetchmany(cap + 1)]
             finally:
                 transaction.rollback()
+        truncated = len(fetched) > cap
+        rows = fetched[:cap]
         return {
             "columns": columns,
             "rows": rows,
             "rowCount": len(rows),
-            "truncated": len(rows) >= cap,
+            "truncated": truncated,
         }
 
     @staticmethod

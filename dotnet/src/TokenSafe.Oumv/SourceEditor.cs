@@ -421,7 +421,26 @@ public sealed class SourceEditor
     /// concurrent reader sees the old bytes or the new bytes, never a truncation
     /// (File.WriteAllText truncates first, so a SIGKILL mid-write tore the file).
     /// </summary>
-    public void Write(string absolute, string content)
+    public void Write(string absolute, string content) =>
+        WriteBytes(absolute, new UTF8Encoding(false).GetBytes(content));
+
+    public void WritePreservingBom(string absolute, string content, bool hasUtf8Bom)
+    {
+        var payload = new UTF8Encoding(false).GetBytes(content);
+        if (!hasUtf8Bom)
+        {
+            WriteBytes(absolute, payload);
+            return;
+        }
+        var withBom = new byte[3 + payload.Length];
+        withBom[0] = 0xEF;
+        withBom[1] = 0xBB;
+        withBom[2] = 0xBF;
+        Buffer.BlockCopy(payload, 0, withBom, 3, payload.Length);
+        WriteBytes(absolute, withBom);
+    }
+
+    public static void WriteBytes(string absolute, byte[] bytes)
     {
         var directory = Path.GetDirectoryName(absolute);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
@@ -432,7 +451,6 @@ public sealed class SourceEditor
         {
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                var bytes = new UTF8Encoding(false).GetBytes(content);
                 stream.Write(bytes, 0, bytes.Length);
                 stream.Flush(flushToDisk: true);
             }

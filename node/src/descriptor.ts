@@ -13,6 +13,7 @@ export interface RuntimeDescriptor {
   name: string;
   version: string;
   url: string;
+  pid?: number;
   /** Canonical name (wire 1.11.0): the auth token this runtime requires. */
   authToken?: string;
   /** Legacy alias written beside it for one MINOR (§9.2). */
@@ -74,31 +75,101 @@ function writeRegistry(file: string, registry: Record<string, unknown>): void {
   }
 }
 
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: any) {
+    return err?.code === 'EPERM';
+  }
+}
+
+function withDescriptorLock<T>(file: string, fn: () => T): T {
+  const lockPath = `${file}.lock`;
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  const deadline = Date.now() + 2000;
+  let acquired = false;
+  while (!acquired) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx', 0o600);
+      try {
+        fs.writeSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
+      } finally {
+        fs.closeSync(fd);
+      }
+      acquired = true;
+    } catch (err: any) {
+      if (err?.code !== 'EEXIST') throw err;
+      try {
+        const info = JSON.parse(fs.readFileSync(lockPath, 'utf-8'));
+        const age = Date.now() - Number(info?.startedAt || 0);
+        if ((Number(info?.pid) && !isPidAlive(Number(info.pid))) || age > 10_000) {
+          fs.rmSync(lockPath, { force: true });
+          continue;
+        }
+      } catch {
+        try {
+          if (Date.now() - fs.statSync(lockPath).mtimeMs > 10_000) {
+            fs.rmSync(lockPath, { force: true });
+            continue;
+          }
+        } catch {}
+      }
+      if (Date.now() >= deadline) break;
+      const until = Date.now() + 10;
+      while (Date.now() < until) { /* brief spin */ }
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (acquired) {
+      try { fs.rmSync(lockPath, { force: true }); } catch {}
+    }
+  }
+}
+
 export function writeDescriptor(workspaceDir: string, descriptor: RuntimeDescriptor, home?: string): string {
   const file = descriptorPath(workspaceDir, home);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const registry = readRegistry(file);
-  const entry = { ...descriptor };
-  if (descriptor.authToken && !entry.sessionToken) entry.sessionToken = descriptor.authToken;
-  registry.backend = entry;
-  registry.workspaceRoot = fs.existsSync(workspaceDir) ? fs.realpathSync(workspaceDir) : path.resolve(workspaceDir);
-  registry.pid = process.pid;
-  registry.updatedAt = Date.now();
-  writeRegistry(file, registry);
+  withDescriptorLock(file, () => {
+    const registry = readRegistry(file);
+    const entry = { ...descriptor, pid: process.pid };
+    if (descriptor.authToken && !entry.sessionToken) entry.sessionToken = descriptor.authToken;
+    registry.backend = entry;
+    registry.workspaceRoot = fs.existsSync(workspaceDir) ? fs.realpathSync(workspaceDir) : path.resolve(workspaceDir);
+    registry.pid = process.pid;
+    registry.updatedAt = Date.now();
+    writeRegistry(file, registry);
+  });
   return file;
 }
 
 /** Removes only this profile's entry; a frontend entry keeps the file alive. */
 export function deleteDescriptor(workspaceDir: string, home?: string): void {
   const file = descriptorPath(workspaceDir, home);
-  const registry = readRegistry(file);
-  if (Object.keys(registry).length === 0) return;
-  delete registry.backend;
-  if (registry.frontend) {
-    writeRegistry(file, registry);
-    return;
-  }
-  try {
-    fs.unlinkSync(file);
-  } catch {}
+  withDescriptorLock(file, () => {
+    const registry = readRegistry(file);
+    if (Object.keys(registry).length === 0) return;
+    const backendEntry = registry.backend as Record<string, unknown> | undefined;
+    if (backendEntry && typeof backendEntry.pid === 'number' && backendEntry.pid !== process.pid) {
+      return;
+    }
+    delete registry.backend;
+    if (registry.frontend) {
+      const fe = registry.frontend as Record<string, unknown>;
+      if (typeof fe.pid === 'number') {
+        registry.pid = fe.pid;
+      } else {
+        delete registry.pid;
+      }
+      registry.updatedAt = Date.now();
+      writeRegistry(file, registry);
+      return;
+    }
+    try {
+      fs.unlinkSync(file);
+    } catch {}
+  });
 }

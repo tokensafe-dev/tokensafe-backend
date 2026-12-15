@@ -59,12 +59,22 @@ class DiscoveryManager:
                 continue
             try:
                 filepath = os.path.join(dirpath, "runtime.json")
-                with open(filepath, "w", encoding="utf-8") as f:
-                    json.dump(payload, f, indent=2)
+                tmp_path = f"{filepath}.{os.getpid()}.tmp"
+                fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 try:
-                    os.chmod(filepath, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as f:
+                        json.dump(payload, f, indent=2)
+                    try:
+                        os.chmod(tmp_path, 0o600)
+                    except Exception:
+                        pass
                 except Exception:
-                    pass
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+                    raise
+                os.replace(tmp_path, filepath)
                 self._registered_files.append(filepath)
             except Exception:
                 pass

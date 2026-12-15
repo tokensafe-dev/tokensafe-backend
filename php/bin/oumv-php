@@ -4692,8 +4692,6 @@ final class Adapter
             'sessionId' => $sessionId,
             'ttlSeconds' => $grantedTtl,
             'rateLimit' => ['requests' => $grantedRateLimit, 'windowSeconds' => SessionRegistry::RATE_WINDOW_SECONDS],
-            'workspace' => $this->workspace->root,
-            'framework' => $this->workspace->catalog()->framework,
         ];
     }
 

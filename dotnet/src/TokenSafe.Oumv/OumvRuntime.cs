@@ -1152,7 +1152,7 @@ public sealed class OumvRuntime
     }
 
     private sealed record StagedEdit(
-        string Absolute, string Relative, string Content, byte[]? Previous, bool Created, int HunksApplied);
+        string Absolute, string Relative, string Content, byte[]? Previous, bool Created, int HunksApplied, bool HasUtf8Bom);
 
     /// <summary>Multi-file atomic edit (wire 1.5.0): stage everything, then write, then report per item.</summary>
     private JsonObject ApplyEditBatch(JsonObject parameters, JsonArray edits)
@@ -1218,14 +1218,16 @@ public sealed class OumvRuntime
                         new Dictionary<string, object?> { ["reason"] = "file_exists" }));
                 var syntax = _editor.Check(absolute, replacement);
                 if (syntax.Status == "failed") throw fail(SyntaxError(syntax));
-                staged.Add(new StagedEdit(absolute, key, replacement, null, true, 0));
+                staged.Add(new StagedEdit(absolute, key, replacement, null, true, 0, false));
                 continue;
             }
 
             if (!File.Exists(absolute))
                 throw fail(OumvException.NotFound($"RESOURCE_NOT_FOUND: {path}"));
-            var current = File.ReadAllText(absolute, Encoding.UTF8);
-            var currentVersion = OumvJson.Sha256(current);
+            var rawBytes = File.ReadAllBytes(absolute);
+            var hasUtf8Bom = rawBytes.Length >= 3 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF;
+            var current = Encoding.UTF8.GetString(hasUtf8Bom ? rawBytes.AsSpan(3) : rawBytes);
+            var currentVersion = SourceEditor.Version(rawBytes);
 
             // §4.3 guard order: the syntax pre-flight (step 3) runs before the
             // expectedVersion rules (steps 4-5) — the resulting bytes are known
@@ -1259,7 +1261,7 @@ public sealed class OumvRuntime
                 throw fail(OumvException.Conflict($"version mismatch: expected {expectedVersion}, current is {currentVersion}",
                     new Dictionary<string, object?> { ["reason"] = "version_mismatch", ["expected"] = expectedVersion, ["current"] = currentVersion }));
 
-            staged.Add(new StagedEdit(absolute, key, stagedContent, Encoding.UTF8.GetBytes(current), false, hunksApplied));
+            staged.Add(new StagedEdit(absolute, key, stagedContent, rawBytes, false, hunksApplied, hasUtf8Bom));
         }
 
         var written = new List<StagedEdit>(staged.Count);
@@ -1268,7 +1270,7 @@ public sealed class OumvRuntime
             var edit = staged[index];
             try
             {
-                _editor.Write(edit.Absolute, edit.Content);
+                _editor.WritePreservingBom(edit.Absolute, edit.Content, edit.HasUtf8Bom);
                 written.Add(edit);
             }
             catch (Exception writeError)
@@ -1280,7 +1282,7 @@ public sealed class OumvRuntime
                     try
                     {
                         if (done.Created) File.Delete(done.Absolute);
-                        else File.WriteAllBytes(done.Absolute, done.Previous!);
+                        else SourceEditor.WriteBytes(done.Absolute, done.Previous!);
                     }
                     catch (Exception restoreError)
                     {
@@ -1303,7 +1305,21 @@ public sealed class OumvRuntime
         var results = new JsonArray();
         foreach (var edit in staged)
         {
-            var entry = OumvJson.Obj(("path", edit.Relative), ("newVersion", OumvJson.Sha256(edit.Content)));
+            var newPayload = new UTF8Encoding(false).GetBytes(edit.Content);
+            byte[] finalBytes;
+            if (edit.HasUtf8Bom)
+            {
+                finalBytes = new byte[3 + newPayload.Length];
+                finalBytes[0] = 0xEF;
+                finalBytes[1] = 0xBB;
+                finalBytes[2] = 0xBF;
+                Buffer.BlockCopy(newPayload, 0, finalBytes, 3, newPayload.Length);
+            }
+            else
+            {
+                finalBytes = newPayload;
+            }
+            var entry = OumvJson.Obj(("path", edit.Relative), ("newVersion", SourceEditor.Version(finalBytes)));
             if (edit.Created) entry["created"] = true;
             if (edit.HunksApplied > 0) entry["hunksApplied"] = edit.HunksApplied;
             results.Add(entry);

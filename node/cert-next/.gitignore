@@ -10,3 +10,7 @@ rename_target.js
 created_new_file.js
 batch_a.js
 batch_b.js
+# Edge-case probes (BOM+CRLF, duplicate lines, edit of a missing file).
+__oumv_conformance_bom_crlf.txt
+__oumv_conformance_duplicate.txt
+missing.js

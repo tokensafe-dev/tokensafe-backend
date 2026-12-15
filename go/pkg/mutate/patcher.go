@@ -13,10 +13,13 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/protocol"
 )
+
+var sensitivePatchPathRe = regexp.MustCompile(`(?i)(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|credentials\.json|secrets\.ya?ml|[^\\/]*\.pem|[^\\/]*\.key)$|(^|[\\/])\.git([\\/]|$)|(^|[\\/])\.tokensafe[\\/]keys([\\/]|$)`)
 
 // Patcher performs symbol-level AST mutations with OCC and compiler validation.
 type Patcher struct {
@@ -49,24 +52,13 @@ func (p *Patcher) ApplySymbolPatch(relPath, symbol, replacement, expectedVersion
 		return nil, protocol.NewResourceNotFoundError(relPath)
 	}
 
-	// 1. Optimistic Concurrency Control (OCC) Check
-	currentHash := sha256.Sum256(currentBytes)
-	currentVersion := "sha256:" + hex.EncodeToString(currentHash[:])
-	if expectedVersion != "" && expectedVersion != currentVersion {
-		return nil, protocol.NewConflictError(
-			fmt.Sprintf("OCC version mismatch: expected %s, current is %s", expectedVersion, currentVersion),
-			map[string]string{"expected": expectedVersion, "current": currentVersion},
-		)
-	}
-
-	// 2. Parse source file into AST
+	// 1. Parse source file & replacement snippet into AST (syntax guard runs before OCC per SPEC §4.3)
 	fset := token.NewFileSet()
 	fileNode, err := parser.ParseFile(fset, cleanPath, currentBytes, parser.ParseComments)
 	if err != nil {
 		return nil, protocol.NewSyntaxError(fmt.Sprintf("Failed to parse file: %v", err), err.Error())
 	}
 
-	// 3. Parse replacement snippet into AST declaration
 	replFset := token.NewFileSet()
 	dummyFile := fmt.Sprintf("package dummy\n\n%s\n", replacement)
 	replNode, err := parser.ParseFile(replFset, "replacement.go", dummyFile, parser.ParseComments)
@@ -78,7 +70,17 @@ func (p *Patcher) ApplySymbolPatch(relPath, symbol, replacement, expectedVersion
 	}
 	newDecl := replNode.Decls[0]
 
-	// 4. Locate symbol in target file and replace node
+	// 2. Optimistic Concurrency Control (OCC) Check
+	currentHash := sha256.Sum256(currentBytes)
+	currentVersion := "sha256:" + hex.EncodeToString(currentHash[:])
+	if expectedVersion != "" && expectedVersion != currentVersion {
+		return nil, protocol.NewConflictError(
+			fmt.Sprintf("OCC version mismatch: expected %s, current is %s", expectedVersion, currentVersion),
+			map[string]string{"expected": expectedVersion, "current": currentVersion},
+		)
+	}
+
+	// 3. Locate symbol in target file and replace node
 	replaced := false
 	for i, decl := range fileNode.Decls {
 		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == symbol {
@@ -157,16 +159,47 @@ func (p *Patcher) resolvePath(relPath string) (string, *protocol.OumvError) {
 	if err != nil {
 		return "", &protocol.OumvError{Code: protocol.ErrInternalError, Message: "failed to resolve workspace directory"}
 	}
+	if realWS, err := filepath.EvalSymlinks(absWorkspace); err == nil {
+		absWorkspace = realWS
+	}
 	absTarget, err := filepath.Abs(cleanPath)
 	if err != nil {
 		return "", &protocol.OumvError{Code: protocol.ErrInternalError, Message: "failed to resolve target path"}
 	}
-	rel, err := filepath.Rel(absWorkspace, absTarget)
+	resolvedTarget := resolveSymlinksAncestor(absTarget)
+	rel, err := filepath.Rel(absWorkspace, resolvedTarget)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return "", protocol.NewSecurityViolationError(
 			fmt.Sprintf("path traversal blocked: %q escapes workspace boundary", relPath), nil)
 	}
-	return cleanPath, nil
+	if sensitivePatchPathRe.MatchString(resolvedTarget) || sensitivePatchPathRe.MatchString(cleanPath) {
+		return "", protocol.NewSecurityViolationError(
+			fmt.Sprintf("credential boundary blocked: %q is a sensitive file", relPath),
+			map[string]string{"reason": "sensitive_path"},
+		)
+	}
+	return resolvedTarget, nil
+}
+
+func resolveSymlinksAncestor(absPath string) string {
+	if real, err := filepath.EvalSymlinks(absPath); err == nil {
+		return real
+	}
+	probe := absPath
+	var tail []string
+	for {
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break
+		}
+		tail = append([]string{filepath.Base(probe)}, tail...)
+		probe = parent
+		if real, err := filepath.EvalSymlinks(probe); err == nil {
+			parts := append([]string{real}, tail...)
+			return filepath.Join(parts...)
+		}
+	}
+	return absPath
 }
 
 // atomicWriteFile writes through a same-directory temp file + rename.

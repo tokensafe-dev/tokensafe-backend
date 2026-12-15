@@ -220,3 +220,18 @@ async def test_query_blocks_mutating_ctes_pragmas_and_comment_bypass():
         with pytest.raises(OumvError) as excinfo:
             await runtime.handle_oumv_query(sql=bad_sql)
         assert excinfo.value.code == -32003, f"{bad_sql!r} should be blocked"
+
+
+async def test_query_truncated_false_when_row_count_equals_limit():
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)"))
+        conn.execute(text("INSERT INTO items (id, name) VALUES (1, 'a'), (2, 'b')"))
+    runtime = OUMVRuntime(db_engine=engine)
+    exact = await runtime.handle_oumv_query(sql="SELECT id, name FROM items ORDER BY id", limit=2)
+    assert exact["rowCount"] == 2
+    assert exact["truncated"] is False
+
+    more = await runtime.handle_oumv_query(sql="SELECT id, name FROM items ORDER BY id", limit=1)
+    assert more["rowCount"] == 1
+    assert more["truncated"] is True

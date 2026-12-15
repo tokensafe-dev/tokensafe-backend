@@ -74,4 +74,22 @@ func GetName() string {
 	if oumvErr == nil || oumvErr.Code != protocol.ErrTargetNotFound {
 		t.Errorf("expected ErrTargetNotFound, got: %v", oumvErr)
 	}
+
+	// 5. Credential / sensitive file boundary blocked (§12)
+	_, oumvErr = patcher.ApplySymbolPatch(".env.production", "X", replacement, "")
+	if oumvErr == nil || oumvErr.Code != protocol.ErrSecurityViolation {
+		t.Errorf("expected ErrSecurityViolation on .env.production, got: %v", oumvErr)
+	}
+
+	// 6. Symlink escape outside workspace blocked
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "secret.go")
+	_ = os.WriteFile(outsideFile, []byte(initialCode), 0644)
+	symlinkPath := filepath.Join(tmpDir, "escape.go")
+	if err := os.Symlink(outsideFile, symlinkPath); err == nil {
+		_, oumvErr = patcher.ApplySymbolPatch("escape.go", "CalculateTax", replacement, initialVersion)
+		if oumvErr == nil || oumvErr.Code != protocol.ErrSecurityViolation {
+			t.Errorf("expected ErrSecurityViolation on symlink escape, got: %v", oumvErr)
+		}
+	}
 }

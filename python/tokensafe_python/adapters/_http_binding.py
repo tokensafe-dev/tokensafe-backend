@@ -227,12 +227,13 @@ class HTTPBinding:
         return response
 
     async def rpc_response(self, request) -> JSONResponse:
-        """POST /rpc: origin gate, authenticate, parse, dispatch, answer (spec §2.2)."""
+        """POST /rpc: production gate, origin gate, authenticate, parse, dispatch, answer (spec §2.2)."""
+        if not oumv_deployment_enabled():
+            # P0-5: production without a token looks like an unmounted route (checked
+            # before Origin/Host so cross-site probes cannot fingerprint middleware).
+            return JSONResponse(content={"detail": "Not Found"}, status_code=404)
         if not self.admit(request.headers):
             return self.refusal(request.headers)
-        if not oumv_deployment_enabled():
-            # P0-5: production without a token looks like an unmounted route.
-            return JSONResponse(content={"detail": "Not Found"}, status_code=404)
         response = await self._rpc_response(request)
         return self._with_cors(response, request.headers)
 
@@ -252,6 +253,7 @@ class HTTPBinding:
                     "error": {
                         "code": -32007,
                         "message": "PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token",
+                        "data": {"reason": "token_required_non_loopback"},
                     },
                 },
                 status_code=403,

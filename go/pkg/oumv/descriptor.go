@@ -17,6 +17,8 @@ type Descriptor struct {
 	Name         string              `json:"name"`
 	Version      string              `json:"version"`
 	URL          string              `json:"url"`
+	PID          int                 `json:"pid,omitempty"`
+	AuthToken    string              `json:"authToken,omitempty"`
 	SessionToken string              `json:"sessionToken,omitempty"`
 	Workspace    string              `json:"workspace,omitempty"`
 	Capabilities DescriptorCapacitiy `json:"capabilities"`
@@ -101,7 +103,7 @@ func (r *Runtime) SetTransports(transports ...string) {
 // (mode 0600, never inside the repository), preserving other profile entries.
 func (r *Runtime) WriteDescriptor(publicURL string) (string, error) {
 	path := DescriptorPath(r.workspaceDir)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
 	unlock, err := lockRegistry(path)
@@ -122,6 +124,8 @@ func (r *Runtime) WriteDescriptor(publicURL string) (string, error) {
 		Name:         r.name,
 		Version:      r.version,
 		URL:          publicURL,
+		PID:          os.Getpid(),
+		AuthToken:    r.config.Security.AuthToken,
 		SessionToken: r.config.Security.AuthToken,
 		Workspace:    realWorkspace(r.workspaceDir),
 		Capabilities: DescriptorCapacitiy{ObserveLevels: levels, Transports: r.transportsOrDefault()},
@@ -152,9 +156,19 @@ func (r *Runtime) DeleteDescriptor() error {
 		return err
 	}
 	delete(registry, "backend")
-	if _, ok := registry["frontend"]; !ok {
+	if feRaw, ok := registry["frontend"]; !ok {
 		return os.Remove(path)
+	} else {
+		var fe struct {
+			PID int `json:"pid"`
+		}
+		if err := json.Unmarshal(feRaw, &fe); err == nil && fe.PID > 0 {
+			registry["pid"] = mustJSON(fe.PID)
+		} else {
+			delete(registry, "pid")
+		}
 	}
+	registry["updatedAt"] = mustJSON(time.Now().UnixMilli())
 	return writeRegistry(path, registry)
 }
 
