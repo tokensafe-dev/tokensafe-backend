@@ -1436,7 +1436,7 @@ func (r *Runtime) applyEditBatch(ctx context.Context, params *protocol.ApplyEdit
 			if item.ExpectedVersion != currentVersion {
 				return nil, annotate(protocol.NewConflictError(
 					"version mismatch: expected "+item.ExpectedVersion+", current is "+currentVersion,
-					map[string]interface{}{"reason": "version_mismatch", "expected": item.ExpectedVersion, "current": currentVersion}))
+					occConflictData(map[string]interface{}{"reason": "version_mismatch", "expected": item.ExpectedVersion, "current": currentVersion}, item.Replacement, string(currentData))))
 			}
 			staged = append(staged, batchEdit{cleanPath: cleanPath, relPath: item.Path, content: []byte(item.Replacement)})
 
@@ -1468,7 +1468,7 @@ func (r *Runtime) applyEditBatch(ctx context.Context, params *protocol.ApplyEdit
 			if item.ExpectedVersion != currentVersion {
 				return nil, annotate(protocol.NewConflictError(
 					"version mismatch: expected "+item.ExpectedVersion+", current is "+currentVersion,
-					map[string]interface{}{"reason": "version_mismatch", "expected": item.ExpectedVersion, "current": currentVersion}))
+					occConflictData(map[string]interface{}{"reason": "version_mismatch", "expected": item.ExpectedVersion, "current": currentVersion}, patched, string(currentData))))
 			}
 			staged = append(staged, batchEdit{
 				cleanPath: cleanPath, relPath: item.Path, content: []byte(patched), hunksApplied: len(item.Hunks),
@@ -1736,7 +1736,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 		if params.ExpectedVersion != currentVersion {
 			return nil, protocol.NewConflictError(
 				fmt.Sprintf("version mismatch: expected %s, current is %s", params.ExpectedVersion, currentVersion),
-				map[string]string{"expected": params.ExpectedVersion, "current": currentVersion},
+				occConflictData(map[string]interface{}{"expected": params.ExpectedVersion, "current": currentVersion}, patched, string(currentData)),
 			)
 		}
 		backupPath := r.backupPrevious(cleanPath, currentData)
@@ -1921,7 +1921,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 	if params.ExpectedVersion != currentVersion {
 		return nil, protocol.NewConflictError(
 			fmt.Sprintf("version mismatch: expected %s, current is %s", params.ExpectedVersion, currentVersion),
-			map[string]string{"expected": params.ExpectedVersion, "current": currentVersion},
+			occConflictData(map[string]interface{}{"expected": params.ExpectedVersion, "current": currentVersion}, params.Replacement, string(currentData)),
 		)
 	}
 
@@ -2657,6 +2657,59 @@ func (r *Runtime) backupPrevious(cleanPath string, previous []byte) string {
 		return backupPath
 	}
 	return filepath.ToSlash(rel)
+}
+
+func occConflictData(base map[string]interface{}, expectedText, actualText string) map[string]interface{} {
+	expLines := strings.Split(strings.ReplaceAll(expectedText, "\r\n", "\n"), "\n")
+	actLines := strings.Split(strings.ReplaceAll(actualText, "\r\n", "\n"), "\n")
+	limit := len(expLines)
+	if len(actLines) > limit {
+		limit = len(actLines)
+	}
+	changedLines := []int{}
+	diffLines := []string{}
+	for i := 0; i < limit; i++ {
+		hasExp := i < len(expLines)
+		hasAct := i < len(actLines)
+		exp, act := "", ""
+		if hasExp {
+			exp = expLines[i]
+		}
+		if hasAct {
+			act = actLines[i]
+		}
+		if hasExp && hasAct && exp == act {
+			continue
+		}
+		lineNo := i + 1
+		changedLines = append(changedLines, lineNo)
+		if len(diffLines) < 20 {
+			if len(exp) > 120 {
+				exp = exp[:120]
+			}
+			if len(act) > 120 {
+				act = act[:120]
+			}
+			if hasExp && hasAct {
+				diffLines = append(diffLines, fmt.Sprintf("L%d: -%s | +%s", lineNo, exp, act))
+			} else if !hasExp {
+				diffLines = append(diffLines, fmt.Sprintf("L%d: +%s", lineNo, act))
+			} else {
+				diffLines = append(diffLines, fmt.Sprintf("L%d: -%s", lineNo, exp))
+			}
+		}
+	}
+	compact := strings.Join(diffLines, "\n")
+	if len(compact) > 2048 {
+		compact = compact[:2033] + "\n...(truncated)"
+	}
+	out := make(map[string]interface{}, len(base)+2)
+	for k, v := range base {
+		out[k] = v
+	}
+	out["changedLines"] = changedLines
+	out["compactDiff"] = compact
+	return out
 }
 
 // pageBounds implements the §4.1 limit/cursor contract: a negative or absent limit

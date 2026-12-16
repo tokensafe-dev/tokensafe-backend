@@ -1430,10 +1430,11 @@ class OUMVRuntime:
                 {"reason": "expected_version_required", "current": current_version},
             )
         if expected_version != current_version:
+            diff_info = self._occ_conflict_diff("", current_bytes.decode("utf-8", errors="replace"))
             raise OumvError(
                 CONFLICT_DETECTED,
                 f"CONFLICT_DETECTED: version mismatch: expected {expected_version}, current is {current_version}",
-                {"reason": "version_mismatch"},
+                {"reason": "version_mismatch", "expected": expected_version, "current": current_version, **diff_info},
             )
 
         text = self._splice_hunks(current_bytes.decode("utf-8"), hunks)
@@ -1459,12 +1460,14 @@ class OUMVRuntime:
 
         with self._file_lock(abs_path):
             with open(abs_path, "rb") as handle:
-                fresh = "sha256:" + hashlib.sha256(handle.read()).hexdigest()
+                fresh_bytes = handle.read()
+            fresh = "sha256:" + hashlib.sha256(fresh_bytes).hexdigest()
             if fresh != expected_version:
+                diff_info = self._occ_conflict_diff(text, fresh_bytes.decode("utf-8", errors="replace"))
                 raise OumvError(
                     CONFLICT_DETECTED,
                     f"CONFLICT_DETECTED: version mismatch: expected {expected_version}, current is {fresh}",
-                    {"reason": "version_mismatch"},
+                    {"reason": "version_mismatch", "expected": expected_version, "current": fresh, **diff_info},
                 )
             self._atomic_write(abs_path, text)
 
@@ -1619,6 +1622,35 @@ class OUMVRuntime:
         matches.sort(key=lambda item: (-item["score"], item["line"]))
         nearest = [{"line": match["line"], "text": match["text"]} for match in matches[:5]]
         return nearest, cls._suggested_window(text, target, nearest[0]["line"])
+
+    @staticmethod
+    def _occ_conflict_diff(expected_text: str, actual_text: str, max_lines: int = 20) -> Dict[str, Any]:
+        """Compact 1-based line diff summary for OCC -32001 error payloads (<=20 lines / 2048 chars)."""
+        exp_lines = expected_text.replace("\r\n", "\n").split("\n")
+        act_lines = actual_text.replace("\r\n", "\n").split("\n")
+        limit = max(len(exp_lines), len(act_lines))
+        changed_lines: List[int] = []
+        diff_lines: List[str] = []
+        for idx in range(limit):
+            has_exp = idx < len(exp_lines)
+            has_act = idx < len(act_lines)
+            exp = exp_lines[idx] if has_exp else ""
+            act = act_lines[idx] if has_act else ""
+            if has_exp and has_act and exp == act:
+                continue
+            line_no = idx + 1
+            changed_lines.append(line_no)
+            if len(diff_lines) < max_lines:
+                if has_exp and has_act:
+                    diff_lines.append(f"L{line_no}: -{exp[:120]} | +{act[:120]}")
+                elif not has_exp:
+                    diff_lines.append(f"L{line_no}: +{act[:120]}")
+                else:
+                    diff_lines.append(f"L{line_no}: -{exp[:120]}")
+        compact = "\n".join(diff_lines)
+        if len(compact) > 2048:
+            compact = compact[:2033] + "\n...(truncated)"
+        return {"changedLines": changed_lines, "compactDiff": compact}
 
     @staticmethod
     def _common_prefix_len(a: str, b: str) -> int:
@@ -2102,9 +2134,15 @@ class OUMVRuntime:
 
         with self._file_lock(abs_path):
             with open(abs_path, "rb") as handle:
-                fresh = "sha256:" + hashlib.sha256(handle.read()).hexdigest()
+                fresh_bytes = handle.read()
+            fresh = "sha256:" + hashlib.sha256(fresh_bytes).hexdigest()
             if fresh != expected_version:
-                raise OumvError(CONFLICT_DETECTED, "CONFLICT_DETECTED: OCC version mismatch")
+                diff_info = self._occ_conflict_diff(patched_source, fresh_bytes.decode("utf-8", errors="replace"))
+                raise OumvError(
+                    CONFLICT_DETECTED,
+                    "CONFLICT_DETECTED: OCC version mismatch",
+                    {"reason": "version_mismatch", "expected": expected_version, "current": fresh, **diff_info},
+                )
             self._atomic_write(abs_path, patched_source)
         new_version = "sha256:" + hashlib.sha256(patched_source.encode("utf-8")).hexdigest()
         result: Dict[str, Any] = {
@@ -2321,9 +2359,11 @@ class OUMVRuntime:
                 data={"path": path, "current": current_version},
             )
         if expected_version != current_version:
+            diff_info = self._occ_conflict_diff(str(replacement), current_bytes.decode("utf-8", errors="replace"))
             raise OumvError(
                 CONFLICT_DETECTED,
                 f"CONFLICT_DETECTED: OCC version mismatch: expected {expected_version}, current is {current_version}",
+                {"reason": "version_mismatch", "expected": expected_version, "current": current_version, **diff_info},
             )
 
         syntax_check = self._syntax_check(abs_path, replacement)
@@ -2347,11 +2387,14 @@ class OUMVRuntime:
 
         with self._file_lock(abs_path):
             with open(abs_path, "rb") as handle:
-                fresh = "sha256:" + hashlib.sha256(handle.read()).hexdigest()
+                fresh_bytes = handle.read()
+            fresh = "sha256:" + hashlib.sha256(fresh_bytes).hexdigest()
             if fresh != expected_version:
+                diff_info = self._occ_conflict_diff(str(replacement), fresh_bytes.decode("utf-8", errors="replace"))
                 raise OumvError(
                     CONFLICT_DETECTED,
                     f"CONFLICT_DETECTED: OCC version mismatch: expected {expected_version}, current is {fresh}",
+                    {"reason": "version_mismatch", "expected": expected_version, "current": fresh, **diff_info},
                 )
             self._atomic_write(abs_path, replacement)
 

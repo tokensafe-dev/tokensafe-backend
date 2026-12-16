@@ -1035,8 +1035,11 @@ public sealed class OumvRuntime
                         "VALIDATION_FAILED: expectedVersion is required to edit an existing file — call oumv/getSource (or observe L3) and pass its version",
                         new Dictionary<string, object?> { ["reason"] = "expected_version_required", ["current"] = currentVersion });
                 if (expectedVersion != currentVersion)
+                {
+                    var diff = OccConflictDiff(patched, current);
                     throw OumvException.Conflict($"version mismatch: expected {expectedVersion}, current is {currentVersion}",
-                        new Dictionary<string, object?> { ["reason"] = "version_mismatch", ["expected"] = expectedVersion, ["current"] = currentVersion });
+                        new Dictionary<string, object?> { ["reason"] = "version_mismatch", ["expected"] = expectedVersion, ["current"] = currentVersion, ["changedLines"] = diff.ChangedLines, ["compactDiff"] = diff.CompactDiff });
+                }
                 var backup = _editor.Backup(absolute, Encoding.UTF8.GetBytes(current));
                 _editor.Write(absolute, patched);
                 return OumvJson.Obj(
@@ -1109,8 +1112,11 @@ public sealed class OumvRuntime
                     throw OumvException.Validation("VALIDATION_FAILED: expectedVersion is required to edit a symbol",
                         new Dictionary<string, object?> { ["reason"] = "expected_version_required", ["path"] = path });
                 if (expectedVersion != currentVersion)
+                {
+                    var diff = OccConflictDiff(patched, current);
                     throw OumvException.Conflict($"version mismatch: expected {expectedVersion}, current is {currentVersion}",
-                        new Dictionary<string, object?> { ["reason"] = "version_mismatch", ["expected"] = expectedVersion, ["current"] = currentVersion });
+                        new Dictionary<string, object?> { ["reason"] = "version_mismatch", ["expected"] = expectedVersion, ["current"] = currentVersion, ["changedLines"] = diff.ChangedLines, ["compactDiff"] = diff.CompactDiff });
+                }
                 var backup = _editor.Backup(absolute, Encoding.UTF8.GetBytes(current));
                 _editor.Write(absolute, patched);
                 return OumvJson.Obj(
@@ -1139,8 +1145,12 @@ public sealed class OumvRuntime
                         "VALIDATION_FAILED: expectedVersion is required to edit an existing file — call oumv/getSource (or observe L3) and pass its version",
                         new Dictionary<string, object?> { ["reason"] = "expected_version_required", ["current"] = currentVersion });
                 if (expectedVersion != currentVersion)
+                {
+                    var currentText = Encoding.UTF8.GetString(current);
+                    var diff = OccConflictDiff(replacement, currentText);
                     throw OumvException.Conflict($"version mismatch: expected {expectedVersion}, current is {currentVersion}",
-                        new Dictionary<string, object?> { ["reason"] = "version_mismatch", ["expected"] = expectedVersion, ["current"] = currentVersion });
+                        new Dictionary<string, object?> { ["reason"] = "version_mismatch", ["expected"] = expectedVersion, ["current"] = currentVersion, ["changedLines"] = diff.ChangedLines, ["compactDiff"] = diff.CompactDiff });
+                }
                 var backup = _editor.Backup(absolute, current);
                 _editor.Write(absolute, replacement);
                 return OumvJson.Obj(
@@ -1258,8 +1268,11 @@ public sealed class OumvRuntime
                 throw fail(OumvException.Validation("VALIDATION_FAILED: expectedVersion is required to edit an existing file",
                     new Dictionary<string, object?> { ["reason"] = "expected_version_required", ["current"] = currentVersion }));
             if (expectedVersion != currentVersion)
+            {
+                var diff = OccConflictDiff(stagedContent, current);
                 throw fail(OumvException.Conflict($"version mismatch: expected {expectedVersion}, current is {currentVersion}",
-                    new Dictionary<string, object?> { ["reason"] = "version_mismatch", ["expected"] = expectedVersion, ["current"] = currentVersion }));
+                    new Dictionary<string, object?> { ["reason"] = "version_mismatch", ["expected"] = expectedVersion, ["current"] = currentVersion, ["changedLines"] = diff.ChangedLines, ["compactDiff"] = diff.CompactDiff }));
+            }
 
             staged.Add(new StagedEdit(absolute, key, stagedContent, rawBytes, false, hunksApplied, hasUtf8Bom));
         }
@@ -2155,6 +2168,36 @@ public sealed class OumvRuntime
         }
 
         return true;
+    }
+
+    private static (List<int> ChangedLines, string CompactDiff) OccConflictDiff(string expectedText, string actualText, int maxLines = 20)
+    {
+        var expLines = expectedText.Replace("\r\n", "\n").Split('\n');
+        var actLines = actualText.Replace("\r\n", "\n").Split('\n');
+        var limit = Math.Max(expLines.Length, actLines.Length);
+        var changedLines = new List<int>();
+        var diffLines = new List<string>();
+        for (var i = 0; i < limit; i++)
+        {
+            var hasExp = i < expLines.Length;
+            var hasAct = i < actLines.Length;
+            var exp = hasExp ? expLines[i] : "";
+            var act = hasAct ? actLines[i] : "";
+            if (hasExp && hasAct && exp == act) continue;
+            var lineNo = i + 1;
+            changedLines.Add(lineNo);
+            if (diffLines.Count < maxLines)
+            {
+                var expS = exp.Length > 120 ? exp[..120] : exp;
+                var actS = act.Length > 120 ? act[..120] : act;
+                if (hasExp && hasAct) diffLines.Add($"L{lineNo}: -{expS} | +{actS}");
+                else if (!hasExp) diffLines.Add($"L{lineNo}: +{actS}");
+                else diffLines.Add($"L{lineNo}: -{expS}");
+            }
+        }
+        var compact = string.Join("\n", diffLines);
+        if (compact.Length > 2048) compact = compact[..2033] + "\n...(truncated)";
+        return (changedLines, compact);
     }
 
     private static Dictionary<string, string> ReadHeaders(JsonNode? node)

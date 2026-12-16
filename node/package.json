@@ -49,6 +49,7 @@
   },
   "dependencies": {
     "@babel/parser": "^7.26.5",
+    "tokensafe-oumv": "^1.19.1",
     "ws": "^8.18.0"
   },
   "devDependencies": {
