@@ -6,6 +6,7 @@ export default defineConfig({
   dts: true,
   clean: true,
   sourcemap: true,
+  noExternal: ['tokensafe-oumv'],
   // Peer dependency: the host Elysia app provides it; never bundle a second copy.
   external: ['elysia'],
 });

@@ -5,6 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { parse as parseJs } from '@babel/parser';
 import {
+  acquireFileLock as coreAcquireFileLock,
+  computeOccConflictDiff,
+  writeFileAtomic as atomicWriteFile,
+} from 'tokensafe-oumv/runtime-core';
+import {
   ERROR_CODES,
   OumvError,
   conflict,
@@ -25,101 +30,14 @@ import type { BrowserBridge, BrowserSnapshot } from './browser/types.js';
 
 export const PROTOCOL_VERSION = '1.11.0';
 
-/**
- * Writes through a same-directory temp file + rename: a concurrent reader sees
- * the old bytes or the new bytes, never a truncation or a mix.
- */
-function atomicWriteFile(file: string, content: string): void {
-  const dir = path.dirname(file);
-  fs.mkdirSync(dir, { recursive: true });
-  const temp = path.join(
-    dir,
-    `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
-  );
-  const fd = fs.openSync(temp, 'w');
-  try {
-    fs.writeFileSync(fd, content, 'utf-8');
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  fs.renameSync(temp, file);
-}
-
-function isLockPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err: any) {
-    return err?.code === 'EPERM';
-  }
-}
-
-function lockRootDir(workspaceDir: string): string {
-  const home = process.env.TOKENSAFE_HOME
-    ? path.resolve(process.env.TOKENSAFE_HOME)
-    : path.join(os.homedir(), '.tokensafe');
-  const wsHash = crypto.createHash('sha256').update(path.resolve(workspaceDir)).digest('hex').slice(0, 16);
-  return path.join(home, 'locks', wsHash);
-}
-
-/**
- * Serialises a read-check-write across processes with an O_EXCL lock file
- * stored under TOKENSAFE_HOME/locks/<ws-hash>/ (zero repo footprint). Records
- * {pid, startedAt} and reclaims stale locks from dead processes or > 60s age,
- * awaiting asynchronously so the Node event loop is never blocked.
- */
 async function acquireFileLock(workspaceDir: string, file: string): Promise<() => void> {
-  const lockDir = lockRootDir(workspaceDir);
-  fs.mkdirSync(lockDir, { recursive: true });
-  const key = crypto
-    .createHash('sha256')
-    .update(path.relative(workspaceDir, file) || file)
-    .digest('hex')
-    .slice(0, 16);
-  const lockPath = path.join(lockDir, `${key}.lock`);
-  const deadline = Date.now() + 5000;
-  let fd: number | undefined;
-  while (fd === undefined) {
-    try {
-      fd = fs.openSync(lockPath, 'wx', 0o600);
-      try {
-        fs.writeSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
-      } catch {}
-    } catch (err: any) {
-      if (err?.code !== 'EEXIST') throw err;
-      let reclaimed = false;
-      try {
-        const info = JSON.parse(fs.readFileSync(lockPath, 'utf-8'));
-        const pid = Number(info?.pid);
-        const age = Date.now() - Number(info?.startedAt || 0);
-        if ((pid && !isLockPidAlive(pid)) || age > 60_000) {
-          fs.rmSync(lockPath, { force: true });
-          reclaimed = true;
-        }
-      } catch {
-        try {
-          if (Date.now() - fs.statSync(lockPath).mtimeMs > 60_000) {
-            fs.rmSync(lockPath, { force: true });
-            reclaimed = true;
-          }
-        } catch {}
-      }
-      if (reclaimed) continue;
-      if (Date.now() >= deadline) {
-        throw conflict('CONFLICT_DETECTED: another edit holds the file lock', {
-          reason: 'version_mismatch',
-        });
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+  try {
+    return await coreAcquireFileLock(workspaceDir, file);
+  } catch {
+    throw conflict('CONFLICT_DETECTED: another edit holds the file lock', {
+      reason: 'version_mismatch',
+    });
   }
-  const lockFd = fd;
-  return () => {
-    try { fs.closeSync(lockFd); } catch {}
-    try { fs.unlinkSync(lockPath); } catch {}
-  };
 }
 
 async function withFileLock<T>(workspaceDir: string, file: string, fn: () => T | Promise<T>): Promise<T> {
@@ -1952,6 +1870,7 @@ export class OumvRuntime {
       throw conflict(`CONFLICT_DETECTED: expected ${expectedVersion}, current is ${currentVersion}`, {
         expected: expectedVersion,
         current: currentVersion,
+        ...computeOccConflictDiff(replacement, current),
       });
     }
 
@@ -1966,11 +1885,13 @@ export class OumvRuntime {
     }
 
     await withFileLock(this.workspaceDir, resolved, () => {
-      const fresh = sha256(fs.readFileSync(resolved, 'utf-8'));
+      const freshText = fs.readFileSync(resolved, 'utf-8');
+      const fresh = sha256(freshText);
       if (fresh !== expectedVersion) {
         throw conflict(`CONFLICT_DETECTED: expected ${expectedVersion}, current is ${fresh}`, {
           expected: expectedVersion,
           current: fresh,
+          ...computeOccConflictDiff(replacement, freshText),
         });
       }
       atomicWriteFile(resolved, replacement);

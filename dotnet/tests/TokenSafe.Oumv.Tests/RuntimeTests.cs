@@ -1155,6 +1155,24 @@ public sealed class RuntimeTests : IDisposable
         Assert.Equal("cancelled", built!["error"]!["data"]!["reason"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task Occ_conflict_enriches_changedLines_and_compactDiff()
+    {
+        var filePath = Path.Combine(_workspace, "occ_sample.cs");
+        await File.WriteAllTextAsync(filePath, "public static class Sample { public static int A => 1; }\n");
+        var response = await Call("oumv/applyEdit", new JsonObject
+        {
+            ["path"] = "occ_sample.cs",
+            ["mode"] = "replace",
+            ["expectedVersion"] = "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            ["replacement"] = "public static class Sample { public static int A => 2; }\n",
+        });
+        Assert.Equal(OumvErrorCode.ConflictDetected, ErrorCode(response));
+        var data = response!["error"]!["data"]!.AsObject();
+        Assert.Equal(1, data["changedLines"]!.AsArray()[0]!.GetValue<int>());
+        Assert.Contains("L1:", data["compactDiff"]!.GetValue<string>());
+    }
+
     private sealed class StaticEndpointDataSource(params Endpoint[] endpoints) : EndpointDataSource
     {
         public override IReadOnlyList<Endpoint> Endpoints => endpoints;

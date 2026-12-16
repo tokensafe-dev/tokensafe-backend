@@ -132,9 +132,8 @@ jobs:
           repository: tokensafe-dev/oumv
           # Pinned, not `main`: the certificate this job re-derives must be the one
           # the committed reports claim. Bump together with certification/*.json.
-          ref: v1.18.3
+          ref: v1.19.1
           path: vendor/oumv
-
       - name: Install pnpm
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
@@ -146,6 +145,11 @@ jobs:
           node-version: 22.x
           cache: 'pnpm'
           cache-dependency-path: node/pnpm-lock.yaml
+
+      - name: Verify 6-language OUMV protocol artifacts and fixture versions
+        run: |
+          node vendor/oumv/scripts/gen-protocol-artifacts.mjs --target all --backend-root . --check
+          node vendor/oumv/scripts/check_fixture_version.mjs --backend-root .
 
       - name: Setup Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
