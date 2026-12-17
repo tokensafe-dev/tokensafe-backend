@@ -146,6 +146,7 @@ for kind in "${kinds[@]}"; do
       --target "$(target "$kind")" \
       --append-line "$(comment "$kind")" \
       --attempts "${CHAOS_ATTEMPTS:-3}" \
+      --repo-root "$REPO" \
       --report "$REPORT_DIR/$kind.json"; then
     failed=1
   fi
