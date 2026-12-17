@@ -358,9 +358,36 @@ func TestApplyPatchMissingTargetReturnsNearestLines(t *testing.T) {
 	}
 }
 
-func TestApplyPatchWindowMissNamesWhereTheTargetIs(t *testing.T) {
+func TestApplyPatchWindowMissRelocatesAUniqueTarget(t *testing.T) {
 	rt, dir := newWorkspaceRuntime(t)
 	content := "package main\n\nfunc Value() int {\n\treturn 1\n}\n"
+	writeFile(t, dir, "app.go", content)
+
+	res, omErr := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+		Path:            "app.go",
+		Mode:            "patch",
+		ExpectedVersion: versionOf([]byte(content)),
+		Hunks: []protocol.PatchHunk{{
+			Target: "\treturn 1", Replacement: "\treturn 2", StartLine: 1, EndLine: 2,
+		}},
+	})
+	if omErr != nil {
+		t.Fatalf("a unique target outside the window must apply, got %v", omErr)
+	}
+	if !strings.Contains(readFile(t, dir, "app.go"), "\treturn 2") {
+		t.Fatalf("the edit must land at the real occurrence: %q", readFile(t, dir, "app.go"))
+	}
+	if len(res.Relocated) != 1 || res.Relocated[0].ActualLine != 4 {
+		t.Fatalf("want the move reported at line 4, got %#v", res.Relocated)
+	}
+	if res.Relocated[0].DeclaredStart != 1 || res.Relocated[0].DeclaredEnd != 2 {
+		t.Fatalf("want the declared window recorded, got %#v", res.Relocated[0])
+	}
+}
+
+func TestApplyPatchWindowMissNamesWhereAnAmbiguousTargetIs(t *testing.T) {
+	rt, dir := newWorkspaceRuntime(t)
+	content := "package main\n\nfunc A() int {\n\treturn 1\n}\nfunc B() int {\n\treturn 1\n}\n"
 	writeFile(t, dir, "app.go", content)
 
 	_, omErr := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
@@ -372,12 +399,12 @@ func TestApplyPatchWindowMissNamesWhereTheTargetIs(t *testing.T) {
 		}},
 	})
 	if omErr == nil || omErr.Code != protocol.ErrResourceNotFound {
-		t.Fatalf("want -32009 when the window excludes the target, got %v", omErr)
+		t.Fatalf("two occurrences outside the window must stay -32009, got %v", omErr)
 	}
 	data, _ := omErr.Data.(map[string]interface{})
 	occurrences, _ := data["occurrences"].([]oumv.Occurrence)
-	if len(occurrences) != 1 || occurrences[0].Line != 4 {
-		t.Fatalf("want the real location (line 4) named, got %#v", data["occurrences"])
+	if len(occurrences) != 2 || occurrences[0].Line != 4 || occurrences[1].Line != 7 {
+		t.Fatalf("want the real locations (lines 4 and 7) named, got %#v", data["occurrences"])
 	}
 }
 

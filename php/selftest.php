@@ -638,20 +638,36 @@ $stale = rpc('oumv/applyEdit', [
 check('patch rejects a stale version with -32001', errorCode($stale) === -32001);
 check('patch without hunks is -32011', errorCode(rpc('oumv/applyEdit', ['path' => 'conformance/patch-atomic.php', 'mode' => 'patch', 'expectedVersion' => occ($atomicOriginal)])) === -32011);
 
-// Wire 1.7.0: a hunk miss names where the target really is, or its nearest lines.
+// Wire 1.7.x: a hunk whose target is absent from the declared window but occurs
+// EXACTLY ONCE in the file is applied at that occurrence and the move is
+// reported in `relocated` instead of burning a -32009 round trip.
 writeProbe('conformance/patch-window-miss.php', "<?php\n\n\$alpha = 1;\n\$beta = 2;\n");
 $windowMissOriginal = readProbe('conformance/patch-window-miss.php');
-$windowMiss = rpc('oumv/applyEdit', [
+$windowMiss = result(rpc('oumv/applyEdit', [
     'path' => 'conformance/patch-window-miss.php',
     'mode' => 'patch',
     'expectedVersion' => occ($windowMissOriginal),
     'hunks' => [['target' => '$beta = 2;', 'replacement' => '$beta = 3;', 'startLine' => 1, 'endLine' => 2]],
+]));
+check('patch window miss relocates a unique target', ($windowMiss['status'] ?? '') === 'APPLIED');
+check('patch relocation reports the actual line', ($windowMiss['relocated'][0]['actualLine'] ?? 0) === 4, json_encode($windowMiss['relocated'] ?? null));
+check('patch relocation reports the declared window', ($windowMiss['relocated'][0]['declaredStart'] ?? 0) === 1 && ($windowMiss['relocated'][0]['declaredEnd'] ?? 0) === 2, json_encode($windowMiss['relocated'] ?? null));
+check('patch relocation applied the edit at the real occurrence', readProbe('conformance/patch-window-miss.php') === "<?php\n\n\$alpha = 1;\n\$beta = 3;\n");
+
+// Multiple occurrences stay ambiguous: the -32009 still names where they are.
+writeProbe('conformance/patch-window-ambiguous.php', "<?php\n\n\$beta = 2;\n\$beta = 2;\n");
+$ambiguousOriginal = readProbe('conformance/patch-window-ambiguous.php');
+$windowMiss = rpc('oumv/applyEdit', [
+    'path' => 'conformance/patch-window-ambiguous.php',
+    'mode' => 'patch',
+    'expectedVersion' => occ($ambiguousOriginal),
+    'hunks' => [['target' => '$beta = 2;', 'replacement' => '$beta = 3;', 'startLine' => 1, 'endLine' => 2]],
 ]);
 $windowData = errorData($windowMiss);
-check('patch window miss is -32009', errorCode($windowMiss) === -32009);
-check('patch window miss reports the target occurrences', ($windowData['occurrences'][0]['line'] ?? 0) === 4, json_encode($windowData['occurrences'] ?? null));
+check('patch ambiguous window miss is -32009', errorCode($windowMiss) === -32009);
+check('patch window miss reports the target occurrences', ($windowData['occurrences'][0]['line'] ?? 0) === 3, json_encode($windowData['occurrences'] ?? null));
 check('patch window miss suggests the window around the occurrence', ($windowData['suggestedWindow']['startLine'] ?? 0) === 1 && ($windowData['suggestedWindow']['endLine'] ?? 0) === 5, json_encode($windowData['suggestedWindow'] ?? null));
-check('patch window miss wrote no bytes', readProbe('conformance/patch-window-miss.php') === $windowMissOriginal);
+check('patch window miss wrote no bytes', readProbe('conformance/patch-window-ambiguous.php') === $ambiguousOriginal);
 
 writeProbe('conformance/patch-nearest-miss.php', "<?php\n\nfunction alpha(): int\n{\n    return 41;\n}\n");
 $nearestMiss = rpc('oumv/applyEdit', [

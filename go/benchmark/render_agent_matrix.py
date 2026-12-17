@@ -56,6 +56,11 @@ def stats(rows: List[dict]) -> Dict[str, float]:
         "usd": sum(r["usage"]["usd"] for r in rows) / n,
         "hit": sum(r["usage"].get("cache_hit_tokens", 0) for r in rows) / n,
         "max_steps": sum(1 for r in rows if r["stop_reason"] == "max_steps"),
+        "steps_p50": _quantile([r["usage"]["calls"] for r in rows], 0.5),
+        "steps_p95": _quantile([r["usage"]["calls"] for r in rows], 0.95),
+        "inp_p50": _quantile([r["usage"]["input_tokens"] for r in rows], 0.5),
+        "usd_p95": _quantile([r["usage"]["usd"] for r in rows], 0.95),
+        "error_share": error_share(rows),
     }
 
 
@@ -63,19 +68,57 @@ def pct(a: float, b: float) -> str:
     return f"{100 * (b - a) / a:+.1f}%" if a else "—"
 
 
+def _quantile(values: List[float], q: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(round((len(ordered) - 1) * q)))]
+
+
+def error_share(rows: List[dict]) -> float:
+    # Share of tool calls whose result carried an error code.
+    total = 0
+    errored = 0
+    for r in rows:
+        for step in r.get("steps") or []:
+            codes = step.get("error_codes") or []
+            total += len(codes)
+            errored += sum(1 for c in codes if c)
+    return (errored / total) if total else 0.0
+
+
+def fixed_context_line(rows: Dict[str, List[dict]]) -> str:
+    cells = []
+    for arm in ARM_ORDER:
+        if arm not in rows or not rows[arm]:
+            continue
+        fc = rows[arm][0].get("fixed_context") or {}
+        if not fc:
+            continue
+        cells.append(
+            f"`{arm}` {fc.get('tools_count', 0)} tools, "
+            f"{fc.get('tools_schema_chars', 0):,} schema chars + "
+            f"{fc.get('system_chars', 0):,} system chars "
+            f"(~{fc.get('fixed_tokens_estimate', 0):,} tok/request est.)"
+        )
+    if not cells:
+        return ""
+    return "**Fixed per-request context:** " + "; ".join(cells) + "."
+
+
 def arm_table(report: dict, rows: Dict[str, List[dict]]) -> str:
-    out = ["| Arm | Runs | Solved | Mean steps (min–max) | Mean input (cache-hit share) | Mean output | Output / call | Output / solved | Reasoning / call | Cost/run |",
-           "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    out = ["| Arm | Runs | Solved | Steps mean / p50 / p95 | Mean input (cache-hit share) | Mean output | Output / call | Output / solved | Reasoning / call | Cost/run | Error calls |",
+           "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for arm in ARM_ORDER:
         if arm not in rows:
             continue
         s = stats(rows[arm])
         reasoning_cell = f"{s['reasoning_per_call']:,.1f}" if s.get("reasoning_reported") else "—"
         out.append(
-            f"| `{arm}` | {s['n']} | {s['solved']}/{s['n']} | {s['steps']:.1f} "
+            f"| `{arm}` | {s['n']} | {s['solved']}/{s['n']} | {s['steps']:.1f} / {s['steps_p50']:.1f} / {s['steps_p95']:.1f} "
             f"({s['steps_min']}–{s['steps_max']}) | {s['inp']:,.0f} "
             f"({100 * s['hit'] / s['inp']:.0f}%) | {s['out']:,.0f} | {s['out_per_call']:,.1f} | "
-            f"{s['out_solved']:,.1f} | {reasoning_cell} | ${s['usd']:.4f} |"
+            f"{s['out_solved']:,.1f} | {reasoning_cell} | ${s['usd']:.4f} | {100 * s['error_share']:.0f}% |"
         )
     return "\n".join(out)
 
@@ -112,7 +155,7 @@ def react_section(path: str) -> List[str]:
         "",
         f"> `{report.get('model')}` · {report.get('runs')} runs per task per arm · "
         f"{len(report.get('results') or [])} sessions · ${report.get('spent_usd', 0):.4f} spent · "
-        f"harness commit `{commit}`" + (" + uncommitted changes" if prov.get("dirty") else ""),
+        f"harness commit `{commit}`" + (" + uncommitted changes" if (prov.get("dirty") or prov.get("harness_dirty")) else ""),
         "",
         "The same arms run a TaskManager sandbox (store + component) whose 12-assertion "
         "oracle is re-run after every step. The sandbox declares that oracle as its "
@@ -122,6 +165,7 @@ def react_section(path: str) -> List[str]:
         "",
         arm_table(report, rows),
         "",
+        *([fixed_context_line(rows), ""] if fixed_context_line(rows) else []),
     ]
     if rows.get("baseline"):
         base = stats(rows["baseline"])
@@ -142,6 +186,7 @@ def main(argv: List[str]) -> int:
     args = [a for a in argv if not a.startswith("--")]
     title = "OUMV agent matrix"
     react_path = ""
+    require_clean = "--require-clean" in argv
     for i, a in enumerate(argv):
         if a == "--title" and i + 1 < len(argv):
             title = argv[i + 1]
@@ -182,6 +227,7 @@ def main(argv: List[str]) -> int:
         f"| Runs | {report.get('runs')} per task per arm "
         f"({len(report['results'])} sessions, ${report.get('spent_usd', 0):.4f} spent) |",
         f"| Harness commit | `{commit}`{' + uncommitted changes' if dirty else ''} |",
+        f"| Task set | `{prov.get('task_set_id') or 'unversioned'}` |",
         "| Oracle | `go test ./benchmark -run TestGroundTruthOracleVanilla` (12 assertions), after every step |",
         f"| Sandbox | {sandbox_label} |",
         "| Arms | `baseline` file/command tools; `tokensafe` the product's MCP server; `oumv` the shipped Go adapter |",
@@ -197,6 +243,7 @@ def main(argv: List[str]) -> int:
         "",
         arm_table(report, rows),
         "",
+        *([fixed_context_line(rows), ""] if fixed_context_line(rows) else []),
     ]
     if s_ts and s_ou:
         md += [
@@ -231,6 +278,9 @@ def main(argv: List[str]) -> int:
             other, other_rows = load(path)
             other_files = int(other.get("sandbox_files") or 0)
             other_commit = (other.get("provenance", {}).get("harness_commit") or "unknown")[:8]
+            other_set = (other.get("provenance") or {}).get("task_set_id")
+            if other_set and prov.get("task_set_id") and other_set != prov.get("task_set_id"):
+                md += [f"**Task set differs:** `{other_set}` vs `{prov.get('task_set_id')}` — not a like-for-like comparison.", ""]
             if other_files == sandbox_files:
                 md.append(f"**`{other_commit}` vs `{commit}`** (identical code where an arm is")
                 md.append("unchanged — that difference is the noise floor at this n):")
@@ -263,8 +313,9 @@ def main(argv: List[str]) -> int:
          if sandbox_files else
          "- The sandbox is small (a 155-line Go app), so discovery is cheaper than in a large repo "
          "and the tool-path saving here is a floor, not a ceiling."),
-        "- Every advertised tool schema is re-sent in every request; the three arms do not declare",
-        "  the same number of tools, and that difference is part of what is measured.",
+        "- Every advertised tool schema is re-sent in every request. All three arms declare the",
+        "  same native BASE tools; on top of that each declares its own product tools, and the",
+        "  fixed per-request context line above shows what that costs in schema chars.",
         "- `oumv` needs the handler source in context to choose its hunk (`observe L3` hands it over,",
         "  with the same-package callee list), and the inline `verify` probe starts a fresh app per call",
         "  by design; the stateful task is confirmed with the oracle in all three arms.",
@@ -280,6 +331,16 @@ def main(argv: List[str]) -> int:
     if react_path:
         md.append(f"- `{react_path}`")
     md.append("")
+
+    if require_clean:
+        dirty_sources = ["go"] if dirty else []
+        if react_path:
+            rprov = (load(react_path)[0].get("provenance") or {})
+            if rprov.get("dirty") or rprov.get("harness_dirty"):
+                dirty_sources.append("react")
+        if dirty_sources:
+            print("refusing to write a report from a dirty harness: " + ", ".join(dirty_sources), file=sys.stderr)
+            return 1
 
     Path(out_path).write_text("\n".join(md), encoding="utf-8")
     print(f"wrote {out_path}")

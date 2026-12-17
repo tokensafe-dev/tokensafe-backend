@@ -1402,7 +1402,7 @@ export class OumvRuntime {
               reason: 'hunks_required',
             });
           }
-          content = this.spliceHunks(current, hunks);
+          content = this.spliceHunks(current, hunks).text;
           hunksApplied = hunks.length;
         } else {
           content = String(item.replacement ?? '');
@@ -1521,8 +1521,9 @@ export class OumvRuntime {
   }
 
   /** Applies patch hunks in order to the evolving text (shared by patch and batch). */
-  private spliceHunks(source: string, hunks: any[]): string {
+  private spliceHunks(source: string, hunks: any[]): { text: string; relocated: Array<Record<string, unknown>> } {
     let text = source;
+    const relocated: Array<Record<string, unknown>> = [];
     hunks.forEach((hunk: any, index: number) => {
       const target = String(hunk?.target ?? '');
       const replacement = String(hunk?.replacement ?? '');
@@ -1536,6 +1537,24 @@ export class OumvRuntime {
       const region = text.slice(startOff, endOff);
       const count = region.split(target).length - 1;
       if (count === 0) {
+        // A target absent from the declared window but present EXACTLY ONCE in
+        // the file is applied at that occurrence and the move is reported in
+        // `relocated`: a mis-measured window used to burn a -32009 round trip.
+        // Multiple occurrences stay ambiguous and keep the actionable -32009.
+        const outsideAll = occurrenceDetails(text, target, 0);
+        if (outsideAll.length === 1) {
+          const at = text.indexOf(target);
+          text = text.slice(0, at) + replacement + text.slice(at + target.length);
+          const declaredStart = Number(hunk?.startLine);
+          const declaredEnd = Number(hunk?.endLine);
+          relocated.push({
+            hunk: index,
+            ...(Number.isFinite(declaredStart) && declaredStart > 0 ? { declaredStart } : {}),
+            ...(Number.isFinite(declaredEnd) && declaredEnd > 0 ? { declaredEnd } : {}),
+            actualLine: outsideAll[0].line,
+          });
+          return;
+        }
         // Wire 1.7.0: a miss is actionable. If the target exists in the file but
         // outside the requested window, say where it is; otherwise name the
         // nearest resembling lines and the window that would contain them.
@@ -1578,7 +1597,7 @@ export class OumvRuntime {
       const next = hunk.replaceAll ? region.split(target).join(replacement) : region.replace(target, replacement);
       text = text.slice(0, startOff) + next + text.slice(endOff);
     });
-    return text;
+    return { text, relocated };
   }
 
   private async applyEditInternal(params: Record<string, any> = {}): Promise<Record<string, unknown>> {
@@ -1639,7 +1658,8 @@ export class OumvRuntime {
       const currentVersion = sha256(current);
       // §4.3 guard order: splice + syntax-check the result (step 3) before the
       // expectedVersion rules (steps 4-5).
-      const text = this.spliceHunks(current, hunks);
+      const spliced = this.spliceHunks(current, hunks);
+      const text = spliced.text;
       const syntax = checkSyntax(resolved, text);
       const expectedVersion = String(params.expectedVersion ?? '').trim();
       if (!expectedVersion) {
@@ -1680,6 +1700,7 @@ export class OumvRuntime {
         newVersion: sha256(text),
         syntaxCheck: syntax,
         hunksApplied: hunks.length,
+        ...(spliced.relocated.length ? { relocated: spliced.relocated } : {}),
         ...(backupPath ? { backupPath } : {}),
       };
     }

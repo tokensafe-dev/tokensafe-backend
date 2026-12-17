@@ -92,6 +92,16 @@ type SyntaxCheck struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// HunkRelocation reports a hunk whose target was absent from the declared
+// startLine/endLine window but occurred exactly once in the file: the edit was
+// applied at that occurrence and the move is reported, never silent (wire 1.7.x).
+type HunkRelocation struct {
+	Hunk          int `json:"hunk"`
+	DeclaredStart int `json:"declaredStart,omitempty"`
+	DeclaredEnd   int `json:"declaredEnd,omitempty"`
+	ActualLine    int `json:"actualLine"`
+}
+
 // ApplyEditResult defines the response payload for `oumv/applyEdit`.
 // Diagnostics (success/linesChanged/message) stay in-process: the wire carries the
 // canonical fields only, and deprecated aliases are accepted but never emitted.
@@ -107,7 +117,10 @@ type ApplyEditResult struct {
 	Created      bool   `json:"created,omitempty"`
 	Deleted      bool   `json:"deleted,omitempty"`
 	NewPath      string `json:"newPath,omitempty"`
-	HunksApplied int    `json:"hunksApplied,omitempty"`
+	HunksApplied int `json:"hunksApplied,omitempty"`
+	// Relocated names the hunks whose window missed but whose target was unique
+	// in the file: the edit applied there and the caller learns where.
+	Relocated []HunkRelocation `json:"relocated,omitempty"`
 	// Edits carries the per-file results of a batch (wire 1.5.0).
 	Edits []ApplyEditBatchResultItem `json:"edits,omitempty"`
 	// Verify is the inline verification result (wire 1.7.0); VerifyError is the
