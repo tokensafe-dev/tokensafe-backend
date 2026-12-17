@@ -117,7 +117,7 @@ def react_section(path: str) -> List[str]:
         "The same arms run a TaskManager sandbox (store + component) whose 12-assertion "
         "oracle is re-run after every step. The sandbox declares that oracle as its "
         "`npm test`, so `verify=\"auto\"` returns a real verdict, and the frontend OUMV "
-        "controller is the shipped one (wire 1.7.0; headless mode, so it advertises no "
+        "controller is the shipped one (wire 1.11.0; headless mode, so it advertises no "
         "inline verify and its prompt falls back to `run_command`).",
         "",
         arm_table(report, rows),
@@ -160,7 +160,7 @@ def main(argv: List[str]) -> int:
     s_ou = stats(rows["oumv"]) if "oumv" in rows else None
     prov = report.get("provenance", {})
     commit = (prov.get("harness_commit") or "unknown")[:8]
-    dirty = prov.get("dirty")
+    dirty = prov.get("dirty") or prov.get("harness_dirty")
     sandbox_files = int(report.get("sandbox_files") or 0)
     sandbox_label = (
         "throwaway copy of `tokensafe-backend/go` with one deliberate regression per task"
