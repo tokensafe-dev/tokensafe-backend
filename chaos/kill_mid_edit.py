@@ -101,7 +101,19 @@ def main() -> int:
     parser.add_argument("--attempts", type=int, default=3)
     parser.add_argument("--kill-delay-ms", type=float, default=2.0)
     parser.add_argument("--report", default="")
+    parser.add_argument("--repo-root", default="", help="prefix rewritten to $REPO in the report")
     args = parser.parse_args()
+
+    roots = []
+    if args.repo_root:
+        roots.append((os.path.abspath(args.repo_root), "$REPO"))
+    roots.append((os.path.expanduser("~"), "$HOME"))
+    roots.sort(key=lambda item: len(item[0]), reverse=True)
+
+    def scrub(text: str) -> str:
+        for absolute, placeholder in roots:
+            text = text.replace(absolute, placeholder)
+        return text
 
     workspace = os.path.abspath(args.workspace)
     target = os.path.join(workspace, args.target)
@@ -161,12 +173,12 @@ def main() -> int:
                 "editError": error_box[0] if error_box else "",
             })
         except Exception as exc:  # noqa: BLE001 - the report carries the reason
-            attempts.append({"attempt": attempt, "state": "error", "error": str(exc)})
+            attempts.append({"attempt": attempt, "state": "error", "error": scrub(str(exc))})
             torn = True
         finally:
             kill_tree(process)
 
-    report = {"adapter": args.start_cmd, "target": args.target, "torn": torn, "attempts": attempts}
+    report = {"adapter": scrub(args.start_cmd), "target": args.target, "torn": torn, "attempts": attempts}
     if args.report:
         os.makedirs(os.path.dirname(os.path.abspath(args.report)), exist_ok=True)
         with open(args.report, "w", encoding="utf-8") as handle:
