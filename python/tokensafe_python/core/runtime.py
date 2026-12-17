@@ -1437,7 +1437,7 @@ class OUMVRuntime:
                 {"reason": "version_mismatch", "expected": expected_version, "current": current_version, **diff_info},
             )
 
-        text = self._splice_hunks(current_bytes.decode("utf-8"), hunks)
+        text, relocated = self._splice_hunks(current_bytes.decode("utf-8"), hunks)
 
         syntax_check = self._syntax_check(abs_path, text)
         if syntax_check["status"] == "failed":
@@ -1478,13 +1478,16 @@ class OUMVRuntime:
             "syntaxCheck": syntax_check,
             "hunksApplied": len(hunks),
         }
+        if relocated:
+            result["relocated"] = relocated
         if backup_path:
             result["backupPath"] = backup_path
             result["rollbackHint"] = f"Previous content backed up at {backup_path}"
         return result
 
-    def _splice_hunks(self, text: str, hunks: List[Dict[str, Any]]) -> str:
+    def _splice_hunks(self, text: str, hunks: List[Dict[str, Any]]) -> "tuple[str, List[Dict[str, Any]]]":
         """Applies patch hunks in order to the evolving text (shared by patch and batch)."""
+        relocated: List[Dict[str, Any]] = []
         for index, hunk in enumerate(hunks):
             hunk = hunk or {}
             target = hunk.get("target") or ""
@@ -1500,6 +1503,29 @@ class OUMVRuntime:
             region = text[start_off:end_off]
             count = region.count(target)
             if count == 0:
+                # A target absent from the declared window but present EXACTLY ONCE
+                # in the file is applied at that occurrence and the move is reported
+                # in `relocated`: a mis-measured window used to burn a -32009 round
+                # trip. Multiple occurrences stay ambiguous and keep -32009 below.
+                outside_all = self._occurrence_details(text, target, 0)
+                if len(outside_all) == 1:
+                    at = text.find(target)
+                    text = text[:at] + replacement + text[at + len(target):]
+                    entry: Dict[str, Any] = {"hunk": index, "actualLine": outside_all[0]["line"]}
+                    try:
+                        declared_start = int(hunk.get("startLine") or 0)
+                    except (TypeError, ValueError):
+                        declared_start = 0
+                    try:
+                        declared_end = int(hunk.get("endLine") or 0)
+                    except (TypeError, ValueError):
+                        declared_end = 0
+                    if declared_start > 0:
+                        entry["declaredStart"] = declared_start
+                    if declared_end > 0:
+                        entry["declaredEnd"] = declared_end
+                    relocated.append(entry)
+                    continue
                 data: Dict[str, Any] = {"reason": "target_not_found", "hunk": index}
                 # Wire 1.7.0: a miss is actionable. If the target exists in the file
                 # but outside the requested window, say where it is; otherwise name
@@ -1537,7 +1563,7 @@ class OUMVRuntime:
             else:
                 region = region.replace(target, replacement, 1)
             text = text[:start_off] + region + text[end_off:]
-        return text
+        return text, relocated
 
     @staticmethod
     def _suggested_window(text: str, target: str, line: int) -> Dict[str, int]:
@@ -1797,7 +1823,7 @@ class OUMVRuntime:
                         )
                     )
                 try:
-                    content = self._splice_hunks(previous.decode("utf-8"), hunks)
+                    content, _relocated = self._splice_hunks(previous.decode("utf-8"), hunks)
                 except OumvError as exc:
                     fail(exc)
                 hunks_applied = len(hunks)

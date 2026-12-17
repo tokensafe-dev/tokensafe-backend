@@ -663,12 +663,32 @@ describe('OumvRuntime core', () => {
       expect(fs.readFileSync(path.join(workspace.dir, relative), 'utf-8')).toBe(content);
     });
 
-    it('names where a windowed patch target really is', async () => {
+    it('relocates a windowed patch target that is unique in the file and reports the move', async () => {
       const workspace = createWorkspace();
       cleanup = workspace.cleanup;
       const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
       const relative = 'window_miss.js';
       const content = 'export const a = 1;\nexport const b = 2;\nexport const value = 41;\n';
+      fs.writeFileSync(path.join(workspace.dir, relative), content);
+
+      const result: any = await runtime.applyEdit({
+        path: relative,
+        mode: 'patch',
+        expectedVersion: sha(content),
+        hunks: [{ target: 'export const value = 41;', replacement: 'export const value = 42;', startLine: 1, endLine: 1 }],
+      });
+
+      expect(result.status).toBe('APPLIED');
+      expect(result.relocated).toEqual([{ hunk: 0, declaredStart: 1, declaredEnd: 1, actualLine: 3 }]);
+      expect(fs.readFileSync(path.join(workspace.dir, relative), 'utf-8')).toContain('export const value = 42;');
+    });
+
+    it('keeps -32009 naming every location when the target outside the window is not unique', async () => {
+      const workspace = createWorkspace();
+      cleanup = workspace.cleanup;
+      const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
+      const relative = 'window_miss_two.js';
+      const content = '// one\n// two\nexport const a = 41;\nexport const a = 41;\n';
       fs.writeFileSync(path.join(workspace.dir, relative), content);
 
       let error: any;
@@ -677,7 +697,7 @@ describe('OumvRuntime core', () => {
           path: relative,
           mode: 'patch',
           expectedVersion: sha(content),
-          hunks: [{ target: 'export const value = 41;', replacement: 'export const value = 42;', startLine: 1, endLine: 1 }],
+          hunks: [{ target: 'export const a = 41;', replacement: 'x', startLine: 1, endLine: 2 }],
         });
       } catch (err: any) {
         error = err;
@@ -685,8 +705,8 @@ describe('OumvRuntime core', () => {
 
       expect(error.code).toBe(-32009);
       expect(error.data.reason).toBe('target_not_found');
-      expect(error.data.occurrences).toEqual([{ line: 3, text: 'export const value = 41;' }]);
-      expect(error.data.suggestedWindow).toEqual({ startLine: 1, endLine: 4 });
+      expect(error.data.occurrences.map((o: any) => o.line)).toEqual([3, 4]);
+      expect(fs.readFileSync(path.join(workspace.dir, relative), 'utf-8')).toBe(content);
     });
 
     it('advertises mutate.inlineVerify on 1.11.0 and still refuses 1.12.0', () => {

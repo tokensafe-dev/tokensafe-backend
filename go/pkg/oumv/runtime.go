@@ -1452,7 +1452,7 @@ func (r *Runtime) applyEditBatch(ctx context.Context, params *protocol.ApplyEdit
 			}
 			// §4.3 guard order: splice the hunks, syntax-check the resulting file
 			// (step 3), then assert the expectedVersion rules (steps 4-5).
-			patched, patchErr := applyHunks(string(currentData), item.Hunks)
+			patched, _, patchErr := applyHunks(string(currentData), item.Hunks)
 			if patchErr != nil {
 				return nil, annotate(patchErr)
 			}
@@ -1719,7 +1719,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 		// §4.3 guard order: splice the hunks, syntax-check the RESULTING file
 		// (step 3), and only then assert the version rules (steps 4-5). Nothing
 		// is written until every guard passed.
-		patched, patchErr := applyHunks(string(currentData), params.Hunks)
+		patched, relocated, patchErr := applyHunks(string(currentData), params.Hunks)
 		if patchErr != nil {
 			return nil, patchErr
 		}
@@ -1752,6 +1752,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 			NewVersion:   hashVersion([]byte(patched)),
 			SyntaxCheck:  &protocol.SyntaxCheck{Status: "passed", Tool: "go/parser"},
 			HunksApplied: len(params.Hunks),
+			Relocated:    relocated,
 			BackupPath:   backupPath,
 			RollbackHint: orOmit(backupPath),
 			Success:      true,
@@ -2287,21 +2288,37 @@ func sliceFunctionAt(data []byte, line int) (string, int, int) {
 // applyHunks splices exact snippets into text, in order (spec §4.3 mode=patch).
 // A target must occur exactly once unless replaceAll is set or a line window
 // narrows the search; the first failing hunk returns an error and no text.
-func applyHunks(text string, hunks []protocol.PatchHunk) (string, *protocol.OumvError) {
+func applyHunks(text string, hunks []protocol.PatchHunk) (string, []protocol.HunkRelocation, *protocol.OumvError) {
+	var relocated []protocol.HunkRelocation
 	for i, hunk := range hunks {
 		if hunk.Target == "" {
-			return "", protocol.NewValidationFailedError(
+			return "", nil, protocol.NewValidationFailedError(
 				fmt.Sprintf("VALIDATION_FAILED: hunk %d has an empty target", i),
 				map[string]interface{}{"reason": "target_required", "hunk": i},
 			)
 		}
 		startOff, endOff, windowErr := hunkWindow(text, hunk)
 		if windowErr != nil {
-			return "", windowErr
+			return "", nil, windowErr
 		}
 		region := text[startOff:endOff]
 		count := strings.Count(region, hunk.Target)
 		if count == 0 {
+			// A target absent from the declared window but present EXACTLY ONCE in
+			// the file is applied at that occurrence and the move is reported in
+			// `relocated`: a mis-measured window used to burn a -32009 round trip
+			// (order-stock-validator: three -32009 in a row). Multiple occurrences
+			// stay ambiguous and keep the actionable -32009 below.
+			if outside := occurrenceDetails(text, hunk.Target, 0); len(outside) == 1 {
+				text = strings.Replace(text, hunk.Target, hunk.Replacement, 1)
+				relocated = append(relocated, protocol.HunkRelocation{
+					Hunk:          i,
+					DeclaredStart: hunk.StartLine,
+					DeclaredEnd:   hunk.EndLine,
+					ActualLine:    outside[0].Line,
+				})
+				continue
+			}
 			data := map[string]interface{}{"reason": "target_not_found", "hunk": i}
 			// Wire 1.7.0: a miss is actionable. If the target exists in the file but
 			// outside the requested window, say where it is; otherwise name the
@@ -2322,7 +2339,7 @@ func applyHunks(text string, hunks []protocol.PatchHunk) (string, *protocol.Oumv
 				data["nearest"] = nearest
 				data["suggestedWindow"] = window
 			}
-			return "", &protocol.OumvError{
+			return "", nil, &protocol.OumvError{
 				Code:    protocol.ErrResourceNotFound,
 				Message: fmt.Sprintf("RESOURCE_NOT_FOUND: hunk %d target does not occur in the file", i),
 				Data:    data,
@@ -2350,7 +2367,7 @@ func applyHunks(text string, hunks []protocol.PatchHunk) (string, *protocol.Oumv
 					"endLine":     end,
 				})
 			}
-			return "", &protocol.OumvError{
+			return "", nil, &protocol.OumvError{
 				Code:    protocol.ErrValidationFailed,
 				Message: fmt.Sprintf("VALIDATION_FAILED: hunk %d target occurs %d times; narrow it with startLine/endLine or set replaceAll", i, count),
 				Data: map[string]interface{}{
@@ -2369,7 +2386,7 @@ func applyHunks(text string, hunks []protocol.PatchHunk) (string, *protocol.Oumv
 		}
 		text = text[:startOff] + strings.Replace(region, hunk.Target, hunk.Replacement, limit) + text[endOff:]
 	}
-	return text, nil
+	return text, relocated, nil
 }
 
 // hunkWindow returns the byte range a hunk searches, from its 1-based inclusive

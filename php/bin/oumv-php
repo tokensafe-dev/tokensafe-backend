@@ -1655,11 +1655,12 @@ function oumv_php_lint(string $content): array
  * bytes written (the caller only persists a fully applied result).
  *
  * @param list<array<string,mixed>> $hunks
- * @return array{text:string,applied:int}
+ * @return array{text:string,applied:int,relocated:list<array<string,mixed>>}
  */
 function oumv_apply_hunks(string $text, array $hunks): array
 {
     $applied = 0;
+    $relocated = [];
     foreach ($hunks as $index => $hunk) {
         if (!is_array($hunk)) {
             throw new OumvError(-32011, 'VALIDATION_FAILED: hunk ' . $index . ' is not an object', ['reason' => 'hunk_invalid', 'hunk' => $index]);
@@ -1677,6 +1678,22 @@ function oumv_apply_hunks(string $text, array $hunks): array
         $region = substr($text, $startOffset, $endOffset - $startOffset);
         $count = substr_count($region, $target);
         if ($count === 0) {
+            // A target absent from the declared window but present EXACTLY ONCE in
+            // the file is applied at that occurrence and the move is reported in
+            // `relocated`: a mis-measured window used to burn a -32009 round trip.
+            // Multiple occurrences stay ambiguous and keep the -32009 below.
+            $unique = oumv_occurrence_details($text, $target, 0);
+            if (count($unique) === 1) {
+                $text = oumv_replace_first($text, $target, $replacement);
+                $relocated[] = [
+                    'hunk' => $index,
+                    'declaredStart' => $startLine,
+                    'declaredEnd' => $endLine,
+                    'actualLine' => $unique[0]['line'],
+                ];
+                $applied++;
+                continue;
+            }
             $data = ['reason' => 'target_not_found', 'hunk' => $index];
             // Wire 1.7.0: a miss is actionable. If the target exists in the file
             // but outside the requested window, say where it is; otherwise name
@@ -1722,7 +1739,7 @@ function oumv_apply_hunks(string $text, array $hunks): array
         $text = substr($text, 0, $startOffset) . $patched . substr($text, $endOffset);
         $applied++;
     }
-    return ['text' => $text, 'applied' => $applied];
+    return ['text' => $text, 'applied' => $applied, 'relocated' => $relocated];
 }
 
 function oumv_replace_first(string $text, string $target, string $replacement): string
@@ -2900,6 +2917,9 @@ function oumv_apply_edit_locked(Workspace $workspace, array $params, ?string $co
             oumv_atomic_write($source->absolute, (string) $candidate);
             $result['newVersion'] = oumv_version((string) $candidate);
             $result['hunksApplied'] = $hunksApplied;
+            if ($patched['relocated'] !== []) {
+                $result['relocated'] = $patched['relocated'];
+            }
             $result['syntaxCheck'] = $syntaxCheck;
             break;
 
@@ -4066,6 +4086,9 @@ function oumv_apply_edit_batch(Workspace $workspace, array $items): array
         if ($edit['hunksApplied'] > 0) {
             $item['hunksApplied'] = $edit['hunksApplied'];
         }
+        if (($edit['relocated'] ?? []) !== []) {
+            $item['relocated'] = $edit['relocated'];
+        }
         $results[] = $item;
     }
     return ['status' => 'APPLIED', 'edits' => $results];
@@ -4117,6 +4140,7 @@ function oumv_stage_batch_item(Workspace $workspace, array $item, array &$seen):
     $current = (string) @file_get_contents($source->absolute);
     $content = '';
     $hunksApplied = 0;
+    $relocated = [];
     if ($mode === 'patch') {
         $hunks = $item['hunks'] ?? null;
         if (!is_array($hunks) || $hunks === []) {
@@ -4125,6 +4149,7 @@ function oumv_stage_batch_item(Workspace $workspace, array $item, array &$seen):
         $applied = oumv_apply_hunks($current, $hunks);
         $content = $applied['text'];
         $hunksApplied = (int) $applied['applied'];
+        $relocated = $applied['relocated'];
     } else {
         if ($replacement === '') {
             throw new OumvError(-32011, 'VALIDATION_FAILED: replacement is required for mode=replace', ['reason' => 'replacement_required']);
@@ -4142,7 +4167,7 @@ function oumv_stage_batch_item(Workspace $workspace, array $item, array &$seen):
     if ($expectedVersion !== $currentVersion) {
         throw new OumvError(-32001, 'CONFLICT_DETECTED: version mismatch: expected ' . $expectedVersion . ', current is ' . $currentVersion, ['reason' => 'version_mismatch', 'expected' => $expectedVersion, 'current' => $currentVersion]);
     }
-    return ['absolute' => $source->absolute, 'relative' => $source->relative, 'content' => $content, 'created' => false, 'hunksApplied' => $hunksApplied];
+    return ['absolute' => $source->absolute, 'relative' => $source->relative, 'content' => $content, 'created' => false, 'hunksApplied' => $hunksApplied, 'relocated' => $relocated];
 }
 
 final class SessionRegistry

@@ -290,3 +290,35 @@ async def test_patch_window_miss_reports_file_occurrences(tmp_path):
     # The suggested window brackets the first real occurrence.
     assert error["data"]["suggestedWindow"] == {"startLine": 1, "endLine": 3}
     assert target_path.read_text(encoding="utf-8") == REPEATED_SOURCE
+
+
+@pytest.mark.asyncio
+async def test_patch_window_miss_relocates_a_unique_target(tmp_path):
+    """A mis-measured window on a unique target applies at the real line.
+
+    The move is reported in `relocated` instead of burning a -32009 round trip
+    (order-stock-validator: three -32009 in a row on the same hunk).
+    """
+    app = _app(tmp_path)
+    source = "a = 1\nb = 2\nc = 3\n"
+    target_path = tmp_path / "unique.py"
+    target_path.write_text(source, encoding="utf-8")
+
+    body = await _rpc(
+        app,
+        "oumv/applyEdit",
+        {
+            "path": "unique.py",
+            "mode": "patch",
+            "expectedVersion": _version(source.encode("utf-8")),
+            "hunks": [
+                {"target": "c = 3", "replacement": "c = 4", "startLine": 1, "endLine": 1}
+            ],
+        },
+    )
+    result = body["result"]
+    assert result["status"] == "APPLIED"
+    assert result["relocated"] == [
+        {"hunk": 0, "declaredStart": 1, "declaredEnd": 1, "actualLine": 3}
+    ]
+    assert target_path.read_text(encoding="utf-8") == "a = 1\nb = 2\nc = 4\n"
