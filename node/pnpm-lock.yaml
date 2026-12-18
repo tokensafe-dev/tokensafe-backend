@@ -12,8 +12,8 @@ importers:
         specifier: ^7.26.5
         version: 7.29.15
       tokensafe-oumv:
-        specifier: ^1.19.1
-        version: 1.19.1
+        specifier: ^1.20.0
+        version: 1.20.0
       ws:
         specifier: ^8.18.0
         version: 8.23.0
@@ -1289,8 +1289,8 @@ packages:
     resolution: {integrity: sha512-s9euYHM//T3loJtbNUYdbAzsMlvKBeRS+XCLFy+UGosMQH19Hwjap5k19i4PPAEJJBsVIpMpVTxl4fIqCuNfUg==}
     engines: {node: '>=14.16'}
 
-  tokensafe-oumv@1.19.1:
-    resolution: {integrity: sha512-drUWSKn6PyTz3E0l23z1C7B5Tgg+Do34GcjyI60qJO9Hm2z+6oPFl9PrDe7xRD4cj3AksZKEGmz9npPOlHxidg==}
+  tokensafe-oumv@1.20.0:
+    resolution: {integrity: sha512-7na4chwEH3iPF4u71Y6kz32iVdB8QR3d9cGoDtfwn86MMH/kEelGZFc9i9oKewYbkwnqYNmiVn4mq8lqYruBzQ==}
     hasBin: true
 
   tree-kill@1.2.2:
@@ -2553,7 +2553,7 @@ snapshots:
       '@tokenizer/token': 0.3.0
       ieee754: 1.2.1
 
-  tokensafe-oumv@1.19.1:
+  tokensafe-oumv@1.20.0:
     dependencies:
       ajv: 8.20.0
 
