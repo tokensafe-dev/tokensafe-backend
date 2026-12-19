@@ -54,10 +54,11 @@ cd python
 CERT_OUT_DIR=../certification .venv/bin/python -m pytest -q tests/test_conformance.py tests/test_stdio.py
 ```
 
-The language-neutral fixture suite (fixtures v19, 50/50 cases for the ASGI and WSGI adapters) certifies the adapter over
-HTTP and over stdio: [`certification/python-fastapi.json`](../certification/python-fastapi.json)
-and [`certification/transports/python-stdio.json`](../certification/transports/python-stdio.json),
-both **Level 3, 25/25**.
+The language-neutral fixture suite (fixtures v33, wire 1.11.0) certifies each adapter over
+its real transport: [`certification/python-fastapi.json`](../certification/python-fastapi.json)
+(Level 3, 89/89) and [`certification/transports/python-stdio.json`](../certification/transports/python-stdio.json)
+(Level 3, 71/71). Starlette, Flask and Django have their own certificates, and the SSE/WS
+bindings have transport certificates; see [docs/CERTIFICATION_MATRIX.md](../docs/CERTIFICATION_MATRIX.md).
 
 ### Benchmarks
 

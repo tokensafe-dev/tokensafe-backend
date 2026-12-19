@@ -4,9 +4,9 @@ The OUMV (Universal Agent-Runtime Protocol) adapter for ASP.NET Core. It serves 
 protocol from inside the app: JSON-RPC over HTTP, an SSE event stream and a WebSocket
 binding, all backed by the app's own endpoints.
 
-Certified **Level 3 (53/53)** on fixtures v19 / wire 1.8.0, plus SSE (54/54) and
-WebSocket (48/48) transport certificates that include the pushed `state` events.
-The optional wire 1.6.0 surface — `oumv/previewEdit`, `oumv/index`, `oumv/query`,
+Certified **Level 3 (92/92)** on fixtures v33 / wire 1.11.0, plus SSE (93/93) and
+WebSocket (81/81) transport certificates that include the pushed `state` events.
+The optional surface beyond the core pillars — `oumv/previewEdit`, `oumv/index`, `oumv/query`,
 `oumv/build`, `oumv/cancel` — is implemented and proven by its capability cases,
 and the transport auth refusals (401 + `-32007` before dispatch) are part of the
 certificate.
@@ -43,7 +43,7 @@ markers and can revert it byte for byte.
 
 | Pillar | What the adapter does |
 | :--- | :--- |
-| `oumv/handshake` | 1.6.0, `sessionTtlSeconds` (1..86400, clamped), `ttlSeconds` echo, `mutate.multiFile`/`mutate.preview`, `verify.build`, `index.symbols`, `observeQuery.readOnly` (with a DbContext), `sessions.ttlSeconds`/`sessions.cancel`, `verify.sandboxRollback` when EF Core is present, `transports: [http, sse, ws]` |
+| `oumv/handshake` | 1.11.0, `sessionTtlSeconds` (1..86400, clamped), `ttlSeconds` echo, `mutate.multiFile`/`mutate.preview`, `verify.build`, `index.symbols`, `observeQuery.readOnly` (with a DbContext), `sessions.ttlSeconds`/`sessions.cancel`, `verify.sandboxRollback` when EF Core is present, `transports: [http, sse, ws]` |
 | `oumv/observe` | L0 process pulse, L1 endpoint surface from `EndpointDataSource` (minimal APIs and MVC alike) with `limit`/`cursor`, L2 route contract with runtime evidence, L3 source + sha256 OCC token, L4 recorded request traces |
 | `oumv/understand` | `impact` over the live route table, `causality` from recorded traces (never fabricated: `observed` is false until an execution is seen) |
 | `oumv/getSource` | whole file, `startLine`/`endLine` window, `symbol` via Roslyn, `ifVersion` dedup pointer |

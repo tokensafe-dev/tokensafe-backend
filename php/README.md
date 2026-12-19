@@ -1,7 +1,7 @@
 # OUMV PHP sidecar (`oumv-php`)
 
 A **dependency-free** PHP implementation of the OUMV backend profile (wire
-`protocolVersion` **1.7.0**, spec `agent-oumv/spec/SPEC.md`). One file, no
+`protocolVersion` **1.11.0**, spec `agent-oumv/spec/SPEC.md`). One file, no
 Composer, no framework boot:
 
 ```
@@ -15,14 +15,10 @@ a workspace jail, a `php -l` pre-flight and automatic backups.
 
 ## Conformance claim: **Level 3**
 
-| Level | Result | Cases |
-| :--- | :--- | :--- |
-| 1 | passed | 10/10 |
-| 2 | passed | 26/26 |
-| 3 | passed | 9/9 |
-
 Report: [`certification/php-laravel.json`](../certification/php-laravel.json)
-(fixtures v19, spec wire 1.8.0, 49/49 cases).
+(fixtures v33, spec wire 1.11.0, **78/78** cases over stdio, Level 3).
+Per-report counts, the read-only profile and the Level 1 HTTP wire probe live in
+[`docs/CERTIFICATION_MATRIX.md`](../docs/CERTIFICATION_MATRIX.md).
 
 Level 3 needs L4 request traces and runtime causality from real executions, so
 run the sidecar with `--app-url` pointing at the running application:
@@ -107,7 +103,7 @@ from the docroot.
 | `--allowed-origins <list>` | comma-separated browser origins accepted besides loopback, exact match |
 | `--allowed-hosts <list>` | comma-separated `Host` names a tokenless sidecar answers besides loopback |
 | `--verify-cmd <cmd>` | command run by `oumv/verify`; placeholders `{file}` `{rel}` `{path}` `{root}` `{target}` (default: `<php binary> -l {file}`) |
-| `--read-only` | refuse `oumv/applyEdit` with `-32007` |
+| `--read-only` | register no writing method: `oumv/applyEdit`/`verify` answer `-32601` and `capabilities.readOnly` is advertised (§8.5) |
 | `--register` | write the spec §9.2 registry on handshake (HTTP mode) |
 | `--print-descriptor` | print the discovery descriptor and exit |
 | `--verbose`, `--help` | diagnostics / usage |
