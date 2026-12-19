@@ -12,7 +12,7 @@ performs OCC-guarded source mutations with a workspace jail.
 * **No modification of the project.** It never boots the application itself and
   never writes into it except through `oumv/applyEdit` (plus `.tokensafe/backups/`
   and the out-of-repository discovery descriptor).
-* **Conformance claim: Level 3** (fixtures v19 / wire `1.8.0`, 49/49) when started
+* **Conformance claim: Level 3** (fixtures v33 / wire `1.11.0`, 89/89 over HTTP) when started
   with `--app-url` pointing at the running Spring application: `oumv/verify`
   dispatches endpoint targets to it over HTTP and the real responses become L4
   traces. Without `--app-url` no request exists to observe, so L4 answers
@@ -258,7 +258,7 @@ application state. No rollback is ever claimed.
 ## Certification
 
 Report: [`../certification/java-spring.json`](../certification/java-spring.json) —
-**attainedLevel 3**, **49/49** fixtures passed (fixtures v19, wire 1.8.0), including the L4 trace case: with `--app-url` the sidecar dispatches every verified target to the running application
+**attainedLevel 3**, **89/89** fixtures passed (fixtures v33, wire 1.11.0), including the L4 trace case: with `--app-url` the sidecar dispatches every verified target to the running application
 `observe-l4-returns-recorded-traces`, which answers `-32006` by design:
 
 ```
