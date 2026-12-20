@@ -103,19 +103,9 @@ type requestTrace struct {
 }
 
 // isSensitivePath checks if a path references secrets, keys, or VCS internals.
+// Delegates to mutate.IsSensitivePath so both share the canonical sensitive-paths.json policy.
 func isSensitivePath(path string) bool {
-	base := strings.ToLower(filepath.Base(path))
-	if strings.HasPrefix(base, ".env") || base == ".git" || strings.HasPrefix(base, "id_rsa") || strings.HasPrefix(base, "id_ed25519") ||
-		strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") ||
-		base == ".npmrc" || base == ".pypirc" || base == "credentials.json" ||
-		base == "secrets.yml" || base == "secrets.yaml" {
-		return true
-	}
-	clean := filepath.ToSlash(path)
-	if strings.Contains(clean, "/.git/") || strings.Contains(clean, "/.tokensafe/keys") {
-		return true
-	}
-	return false
+	return mutate.IsSensitivePath(path)
 }
 
 // resolveRealPath resolves every symlink in an absolute, cleaned path, including
@@ -152,7 +142,12 @@ func validateWorkspacePath(workspaceDir, targetPath string) (string, *protocol.O
 	if strings.TrimSpace(targetPath) == "" {
 		return "", protocol.NewInvalidParamsError("path is required")
 	}
-	cleanPath := filepath.Clean(filepath.Join(workspaceDir, targetPath))
+	var cleanPath string
+	if filepath.IsAbs(targetPath) {
+		cleanPath = filepath.Clean(targetPath)
+	} else {
+		cleanPath = filepath.Clean(filepath.Join(workspaceDir, targetPath))
+	}
 	absWorkspace, err := filepath.Abs(workspaceDir)
 	if err != nil {
 		return "", &protocol.OumvError{Code: protocol.ErrInternalError, Message: "failed to resolve workspace directory"}
@@ -169,14 +164,20 @@ func validateWorkspacePath(workspaceDir, targetPath string) (string, *protocol.O
 	checkTarget, targetErr := resolveRealPath(absTarget)
 	if wsErr != nil || targetErr != nil {
 		// An unresolvable component (dangling symlink, loop) fails closed.
-		return "", protocol.NewSecurityViolationError(fmt.Sprintf("path traversal blocked: %q cannot be resolved inside the workspace boundary", targetPath), nil)
+		return "", protocol.NewSecurityViolationError(
+			fmt.Sprintf("path traversal blocked: %q cannot be resolved inside the workspace boundary", targetPath),
+			map[string]string{"reason": "path_traversal"})
 	}
 	rel, err := filepath.Rel(realWorkspace, checkTarget)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return "", protocol.NewSecurityViolationError(fmt.Sprintf("path traversal blocked: %q escapes workspace boundary", targetPath), nil)
+		return "", protocol.NewSecurityViolationError(
+			fmt.Sprintf("path traversal blocked: %q escapes workspace boundary", targetPath),
+			map[string]string{"reason": "path_traversal"})
 	}
-	if isSensitivePath(cleanPath) {
-		return "", protocol.NewSecurityViolationError(fmt.Sprintf("access to sensitive credential or environment file blocked: %q", targetPath), nil)
+	if isSensitivePath(checkTarget) || isSensitivePath(cleanPath) {
+		return "", protocol.NewSecurityViolationError(
+			fmt.Sprintf("access to sensitive credential or environment file blocked: %q", targetPath),
+			map[string]string{"reason": "sensitive_path"})
 	}
 	return cleanPath, nil
 }
@@ -1355,6 +1356,35 @@ func (r *Runtime) applyEditBatch(ctx context.Context, params *protocol.ApplyEdit
 		)
 	}
 
+	// Acquire canonical cross-language locks in sorted path order before staging/writing.
+	lockPaths := make([]string, 0, len(items))
+	lockSeen := make(map[string]bool, len(items))
+	for index, item := range items {
+		cleanPath, pathErr := validateWorkspacePath(r.workspaceDir, item.Path)
+		if pathErr != nil {
+			return nil, annotateEditError(pathErr, index, item.Path)
+		}
+		key := filepath.Clean(cleanPath)
+		if !lockSeen[key] {
+			lockSeen[key] = true
+			lockPaths = append(lockPaths, key)
+		}
+	}
+	sort.Strings(lockPaths)
+	unlocks := make([]func(), 0, len(lockPaths))
+	defer func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
+		}
+	}()
+	for _, lp := range lockPaths {
+		unlock, lockErr := AcquireFileLock(lp)
+		if lockErr != nil {
+			return nil, &protocol.OumvError{Code: protocol.ErrInternalError, Message: "failed to acquire file lock: " + lockErr.Error()}
+		}
+		unlocks = append(unlocks, unlock)
+	}
+
 	seen := make(map[string]int, len(items))
 	staged := make([]batchEdit, 0, len(items))
 	for index, item := range items {
@@ -1664,6 +1694,28 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 		}
 	}
 
+	// Acquire canonical cross-language lock before reading/validating/mutating target file.
+	lockTargets := []string{cleanPath}
+	if mode == "rename" && strings.TrimSpace(params.RenameTo) != "" {
+		if targetPath, tErr := validateWorkspacePath(r.workspaceDir, params.RenameTo); tErr == nil && targetPath != cleanPath {
+			lockTargets = append(lockTargets, targetPath)
+		}
+	}
+	sort.Strings(lockTargets)
+	unlocks := make([]func(), 0, len(lockTargets))
+	defer func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
+		}
+	}()
+	for _, lp := range lockTargets {
+		unlock, lockErr := AcquireFileLock(lp)
+		if lockErr != nil {
+			return nil, &protocol.OumvError{Code: protocol.ErrInternalError, Message: "failed to acquire file lock: " + lockErr.Error()}
+		}
+		unlocks = append(unlocks, unlock)
+	}
+
 	// create mode (spec §4.3): the file must not exist and expectedVersion is forbidden,
 	// so an agent can add new code without falling back to shell redirects.
 	if mode == "create" {
@@ -1736,7 +1788,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 		if params.ExpectedVersion != currentVersion {
 			return nil, protocol.NewConflictError(
 				fmt.Sprintf("version mismatch: expected %s, current is %s", params.ExpectedVersion, currentVersion),
-				occConflictData(map[string]interface{}{"expected": params.ExpectedVersion, "current": currentVersion}, patched, string(currentData)),
+				occConflictData(map[string]interface{}{"reason": "version_mismatch", "expected": params.ExpectedVersion, "current": currentVersion}, patched, string(currentData)),
 			)
 		}
 		backupPath := r.backupPrevious(cleanPath, currentData)
@@ -1780,7 +1832,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 		if params.ExpectedVersion != hashVersion(currentData) {
 			return nil, protocol.NewConflictError(
 				"CONFLICT_DETECTED: version mismatch on delete",
-				map[string]string{"expected": params.ExpectedVersion, "current": hashVersion(currentData)},
+				map[string]string{"reason": "version_mismatch", "expected": params.ExpectedVersion, "current": hashVersion(currentData)},
 			)
 		}
 		if removeErr := os.Remove(cleanPath); removeErr != nil {
@@ -1831,7 +1883,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 		if params.ExpectedVersion != hashVersion(currentData) {
 			return nil, protocol.NewConflictError(
 				"CONFLICT_DETECTED: version mismatch on rename",
-				map[string]string{"expected": params.ExpectedVersion, "current": hashVersion(currentData)},
+				map[string]string{"reason": "version_mismatch", "expected": params.ExpectedVersion, "current": hashVersion(currentData)},
 			)
 		}
 		if mkdirErr := os.MkdirAll(filepath.Dir(targetPath), 0o755); mkdirErr != nil {
@@ -1869,12 +1921,12 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 			return nil, &protocol.OumvError{Code: protocol.ErrUnsupportedCapability, Message: "UNSUPPORTED_CAPABILITY: symbol edits need the AST patcher"}
 		}
 		previous, _ := os.ReadFile(cleanPath)
-		backupPath := r.backupPrevious(cleanPath, previous)
 		patcher := mutate.NewPatcher(r.workspaceDir)
 		patchRes, patchErr := patcher.ApplySymbolPatch(params.Path, params.Symbol, params.Replacement, params.ExpectedVersion)
 		if patchErr != nil {
 			return nil, patchErr
 		}
+		backupPath := r.backupPrevious(cleanPath, previous)
 		return &protocol.ApplyEditResult{
 			Status:       "APPLIED",
 			Path:         params.Path,
@@ -1922,7 +1974,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 	if params.ExpectedVersion != currentVersion {
 		return nil, protocol.NewConflictError(
 			fmt.Sprintf("version mismatch: expected %s, current is %s", params.ExpectedVersion, currentVersion),
-			occConflictData(map[string]interface{}{"expected": params.ExpectedVersion, "current": currentVersion}, params.Replacement, string(currentData)),
+			occConflictData(map[string]interface{}{"reason": "version_mismatch", "expected": params.ExpectedVersion, "current": currentVersion}, params.Replacement, string(currentData)),
 		)
 	}
 
@@ -2582,6 +2634,9 @@ func occurrenceDetails(region, target string, lineOffset int) []Occurrence {
 // atomicWriteFile writes through a same-directory temp file + rename: a reader
 // never observes a truncated or mixed file, and the rename is the commit point.
 func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	if info, err := os.Stat(path); err == nil {
+		perm = info.Mode().Perm()
+	}
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".tokensafe-*.tmp")
 	if err != nil {
@@ -2661,12 +2716,12 @@ func (r *Runtime) backupPrevious(cleanPath string, previous []byte) string {
 	}
 	sum := sha256.Sum256(previous)
 	backupDir := filepath.Join(r.workspaceDir, ".tokensafe", "backups")
-	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		return ""
 	}
 	name := fmt.Sprintf("%s_%s.bak", hex.EncodeToString(sum[:])[:8], filepath.Base(cleanPath))
 	backupPath := filepath.Join(backupDir, name)
-	if err := os.WriteFile(backupPath, previous, 0o644); err != nil {
+	if err := os.WriteFile(backupPath, previous, 0o600); err != nil {
 		return ""
 	}
 	rel, err := filepath.Rel(r.workspaceDir, backupPath)

@@ -72,6 +72,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -79,6 +80,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -208,21 +210,51 @@ public final class OumvSpring {
 
         /** Null when the request may proceed, otherwise the refusal reason. */
         String refusal(String origin, String hostHeader, boolean tokenConfigured) {
-            if (origin != null && !originAllowed(origin.trim())) {
-                return "origin_not_allowed";
-            }
+            return refusal(origin, hostHeader, tokenConfigured, null);
+        }
+
+        /** Null when the request may proceed, otherwise the refusal reason. */
+        String refusal(String origin, String hostHeader, boolean tokenConfigured, String secFetchSite) {
             if (!tokenConfigured
                     && (hostHeader == null || hostHeader.trim().isEmpty() || !hostAllowed(hostHeader.trim()))) {
                 return "host_not_allowed";
             }
+            String fetchSite = secFetchSite == null ? "" : secFetchSite.trim().toLowerCase(Locale.ROOT);
+            if (origin != null) {
+                String trimmed = origin.trim();
+                if (!originAllowed(trimmed)) {
+                    return "origin_not_allowed";
+                }
+                if ("cross-site".equals(fetchSite) && !originExplicitlyListed(trimmed)) {
+                    return "origin_not_allowed";
+                }
+            } else if ("cross-site".equals(fetchSite) && !tokenConfigured) {
+                return "origin_not_allowed";
+            }
             return null;
         }
 
+        private boolean originExplicitlyListed(String origin) {
+            String normalized = origin.trim();
+            while (normalized.endsWith("/")) {
+                normalized = normalized.substring(0, normalized.length() - 1);
+            }
+            for (String entry : allowedOrigins) {
+                if ("*".equals(entry)) {
+                    continue;
+                }
+                if (entry.equalsIgnoreCase(normalized)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         boolean originAllowed(String origin) {
-            if (origin.isEmpty() || "null".equalsIgnoreCase(origin)) {
+            if (origin.isEmpty() || "null".equalsIgnoreCase(origin) || "*".equals(origin)) {
                 return false;
             }
-            if (allowedOrigins.contains(origin)) {
+            if (originExplicitlyListed(origin)) {
                 return true;
             }
             URI uri;
@@ -1116,19 +1148,52 @@ public final class OumvSpring {
             return current.normalize();
         }
 
+        static final Set<String> SENSITIVE_ENV_ALLOWLIST = new HashSet<>(Arrays.asList(
+                ".env.example", ".env.sample", ".env.template"));
+        static final Set<String> SENSITIVE_EXACT_BASENAMES = new HashSet<>(Arrays.asList(
+                ".npmrc", ".pypirc", ".netrc", "credentials.json", "service_account.json",
+                "secrets.json", "secrets.yaml", "secrets.yml"));
+        static final String[] SENSITIVE_KEY_PREFIXES = { "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519" };
+        static final String[] SENSITIVE_EXTENSIONS = { ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore" };
+
         static boolean sensitive(Path path) {
-            Path fileName = path.getFileName();
-            String base = fileName == null ? "" : fileName.toString().toLowerCase(Locale.ROOT);
-            if (base.startsWith(".env") || base.equals(".git")
-                    || base.startsWith("id_rsa") || base.startsWith("id_ed25519")
-                    || base.endsWith(".pem") || base.endsWith(".key")
-                    || base.equals(".npmrc") || base.equals(".pypirc")
-                    || base.equals("credentials.json")
-                    || base.equals("secrets.yml") || base.equals("secrets.yaml")) {
+            String unix = path.toString().replace('\\', '/');
+            String[] rawParts = unix.split("/");
+            List<String> parts = new ArrayList<>();
+            for (String p : rawParts) {
+                if (!p.isEmpty()) {
+                    parts.add(p.toLowerCase(Locale.ROOT));
+                }
+            }
+            if (parts.isEmpty()) {
+                return false;
+            }
+            if (parts.contains(".git")) {
                 return true;
             }
-            String unix = path.toString().replace('\\', '/');
-            return unix.contains("/.git/") || unix.contains("/.tokensafe/keys");
+            for (int i = 0; i + 1 < parts.size(); i++) {
+                if (".tokensafe".equals(parts.get(i)) && "keys".equals(parts.get(i + 1))) {
+                    return true;
+                }
+            }
+            String base = parts.get(parts.size() - 1);
+            if (base.startsWith(".env") && !SENSITIVE_ENV_ALLOWLIST.contains(base)) {
+                return true;
+            }
+            if (SENSITIVE_EXACT_BASENAMES.contains(base)) {
+                return true;
+            }
+            for (String prefix : SENSITIVE_KEY_PREFIXES) {
+                if (base.startsWith(prefix)) {
+                    return true;
+                }
+            }
+            for (String ext : SENSITIVE_EXTENSIONS) {
+                if (base.endsWith(ext)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         String relative(Path file) {
@@ -1145,8 +1210,8 @@ public final class OumvSpring {
             String stamp = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS")
                     .withZone(ZoneOffset.UTC).format(Instant.now());
             Path backup = root.resolve(".tokensafe").resolve("backups").resolve(rel + "." + stamp + ".bak");
-            Files.createDirectories(backup.getParent());
-            Files.write(backup, previous);
+            createPrivateDir(backup.getParent());
+            writePrivateFile(backup, previous);
             return backup;
         }
 
@@ -1155,12 +1220,35 @@ public final class OumvSpring {
             if (dir != null) {
                 Files.createDirectories(dir);
             }
-            Path tmp = dir.resolve("." + file.getFileName() + ".oumv-" + randomHex(4) + ".tmp");
-            Files.write(tmp, bytes);
+            Set<java.nio.file.attribute.PosixFilePermission> existingPerms = null;
             try {
-                Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException atomicFailed) {
-                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+                if (Files.exists(file)) {
+                    existingPerms = Files.getPosixFilePermissions(file);
+                }
+            } catch (UnsupportedOperationException | IOException ignored) {
+                existingPerms = null;
+            }
+            Path tmp = dir.resolve("." + file.getFileName() + ".oumv-" + randomHex(6) + ".tmp");
+            try {
+                Files.write(tmp, bytes, java.nio.file.StandardOpenOption.CREATE_NEW,
+                        java.nio.file.StandardOpenOption.WRITE);
+                if (existingPerms != null) {
+                    try {
+                        Files.setPosixFilePermissions(tmp, existingPerms);
+                    } catch (UnsupportedOperationException | IOException ignored) {
+                    }
+                }
+                try {
+                    Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException atomicFailed) {
+                    Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } catch (IOException err) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException ignored) {
+                }
+                throw err;
             }
         }
     }
@@ -2352,12 +2440,27 @@ public final class OumvSpring {
             }
         }
 
+        private void pruneExpired(long now) {
+            Iterator<Map.Entry<String, Long>> it = expiries.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, Long> entry = it.next();
+                if (now > entry.getValue()) {
+                    String expiredId = entry.getKey();
+                    it.remove();
+                    budgets.remove(expiredId);
+                    bindings.remove(expiredId);
+                }
+            }
+        }
+
         String create(long requestedTtl, long requestedLimit, String binding) {
+            long now = System.currentTimeMillis();
+            pruneExpired(now);
             String id = "sess-" + randomHex(8);
             long granted = Math.max(1, Math.min(86400, requestedTtl <= 0 ? ttlSeconds : requestedTtl));
             // Millisecond precision: a 1-second TTL must actually expire after ~1s.
-            expiries.put(id, System.currentTimeMillis() + granted * 1000L);
-            budgets.put(id, new long[] { clampRateLimit(requestedLimit), System.currentTimeMillis(), 0 });
+            expiries.put(id, now + granted * 1000L);
+            budgets.put(id, new long[] { clampRateLimit(requestedLimit), now, 0 });
             bindings.put(id, binding == null ? "" : binding);
             return id;
         }
@@ -2372,6 +2475,8 @@ public final class OumvSpring {
             if (blank(id)) {
                 return -1;
             }
+            long now = System.currentTimeMillis();
+            pruneExpired(now);
             if (!binding.equals(bindings.getOrDefault(id, ""))) {
                 return -1;
             }
@@ -2379,20 +2484,21 @@ public final class OumvSpring {
             if (budget == null || budget[0] <= 0) {
                 return -1;
             }
-            Long expiry = expiries.get(id);
-            if (expiry != null && System.currentTimeMillis() > expiry) {
+            synchronized (budget) {
+                Long expiry = expiries.get(id);
+                if (expiry != null && now > expiry) {
+                    return -1;
+                }
+                if (now - budget[1] >= DEFAULT_RATE_WINDOW_SECONDS * 1000L) {
+                    budget[1] = now;
+                    budget[2] = 0;
+                }
+                if (budget[2] >= budget[0]) {
+                    return Math.max(budget[1] + DEFAULT_RATE_WINDOW_SECONDS * 1000L - now, 1);
+                }
+                budget[2] += 1;
                 return -1;
             }
-            long now = System.currentTimeMillis();
-            if (now - budget[1] >= DEFAULT_RATE_WINDOW_SECONDS * 1000L) {
-                budget[1] = now;
-                budget[2] = 0;
-            }
-            if (budget[2] >= budget[0]) {
-                return Math.max(budget[1] + DEFAULT_RATE_WINDOW_SECONDS * 1000L - now, 1);
-            }
-            budget[2] += 1;
-            return -1;
         }
 
         static long clampTtl(long requested) {
@@ -2414,17 +2520,14 @@ public final class OumvSpring {
             if (expiry == null) {
                 return false;
             }
-            // Wire 1.11.0: a session replayed with a different credential is dead.
-            if (!binding.equals(bindings.getOrDefault(id, ""))) {
+            if (System.currentTimeMillis() > expiry) {
                 expiries.remove(id);
                 budgets.remove(id);
                 bindings.remove(id);
                 return false;
             }
-            if (System.currentTimeMillis() > expiry) {
-                expiries.remove(id);
-                budgets.remove(id);
-                bindings.remove(id);
+            // Wire 1.11.0: reject mismatched credential without evicting the owner's live session.
+            if (!binding.equals(bindings.getOrDefault(id, ""))) {
                 return false;
             }
             return true;
@@ -3385,25 +3488,45 @@ public final class OumvSpring {
                     throw RpcException.unsupported("unknown_mode",
                             "unknown applyEdit mode " + mode + " (supported: replace, create, symbol, delete, rename, patch)");
                 }
-                switch (mode) {
-                    case "create":
-                        result = createFile(requestedPath, file, replacement, expectedVersion);
-                        break;
-                    case "patch":
-                        result = patchFile(params, requestedPath, file, replacement, expectedVersion);
-                        break;
-                    case "delete":
-                        result = deleteFile(requestedPath, file, replacement, expectedVersion);
-                        break;
-                    case "rename":
-                        result = renameFile(params, requestedPath, file, replacement, expectedVersion);
-                        break;
-                    case "symbol":
-                        result = symbolReplace(requestedPath, file, replacement, expectedVersion, str(params, "symbol"));
-                        break;
-                    default:
-                        result = replaceFile(requestedPath, file, replacement, expectedVersion, str(params, "symbol"));
-                        break;
+                List<Path> lockTargets = new ArrayList<>();
+                lockTargets.add(file);
+                if ("rename".equals(mode)) {
+                    String renameTo = str(params, "renameTo");
+                    if (renameTo != null && !renameTo.isBlank()) {
+                        try {
+                            Path dest = ws.resolve(renameTo);
+                            if (!dest.equals(file)) {
+                                lockTargets.add(dest);
+                            }
+                        } catch (RpcException ignored) {
+                            // renameFile will report the exact error
+                        }
+                    }
+                }
+                List<AutoCloseable> locks = acquireCanonicalLocks(lockTargets);
+                try {
+                    switch (mode) {
+                        case "create":
+                            result = createFile(requestedPath, file, replacement, expectedVersion);
+                            break;
+                        case "patch":
+                            result = patchFile(params, requestedPath, file, replacement, expectedVersion);
+                            break;
+                        case "delete":
+                            result = deleteFile(requestedPath, file, replacement, expectedVersion);
+                            break;
+                        case "rename":
+                            result = renameFile(params, requestedPath, file, replacement, expectedVersion);
+                            break;
+                        case "symbol":
+                            result = symbolReplace(requestedPath, file, replacement, expectedVersion, str(params, "symbol"));
+                            break;
+                        default:
+                            result = replaceFile(requestedPath, file, replacement, expectedVersion, str(params, "symbol"));
+                            break;
+                    }
+                } finally {
+                    releaseLocks(locks);
                 }
             }
             return applyInlineVerify(params, result);
@@ -3592,6 +3715,11 @@ public final class OumvSpring {
                         throw annotateEdit(error, index, pathHint);
                     }
                 }
+                List<Path> batchLockTargets = new ArrayList<>();
+                for (StagedBatchEdit edit : staged) {
+                    batchLockTargets.add(edit.file);
+                }
+                List<AutoCloseable> batchLocks = acquireCanonicalLocks(batchLockTargets);
                 List<StagedBatchEdit> written = new ArrayList<>();
                 try {
                     for (StagedBatchEdit edit : staged) {
@@ -3624,6 +3752,8 @@ public final class OumvSpring {
                         data.put("rollbackErrors", failures);
                     }
                     throw new RpcException(-32603, "failed to persist edit: " + err.getMessage(), data);
+                } finally {
+                    releaseLocks(batchLocks);
                 }
                 List<Object> results = new ArrayList<>();
                 for (StagedBatchEdit edit : staged) {
@@ -6116,8 +6246,9 @@ public final class OumvSpring {
         boolean admitCrossSite(HttpExchange exchange) throws IOException {
             Headers request = exchange.getRequestHeaders();
             String origin = request.getFirst("Origin");
+            String secFetchSite = request.getFirst("Sec-Fetch-Site");
             boolean tokenConfigured = opts.token != null && !opts.token.isEmpty();
-            String reason = crossSite.refusal(origin, request.getFirst("Host"), tokenConfigured);
+            String reason = crossSite.refusal(origin, request.getFirst("Host"), tokenConfigured, secFetchSite);
             if (reason != null) {
                 String message = "origin_not_allowed".equals(reason)
                         ? "PERMISSION_DENIED: cross-origin request refused (Origin is not loopback or allowlisted)"
@@ -6136,17 +6267,21 @@ public final class OumvSpring {
 
         boolean authorized(HttpExchange exchange) {
             String provided = exchange.getRequestHeaders().getFirst("X-OUMV-Auth-Token");
-            if (provided == null) {
-                // Legacy spelling, accepted as an alias until the next MAJOR (§2.2).
-                provided = exchange.getRequestHeaders().getFirst("X-OUMV-Session-Token");
+            if (provided != null) {
+                provided = provided.trim();
             }
-            if (provided == null) {
+            if (provided == null || provided.isEmpty()) {
+                // Legacy spelling, accepted as an alias until the next MAJOR (§2.2).
+                String legacy = exchange.getRequestHeaders().getFirst("X-OUMV-Session-Token");
+                provided = legacy == null ? null : legacy.trim();
+            }
+            if (provided == null || provided.isEmpty()) {
                 String authorization = exchange.getRequestHeaders().getFirst("Authorization");
                 if (authorization != null && authorization.toLowerCase(Locale.ROOT).startsWith("bearer ")) {
                     provided = authorization.substring(7).trim();
                 }
             }
-            if (provided == null) {
+            if (provided == null || provided.isEmpty()) {
                 return false;
             }
             return MessageDigest.isEqual(provided.getBytes(StandardCharsets.UTF_8),
@@ -6209,32 +6344,39 @@ public final class OumvSpring {
 
         String writeDescriptor(String url) throws IOException {
             Path path = descriptorPath(ws.root);
-            Files.createDirectories(path.getParent());
-            Map<String, Object> registry = readRegistry(path);
-            Map<String, Object> descriptor = map(
-                    "type", PROFILE,
-                    "name", NAME,
-                    "version", VERSION,
-                    "url", url,
-                    "workspace", ws.root.toString(),
-                    "capabilities", map(
-                            "observeLevels", Arrays.asList(observeLevels()),
-                            "transports", list("http"),
-                            "causality", false,
-                            "occ", !opts.readOnly,
-                            "verify", !opts.readOnly,
-                            "readOnly", opts.readOnly),
-                    "startedAt", DateTimeFormatter.ISO_INSTANT.format(Instant.now()));
-            if (opts.token != null) {
-                descriptor.put("authToken", opts.token);
-                // Legacy alias for one MINOR (§9.2, wire 1.11.0).
-                descriptor.put("sessionToken", opts.token);
+            createPrivateDir(path.getParent());
+            try (AutoCloseable lock = acquireLockFile(path.resolveSibling(path.getFileName() + ".lock"), 10_000L, 10_000L)) {
+                Map<String, Object> registry = readRegistry(path);
+                Map<String, Object> descriptor = map(
+                        "type", PROFILE,
+                        "name", NAME,
+                        "version", VERSION,
+                        "url", url,
+                        "pid", ProcessHandle.current().pid(),
+                        "workspace", ws.root.toString(),
+                        "capabilities", map(
+                                "observeLevels", Arrays.asList(observeLevels()),
+                                "transports", list("http"),
+                                "causality", false,
+                                "occ", !opts.readOnly,
+                                "verify", !opts.readOnly,
+                                "readOnly", opts.readOnly),
+                        "startedAt", DateTimeFormatter.ISO_INSTANT.format(Instant.now()));
+                if (opts.token != null) {
+                    descriptor.put("authToken", opts.token);
+                    // Legacy alias for one MINOR (§9.2, wire 1.11.0).
+                    descriptor.put("sessionToken", opts.token);
+                }
+                registry.put("backend", descriptor);
+                registry.put("workspaceRoot", ws.root.toString());
+                registry.put("pid", ProcessHandle.current().pid());
+                registry.put("updatedAt", System.currentTimeMillis());
+                writeRegistry(path, registry);
+            } catch (IOException err) {
+                throw err;
+            } catch (Exception err) {
+                throw new IOException("descriptor lock failed: " + err.getMessage(), err);
             }
-            registry.put("backend", descriptor);
-            registry.put("workspaceRoot", ws.root.toString());
-            registry.put("pid", ProcessHandle.current().pid());
-            registry.put("updatedAt", System.currentTimeMillis());
-            writeRegistry(path, registry);
             return path.toString();
         }
 
@@ -6242,19 +6384,31 @@ public final class OumvSpring {
             if (descriptorFile == null) {
                 return;
             }
-            try {
-                Path path = Paths.get(descriptorFile);
+            Path path = Paths.get(descriptorFile);
+            try (AutoCloseable lock = acquireLockFile(path.resolveSibling(path.getFileName() + ".lock"), 10_000L, 10_000L)) {
                 Map<String, Object> registry = readRegistry(path);
+                Object backendObj = registry.get("backend");
+                long myPid = ProcessHandle.current().pid();
+                if (backendObj instanceof Map) {
+                    Object pidObj = ((Map<?, ?>) backendObj).get("pid");
+                    if (pidObj instanceof Number) {
+                        long ownerPid = ((Number) pidObj).longValue();
+                        if (ownerPid > 0 && ownerPid != myPid && isPidAlive(ownerPid)) {
+                            return;
+                        }
+                    }
+                }
                 registry.remove("backend");
                 if (!registry.containsKey("frontend")) {
                     Files.deleteIfExists(path);
                 } else {
                     writeRegistry(path, registry);
                 }
-            } catch (IOException err) {
+            } catch (Exception err) {
                 System.err.println("[" + NAME + "] descriptor cleanup failed: " + err.getMessage());
             }
         }
+
 
         static Path descriptorPath(Path root) throws IOException {
             String home = System.getenv("TOKENSAFE_HOME");
@@ -6286,19 +6440,231 @@ public final class OumvSpring {
         }
 
         static void writeRegistry(Path path, Map<String, Object> registry) throws IOException {
-            Files.createDirectories(path.getParent());
-            Path temp = path.resolveSibling(path.getFileName() + ".tmp");
-            Files.write(temp, (Json.stringify(registry) + "\n").getBytes(StandardCharsets.UTF_8));
+            createPrivateDir(path.getParent());
+            Path temp = path.resolveSibling("." + path.getFileName() + "." + ProcessHandle.current().pid() + "." + randomHex(6) + ".tmp");
+            byte[] bytes = (Json.stringify(registry) + "\n").getBytes(StandardCharsets.UTF_8);
             try {
-                Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("rw-------"));
-            } catch (UnsupportedOperationException ignored) {
-                // non-POSIX filesystem
-            }
-            try {
-                Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                writePrivateFile(temp, bytes);
+                try {
+                    Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException err) {
+                    Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
+                }
             } catch (IOException err) {
-                Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
+                try {
+                    Files.deleteIfExists(temp);
+                } catch (IOException ignored) {
+                }
+                throw err;
+            }
+        }
+    }
+
+    // ---- canonical private files & cross-language O_EXCL lockfile (matching file-lock.ts)
+
+    static void createPrivateDir(Path dir) throws IOException {
+        if (dir == null) {
+            return;
+        }
+        Files.createDirectories(dir);
+        try {
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
+        } catch (UnsupportedOperationException ignored) {
+            // non-POSIX filesystem
+        }
+    }
+
+    static void writePrivateFile(Path file, byte[] bytes) throws IOException {
+        createPrivateDir(file.getParent());
+        try {
+            java.nio.file.attribute.FileAttribute<Set<java.nio.file.attribute.PosixFilePermission>> attrs =
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
+            Files.createFile(file, attrs);
+            Files.write(file, bytes, java.nio.file.StandardOpenOption.WRITE,
+                    java.nio.file.StandardOpenOption.TRUNCATE_EXISTING);
+        } catch (UnsupportedOperationException nonPosix) {
+            Files.write(file, bytes, java.nio.file.StandardOpenOption.CREATE_NEW,
+                    java.nio.file.StandardOpenOption.WRITE);
+        }
+    }
+
+    static Path canonicalLockPathForFile(Path target) {
+        String home = System.getenv("TOKENSAFE_HOME");
+        Path base = (home != null && !home.isBlank())
+                ? Paths.get(home).toAbsolutePath().normalize()
+                : Paths.get(System.getProperty("user.home"), ".tokensafe").toAbsolutePath().normalize();
+        Path abs = target.toAbsolutePath().normalize();
+        String canonical = abs.toString();
+        try {
+            canonical = Workspace.realish(abs).toString();
+        } catch (RpcException ignored) {
+            try {
+                canonical = abs.toRealPath().toString();
+            } catch (IOException ignored2) {
+            }
+        }
+        String digest = sha256(canonical.getBytes(StandardCharsets.UTF_8)).substring("sha256:".length());
+        return base.resolve("locks").resolve(digest.substring(0, 16) + ".lock");
+    }
+
+    static boolean isPidAlive(long pid) {
+        if (pid <= 0) {
+            return false;
+        }
+        return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+    }
+
+    static Map<String, Object> readLockMeta(Path lockPath) {
+        try {
+            String raw = Files.readString(lockPath, StandardCharsets.UTF_8).trim();
+            if (raw.isEmpty()) {
+                return null;
+            }
+            Object parsed = Json.parse(raw);
+            if (!(parsed instanceof Map)) {
+                return null;
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) parsed).entrySet()) {
+                if (entry.getKey() instanceof String) {
+                    out.put((String) entry.getKey(), entry.getValue());
+                }
+            }
+            return out;
+        } catch (IOException | Json.ParseException ignored) {
+            return null;
+        }
+    }
+
+    static boolean isLockStale(Path lockPath, long staleMs) {
+        long mtimeMs;
+        try {
+            mtimeMs = Files.getLastModifiedTime(lockPath).toMillis();
+        } catch (IOException err) {
+            return false;
+        }
+        Map<String, Object> meta = readLockMeta(lockPath);
+        if (meta != null) {
+            Object pidObj = meta.get("pid");
+            if (pidObj instanceof Number) {
+                long pid = ((Number) pidObj).longValue();
+                if (pid > 0 && !isPidAlive(pid)) {
+                    return true;
+                }
+            }
+            Object startedObj = meta.get("startedAt");
+            if (startedObj instanceof Number) {
+                long startedAt = ((Number) startedObj).longValue();
+                if (startedAt > 0 && System.currentTimeMillis() - startedAt > staleMs) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        long graceMs = Math.max(staleMs, 2_000L);
+        return System.currentTimeMillis() - mtimeMs > graceMs;
+    }
+
+    static boolean tryReclaimLock(Path lockPath, long staleMs) {
+        if (!isLockStale(lockPath, staleMs)) {
+            return false;
+        }
+        Path reclaimPath = lockPath.resolveSibling(lockPath.getFileName() + ".reclaim");
+        boolean guardHeld = false;
+        try {
+            try {
+                writePrivateFile(reclaimPath, new byte[0]);
+                guardHeld = true;
+            } catch (java.nio.file.FileAlreadyExistsException exists) {
+                if (System.currentTimeMillis() - Files.getLastModifiedTime(reclaimPath).toMillis() > 5_000L) {
+                    Files.deleteIfExists(reclaimPath);
+                    writePrivateFile(reclaimPath, new byte[0]);
+                    guardHeld = true;
+                }
+            }
+            if (!guardHeld) {
+                return false;
+            }
+            if (!Files.exists(lockPath)) {
+                return true;
+            }
+            if (!isLockStale(lockPath, staleMs)) {
+                return false;
+            }
+            return Files.deleteIfExists(lockPath);
+        } catch (IOException ignored) {
+            return false;
+        } finally {
+            if (guardHeld) {
+                try {
+                    Files.deleteIfExists(reclaimPath);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    static AutoCloseable acquireLockFile(Path lockPath, long timeoutMs, long staleMs) throws IOException {
+        createPrivateDir(lockPath.getParent());
+        String token = randomHex(16);
+        byte[] metaBytes = Json.stringify(map(
+                "pid", ProcessHandle.current().pid(),
+                "startedAt", System.currentTimeMillis(),
+                "token", token)).getBytes(StandardCharsets.UTF_8);
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (true) {
+            try {
+                writePrivateFile(lockPath, metaBytes);
+                return () -> {
+                    Map<String, Object> info = readLockMeta(lockPath);
+                    if (info == null || token.equals(info.get("token")) || info.get("token") == null) {
+                        try {
+                            Files.deleteIfExists(lockPath);
+                        } catch (IOException ignored) {
+                        }
+                    }
+                };
+            } catch (java.nio.file.FileAlreadyExistsException exists) {
+                if (tryReclaimLock(lockPath, staleMs)) {
+                    continue;
+                }
+                if (System.currentTimeMillis() >= deadline) {
+                    throw new IOException("timed out acquiring lock " + lockPath);
+                }
+                try {
+                    Thread.sleep(10L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("interrupted acquiring lock " + lockPath, ie);
+                }
+            }
+        }
+    }
+
+    static List<AutoCloseable> acquireCanonicalLocks(List<Path> targets) throws RpcException {
+        Set<Path> unique = new TreeSet<>(Comparator.comparing(Path::toString));
+        for (Path target : targets) {
+            unique.add(canonicalLockPathForFile(target));
+        }
+        List<AutoCloseable> held = new ArrayList<>();
+        try {
+            for (Path lockPath : unique) {
+                held.add(acquireLockFile(lockPath, 5_000L, 60_000L));
+            }
+            return held;
+        } catch (IOException err) {
+            releaseLocks(held);
+            throw new RpcException(-32603, "failed to acquire file lock: " + err.getMessage(), null);
+        }
+    }
+
+    static void releaseLocks(List<AutoCloseable> locks) {
+        for (int i = locks.size() - 1; i >= 0; i--) {
+            try {
+                locks.get(i).close();
+            } catch (Exception ignored) {
             }
         }
     }
 }
+

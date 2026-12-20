@@ -60,6 +60,8 @@ export interface BridgeBrokerOptions {
   commandTimeoutMs?: number;
   /** Browser traces forwarded to the runtime per session (default 64). */
   maxTraces?: number;
+  /** Maximum concurrent browser bridge sessions (default 64). */
+  maxSessions?: number;
   now?: () => number;
 }
 
@@ -75,6 +77,7 @@ export class BridgeBroker implements BrowserBridge {
   private readonly connectedWindowMs: number;
   private readonly commandTimeoutMs: number;
   private readonly maxTraces: number;
+  private readonly maxSessions: number;
   private readonly now: () => number;
   private runtime?: OumvRuntime;
   private commandSeq = 0;
@@ -84,6 +87,7 @@ export class BridgeBroker implements BrowserBridge {
     this.connectedWindowMs = options.connectedWindowMs ?? 60_000;
     this.commandTimeoutMs = options.commandTimeoutMs ?? 10_000;
     this.maxTraces = options.maxTraces ?? 64;
+    this.maxSessions = options.maxSessions ?? 64;
     this.now = options.now ?? Date.now;
     this.runtime = options.runtime;
   }
@@ -113,6 +117,11 @@ export class BridgeBroker implements BrowserBridge {
 
   register(info: { url?: string; title?: string } = {}): BridgeRegistration {
     this.sweep();
+    if (this.sessions.size >= this.maxSessions) {
+      throw new OumvError(ERROR_CODES.RUNTIME_UNAVAILABLE, 'RUNTIME_UNAVAILABLE: maximum browser bridge sessions reached', {
+        reason: 'max_sessions',
+      });
+    }
     const sessionId = 'bs_' + crypto.randomBytes(9).toString('base64url');
     const token = crypto.randomBytes(24).toString('base64url');
     const session: BridgeSession = {

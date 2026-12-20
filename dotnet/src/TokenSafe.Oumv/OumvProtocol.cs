@@ -57,8 +57,8 @@ public sealed class OumvException : Exception
     public static OumvException Syntax(string message, IDictionary<string, object?>? data = null) =>
         new(OumvErrorCode.SyntaxError, message, data);
 
-    public static OumvException Security(string message) =>
-        new(OumvErrorCode.SecurityViolation, message);
+    public static OumvException Security(string message, IDictionary<string, object?>? data = null) =>
+        new(OumvErrorCode.SecurityViolation, message, data);
 
     public static OumvException NotFound(string message, IDictionary<string, object?>? data = null) =>
         new(OumvErrorCode.ResourceNotFound, message, data);
@@ -205,6 +205,7 @@ public sealed class OumvSessions
         /// <summary>Wire 1.11.0: SHA-256 of the auth token presented at handshake.</summary>
         public string Binding { get; init; } = "";
         public int Limit { get; init; }
+        public object Gate { get; } = new();
         public DateTimeOffset WindowStart { get; set; }
         public int Used { get; set; }
     }
@@ -240,12 +241,22 @@ public sealed class OumvSessions
 
     public string Create(int ttlSeconds) => Create(ttlSeconds, null, "").Id;
 
+    private void PruneExpired(DateTimeOffset now)
+    {
+        foreach (var (sid, state) in _sessions)
+        {
+            if (now > state.ExpiresAt)
+                _sessions.TryRemove(sid, out _);
+        }
+    }
+
     public (string Id, int TtlSeconds, int RateLimit) Create(int ttlSeconds, int? requestedRateLimit, string binding = "")
     {
+        var now = _time.GetUtcNow();
+        PruneExpired(now);
         var granted = Clamp(ttlSeconds);
         var limit = ClampRateLimit(requestedRateLimit);
         var id = "sess-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
-        var now = _time.GetUtcNow();
         _sessions[id] = new State
         {
             ExpiresAt = now.AddSeconds(granted),
@@ -264,37 +275,40 @@ public sealed class OumvSessions
     public int? Consume(string? id, string binding = "")
     {
         if (string.IsNullOrEmpty(id)) return null;
+        var now = _time.GetUtcNow();
+        PruneExpired(now);
         if (!_sessions.TryGetValue(id, out var state)) return null;
         if (state.Binding != binding) return null;
-        var now = _time.GetUtcNow();
         if (now > state.ExpiresAt || state.Limit <= 0) return null;
-        if ((now - state.WindowStart).TotalSeconds >= DefaultRateWindowSeconds)
+        lock (state.Gate)
         {
-            state.WindowStart = now;
-            state.Used = 0;
+            if ((now - state.WindowStart).TotalSeconds >= DefaultRateWindowSeconds)
+            {
+                state.WindowStart = now;
+                state.Used = 0;
+            }
+            if (state.Used >= state.Limit)
+            {
+                var retry = (int)(state.WindowStart.AddSeconds(DefaultRateWindowSeconds) - now).TotalMilliseconds;
+                return Math.Max(retry, 1);
+            }
+            state.Used += 1;
+            return null;
         }
-        if (state.Used >= state.Limit)
-        {
-            var retry = (int)(state.WindowStart.AddSeconds(DefaultRateWindowSeconds) - now).TotalMilliseconds;
-            return Math.Max(retry, 1);
-        }
-        state.Used += 1;
-        return null;
     }
 
     public bool Validate(string? id, string binding = "")
     {
         if (string.IsNullOrEmpty(id)) return true; // stateless callers are allowed only without a meter
         if (!_sessions.TryGetValue(id, out var state)) return false;
-        // Wire 1.11.0: a session replayed with a different credential is dead.
-        if (state.Binding != binding)
+        if (_time.GetUtcNow() > state.ExpiresAt)
         {
             _sessions.TryRemove(id, out _);
             return false;
         }
-        if (_time.GetUtcNow() > state.ExpiresAt)
+        // Wire 1.11.0: reject mismatched credential without evicting the owner's live session.
+        if (state.Binding != binding)
         {
-            _sessions.TryRemove(id, out _);
             return false;
         }
         return true;

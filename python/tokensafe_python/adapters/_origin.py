@@ -124,10 +124,10 @@ class OriginPolicy:
 
     def origin_allowed(self, origin: str) -> bool:
         value = origin.strip()
-        if not value or value.lower() == "null":
+        if not value or value.lower() == "null" or value == "*":
             return False
         normalized = _normalize_origin(value)
-        if any(_normalize_origin(entry) == normalized for entry in self.allowed_origins()):
+        if any(entry.strip() != "*" and _normalize_origin(entry) == normalized for entry in self.allowed_origins()):
             return True
         try:
             parts = urlsplit(value)
@@ -160,17 +160,41 @@ class OriginPolicy:
                 return True
         return False
 
-    def refusal_reason(self, origin: Optional[str], host: Optional[str]) -> Optional[str]:
+    def _origin_explicitly_listed(self, origin: Optional[str]) -> bool:
+        if not origin:
+            return False
+        normalized = _normalize_origin(origin)
+        if not normalized or normalized == "null" or normalized == "*":
+            return False
+        return any(entry.strip() != "*" and _normalize_origin(entry) == normalized for entry in self.allowed_origins())
+
+    def refusal_reason(
+        self,
+        origin: Optional[str],
+        host: Optional[str],
+        sec_fetch_site: Optional[str] = None,
+    ) -> Optional[str]:
         """None when the request may proceed, else the §2.2 `data.reason` token."""
-        if origin is not None and origin.strip() and not self.origin_allowed(origin):
-            return ORIGIN_REASON
         if not auth_token_configured() and not self.host_allowed(host):
             return HOST_REASON
+        fetch_site = (sec_fetch_site or "").strip().lower()
+        if origin is not None:
+            if not origin.strip() or not self.origin_allowed(origin):
+                return ORIGIN_REASON
+            if fetch_site == "cross-site" and not self._origin_explicitly_listed(origin):
+                return ORIGIN_REASON
+        elif fetch_site == "cross-site" and not auth_token_configured():
+            return ORIGIN_REASON
         return None
 
-    def check(self, origin: Optional[str], host: Optional[str]) -> bool:
+    def check(
+        self,
+        origin: Optional[str],
+        host: Optional[str],
+        sec_fetch_site: Optional[str] = None,
+    ) -> bool:
         """True when the request may proceed (rules 1 and 2)."""
-        return self.refusal_reason(origin, host) is None
+        return self.refusal_reason(origin, host, sec_fetch_site=sec_fetch_site) is None
 
     @staticmethod
     def cors_headers(origin: Optional[str], *, preflight: bool = False) -> Dict[str, str]:

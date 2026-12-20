@@ -155,6 +155,15 @@ func (r *Runtime) DeleteDescriptor() error {
 	if err != nil {
 		return err
 	}
+	// PID ownership check: never delete another live process's backend entry.
+	if beRaw, ok := registry["backend"]; ok {
+		var be struct {
+			PID int `json:"pid"`
+		}
+		if err := json.Unmarshal(beRaw, &be); err == nil && be.PID > 0 && be.PID != os.Getpid() && processAlive(be.PID) {
+			return nil
+		}
+	}
 	delete(registry, "backend")
 	if feRaw, ok := registry["frontend"]; !ok {
 		return os.Remove(path)

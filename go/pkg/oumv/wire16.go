@@ -397,7 +397,11 @@ func parseBuildDiagnostics(output string, tool string) []protocol.BuildDiagnosti
 		}
 		trimmed := line
 		if len(trimmed) > 500 {
-			trimmed = trimmed[:500]
+			cut := 500
+			for cut > 0 && (trimmed[cut]&0xC0) == 0x80 {
+				cut--
+			}
+			trimmed = trimmed[:cut]
 		}
 		lower := strings.ToLower(trimmed)
 		severity := "info"

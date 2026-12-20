@@ -13,13 +13,75 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/protocol"
 )
 
-var sensitivePatchPathRe = regexp.MustCompile(`(?i)(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|credentials\.json|secrets\.ya?ml|[^\\/]*\.pem|[^\\/]*\.key)$|(^|[\\/])\.git([\\/]|$)|(^|[\\/])\.tokensafe[\\/]keys([\\/]|$)`)
+var (
+	sensitiveExactBasenames = map[string]bool{
+		".npmrc":               true,
+		".pypirc":              true,
+		".netrc":               true,
+		"credentials.json":     true,
+		"service_account.json": true,
+		"secrets.json":         true,
+		"secrets.yaml":         true,
+		"secrets.yml":          true,
+	}
+	sensitiveEnvAllowlist = map[string]bool{
+		".env.example":  true,
+		".env.sample":   true,
+		".env.template": true,
+	}
+	sensitiveKeyPrefixes = []string{"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
+	sensitiveExtensions  = []string{".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"}
+)
+
+// IsSensitivePath implements the canonical §12 sensitive-path policy matching
+// oumv/fixtures/sensitive-paths.json. Template dotenv files (.env.example,
+// .env.sample, .env.template) are explicitly allowed.
+func IsSensitivePath(path string) bool {
+	slash := strings.ReplaceAll(filepath.ToSlash(path), "\\", "/")
+	rawParts := strings.Split(slash, "/")
+	parts := make([]string, 0, len(rawParts))
+	for _, part := range rawParts {
+		if part != "" {
+			parts = append(parts, strings.ToLower(part))
+		}
+	}
+	if len(parts) == 0 {
+		return false
+	}
+	for _, seg := range parts {
+		if seg == ".git" {
+			return true
+		}
+	}
+	for i := 0; i+1 < len(parts); i++ {
+		if parts[i] == ".tokensafe" && parts[i+1] == "keys" {
+			return true
+		}
+	}
+	base := parts[len(parts)-1]
+	if strings.HasPrefix(base, ".env") && !sensitiveEnvAllowlist[base] {
+		return true
+	}
+	if sensitiveExactBasenames[base] {
+		return true
+	}
+	for _, prefix := range sensitiveKeyPrefixes {
+		if strings.HasPrefix(base, prefix) {
+			return true
+		}
+	}
+	for _, ext := range sensitiveExtensions {
+		if strings.HasSuffix(base, ext) {
+			return true
+		}
+	}
+	return false
+}
 
 // Patcher performs symbol-level AST mutations with OCC and compiler validation.
 type Patcher struct {
@@ -76,7 +138,7 @@ func (p *Patcher) ApplySymbolPatch(relPath, symbol, replacement, expectedVersion
 	if expectedVersion != "" && expectedVersion != currentVersion {
 		return nil, protocol.NewConflictError(
 			fmt.Sprintf("OCC version mismatch: expected %s, current is %s", expectedVersion, currentVersion),
-			map[string]string{"expected": expectedVersion, "current": currentVersion},
+			map[string]string{"reason": "version_mismatch", "expected": expectedVersion, "current": currentVersion},
 		)
 	}
 
@@ -152,7 +214,8 @@ func (p *Patcher) resolvePath(relPath string) (string, *protocol.OumvError) {
 	}
 	if filepath.IsAbs(relPath) {
 		return "", protocol.NewSecurityViolationError(
-			fmt.Sprintf("path traversal blocked: %q must be relative to the workspace", relPath), nil)
+			fmt.Sprintf("path traversal blocked: %q must be relative to the workspace", relPath),
+			map[string]string{"reason": "path_traversal"})
 	}
 	cleanPath := filepath.Clean(filepath.Join(p.workspaceDir, relPath))
 	absWorkspace, err := filepath.Abs(p.workspaceDir)
@@ -166,13 +229,19 @@ func (p *Patcher) resolvePath(relPath string) (string, *protocol.OumvError) {
 	if err != nil {
 		return "", &protocol.OumvError{Code: protocol.ErrInternalError, Message: "failed to resolve target path"}
 	}
-	resolvedTarget := resolveSymlinksAncestor(absTarget)
+	resolvedTarget, resolveErr := resolveSymlinksAncestor(absTarget)
+	if resolveErr != nil {
+		return "", protocol.NewSecurityViolationError(
+			fmt.Sprintf("path traversal blocked: %q cannot be resolved inside the workspace boundary", relPath),
+			map[string]string{"reason": "path_traversal"})
+	}
 	rel, err := filepath.Rel(absWorkspace, resolvedTarget)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return "", protocol.NewSecurityViolationError(
-			fmt.Sprintf("path traversal blocked: %q escapes workspace boundary", relPath), nil)
+			fmt.Sprintf("path traversal blocked: %q escapes workspace boundary", relPath),
+			map[string]string{"reason": "path_traversal"})
 	}
-	if sensitivePatchPathRe.MatchString(resolvedTarget) || sensitivePatchPathRe.MatchString(cleanPath) {
+	if IsSensitivePath(resolvedTarget) || IsSensitivePath(cleanPath) {
 		return "", protocol.NewSecurityViolationError(
 			fmt.Sprintf("credential boundary blocked: %q is a sensitive file", relPath),
 			map[string]string{"reason": "sensitive_path"},
@@ -181,29 +250,34 @@ func (p *Patcher) resolvePath(relPath string) (string, *protocol.OumvError) {
 	return resolvedTarget, nil
 }
 
-func resolveSymlinksAncestor(absPath string) string {
-	if real, err := filepath.EvalSymlinks(absPath); err == nil {
-		return real
-	}
-	probe := absPath
-	var tail []string
+func resolveSymlinksAncestor(absPath string) (string, error) {
+	var missing []string
+	current := absPath
 	for {
-		parent := filepath.Dir(probe)
-		if parent == probe {
-			break
+		if _, err := os.Lstat(current); err == nil {
+			resolved, err := filepath.EvalSymlinks(current)
+			if err != nil {
+				return "", err
+			}
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return resolved, nil
 		}
-		tail = append([]string{filepath.Base(probe)}, tail...)
-		probe = parent
-		if real, err := filepath.EvalSymlinks(probe); err == nil {
-			parts := append([]string{real}, tail...)
-			return filepath.Join(parts...)
+		parent := filepath.Dir(current)
+		if parent == current {
+			return absPath, nil
 		}
+		missing = append(missing, filepath.Base(current))
+		current = parent
 	}
-	return absPath
 }
 
-// atomicWriteFile writes through a same-directory temp file + rename.
+// atomicWriteFile writes through a same-directory temp file + rename, preserving existing mode.
 func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	if info, err := os.Stat(path); err == nil {
+		perm = info.Mode().Perm()
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".tokensafe-*.tmp")
 	if err != nil {
 		return err

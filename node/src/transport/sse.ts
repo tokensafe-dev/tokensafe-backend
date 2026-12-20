@@ -8,6 +8,7 @@ export interface SseOptions {
   requireAuth?: boolean;
   heartbeatMs?: number;
   pollMs?: number;
+  maxConnections?: number;
   allowedOrigins?: string[];
   allowedHosts?: string[];
 }
@@ -23,6 +24,8 @@ export function createSseHandler(options: SseOptions) {
   const eventsPath = runtime.transportPath.replace(/\/rpc$/, '/events');
   const token = options.authToken ?? runtime.authToken ?? '';
   const policy = originPolicyFor(runtime, options, token);
+  const maxConnections = options.maxConnections ?? (Number(process.env.TOKENSAFE_OUMV_MAX_SSE_CONNECTIONS ?? '') || 64);
+  let activeConnections = 0;
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
     // Express strips the mount prefix from req.url; originalUrl keeps it.
@@ -48,11 +51,22 @@ export function createSseHandler(options: SseOptions) {
         JSON.stringify({
           jsonrpc: '2.0',
           id: null,
-          error: { code: -32007, message: 'PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token' },
+          error: {
+            code: -32007,
+            message: 'PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token',
+            data: { reason: 'token_required_non_loopback' },
+          },
         })
       );
       return true;
     }
+    if (activeConnections >= maxConnections) {
+      res.statusCode = 503;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: 'too many SSE connections' }));
+      return true;
+    }
+    activeConnections += 1;
 
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -95,12 +109,17 @@ export function createSseHandler(options: SseOptions) {
       }
       res.write(`event: heartbeat\ndata: ${JSON.stringify(new Date().toISOString())}\n\n`);
     }, heartbeatMs);
+    let stopped = false;
     const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      activeConnections = Math.max(0, activeConnections - 1);
       clearInterval(poll);
       clearInterval(heartbeat);
       res.end();
     };
     req.on('close', stop);
+    res.on('close', stop);
     return true;
   };
 }

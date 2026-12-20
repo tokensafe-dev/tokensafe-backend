@@ -52,11 +52,18 @@ func (p OriginPolicy) Check(r *http.Request) OriginDecision {
 		return OriginDecision{Reason: ReasonHostNotAllowed}
 	}
 	origin, present := r.Header["Origin"]
+	fetchSite := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
 	if !present || len(origin) == 0 {
+		if fetchSite == "cross-site" && !p.TokenConfigured {
+			return OriginDecision{Reason: ReasonOriginNotAllowed}
+		}
 		return OriginDecision{Allowed: true}
 	}
 	value := strings.TrimSpace(origin[0])
 	if value == "" || strings.EqualFold(value, "null") {
+		return OriginDecision{Reason: ReasonOriginNotAllowed}
+	}
+	if fetchSite == "cross-site" && !p.originListed(value) {
 		return OriginDecision{Reason: ReasonOriginNotAllowed}
 	}
 	if IsLoopbackOrigin(value) || p.originListed(value) {
@@ -91,7 +98,7 @@ func (p OriginPolicy) originListed(origin string) bool {
 		if o == "" || o == "*" {
 			continue
 		}
-		if strings.EqualFold(strings.TrimSuffix(o, "/"), origin) {
+		if strings.EqualFold(strings.TrimSuffix(o, "/"), strings.TrimSuffix(origin, "/")) {
 			return true
 		}
 	}
@@ -145,6 +152,9 @@ func IsLoopbackHostname(host string) bool {
 func IsLoopbackOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil || u.User != nil || u.Host == "" {
+		return false
+	}
+	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
 	switch strings.ToLower(u.Scheme) {

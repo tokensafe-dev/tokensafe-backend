@@ -39,8 +39,22 @@ export function attachWebSocket(server: HttpServer, options: WsOptions): WsAttac
   const onUpgrade = (req: any, socket: Duplex, head: Buffer) => {
     const pathname = String(req.url || '').split('?')[0];
     if (pathname !== runtime.transportPath) return; // another listener may own it
-    // WebSocket has no CORS: the Origin/Host check is the only cross-site guard,
+    // WebSocket has no CORS: the Origin/Host/Sec-Fetch-Site check is the only cross-site guard,
     // so it runs before the 101 is ever written.
+    const fetchSite = String(req.headers?.['sec-fetch-site'] ?? '').trim().toLowerCase();
+    const rawOrigin = String(req.headers?.origin ?? '').trim();
+    if (fetchSite === 'cross-site') {
+      const explicit = new Set(
+        [...(options.allowedOrigins ?? []), ...String(process.env.OUMV_ALLOWED_ORIGINS ?? '').split(',')]
+          .map((s) => s.trim().replace(/\/+$/, '').toLowerCase())
+          .filter((s) => s && s !== '*')
+      );
+      if (!rawOrigin || !explicit.has(rawOrigin.replace(/\/+$/, '').toLowerCase())) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+    }
     if (!policy.check(req.headers?.origin, req.headers?.host).ok) {
       socket.write('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
       socket.destroy();

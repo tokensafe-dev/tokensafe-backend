@@ -19,6 +19,7 @@ import shlex
 import stat
 import subprocess
 import re
+import signal
 import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Union
@@ -31,7 +32,9 @@ from tokensafe_python.core.cancellation import CancellationRegistry
 from tokensafe_python.core.session import (
     DEFAULT_RATE_WINDOW_SECONDS,
     SessionRegistry,
+    acquire_lockfile,
     clamp_rate_limit,
+    lock_path_for_file,
 )
 from tokensafe_python.protocol.errors import (
     OumvError,
@@ -61,14 +64,41 @@ from tokensafe_python.protocol.types import (
 )
 
 
-# The credential set the Go/Node jails refuse: a runtime must not hand `.env` or a
-# private key to an agent, even inside the workspace.
-_SENSITIVE_PATH = re.compile(
-    r"(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|credentials\.json|secrets\.ya?ml|[^\\/]*\.pem|[^\\/]*\.key)$"
-    r"|(^|[\\/])\.git([\\/]|$)"
-    r"|(^|[\\/])\.tokensafe[\\/]keys([\\/]|$)",
-    re.IGNORECASE,
-)
+# Canonical §12 sensitive-path policy matching oumv/fixtures/sensitive-paths.json.
+_SENSITIVE_ENV_ALLOWLIST = frozenset({".env.example", ".env.sample", ".env.template"})
+_SENSITIVE_EXACT_BASENAMES = frozenset({
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    "credentials.json",
+    "service_account.json",
+    "secrets.json",
+    "secrets.yaml",
+    "secrets.yml",
+})
+_SENSITIVE_KEY_PREFIXES = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
+_SENSITIVE_EXTENSIONS = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
+
+
+def is_sensitive_path(path: str) -> bool:
+    parts = [seg.lower() for seg in path.replace("\\", "/").split("/") if seg]
+    if not parts:
+        return False
+    if ".git" in parts:
+        return True
+    for idx in range(len(parts) - 1):
+        if parts[idx] == ".tokensafe" and parts[idx + 1] == "keys":
+            return True
+    base = parts[-1]
+    if base.startswith(".env") and base not in _SENSITIVE_ENV_ALLOWLIST:
+        return True
+    if base in _SENSITIVE_EXACT_BASENAMES:
+        return True
+    if base.startswith(_SENSITIVE_KEY_PREFIXES):
+        return True
+    if base.endswith(_SENSITIVE_EXTENSIONS):
+        return True
+    return False
 
 
 # §8.5 (revision v1.11): the writing surface of a read-only deployment. These methods
@@ -1348,17 +1378,50 @@ class OUMVRuntime:
         # process from another coroutine; the build then answers -32008 instead of
         # reporting a verdict it never reached. A sync subprocess would block the
         # event loop and no cancel could ever interleave.
+        _BUILD_STREAM_CAP = 4 * 1024 * 1024
+
+        async def _read_bounded(stream) -> bytes:
+            if stream is None:
+                return b""
+            chunks: List[bytes] = []
+            total = 0
+            while True:
+                chunk = await stream.read(65536)
+                if not chunk:
+                    break
+                if total < _BUILD_STREAM_CAP:
+                    keep = chunk[: _BUILD_STREAM_CAP - total]
+                    chunks.append(keep)
+                    total += len(keep)
+            return b"".join(chunks)
+
+        def _kill_proc_group(p) -> None:
+            try:
+                if os.name != "nt":
+                    os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+                else:
+                    p.kill()
+            except (OSError, ProcessLookupError):
+                try:
+                    p.kill()
+                except (OSError, ProcessLookupError):
+                    pass
+
         proc = await asyncio.create_subprocess_exec(  # noqa: S603 - operator-configured command
             *argv, cwd=root_abs,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            start_new_session=(os.name != "nt"),
         )
         if entry is not None:
             entry.attach_process(proc)
         try:
             try:
-                stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
+                stdout_bytes, stderr_bytes, _ = await asyncio.wait_for(
+                    asyncio.gather(_read_bounded(proc.stdout), _read_bounded(proc.stderr), proc.wait()),
+                    timeout=timeout_s,
+                )
             except asyncio.TimeoutError:
-                proc.kill()
+                _kill_proc_group(proc)
                 await proc.wait()
                 # §3: an expired budget is a protocol error, not a verdict.
                 raise OumvError(
@@ -1367,7 +1430,7 @@ class OUMVRuntime:
                     {"reason": "timeout"},
                 )
             except asyncio.CancelledError:
-                proc.kill()
+                _kill_proc_group(proc)
                 await proc.wait()
                 raise
         finally:
@@ -2201,7 +2264,11 @@ class OUMVRuntime:
         abs_path = os.path.normpath(os.path.join(root_abs, path))
         # Lexical containment first: normpath has already collapsed `..`.
         if abs_path != root_abs and not abs_path.startswith(root_abs + os.sep):
-            raise OumvError(SECURITY_VIOLATION, f"SECURITY_VIOLATION: path traversal blocked: {path}")
+            raise OumvError(
+                SECURITY_VIOLATION,
+                f"SECURITY_VIOLATION: path traversal blocked: {path}",
+                {"reason": "path_traversal"},
+            )
         rel = os.path.relpath(abs_path, root_abs)
         segments = [] if rel == os.curdir else rel.split(os.sep)
         # Resolve one component at a time with lstat: a *dangling* symlink is
@@ -2209,6 +2276,7 @@ class OUMVRuntime:
         # and re-appended lexically (`escape -> outside`, then `escape/new.py`).
         current = root_abs
         index = 0
+        symlink_hops = 0
         while index < len(segments):
             candidate = os.path.join(current, segments[index])
             try:
@@ -2225,72 +2293,75 @@ class OUMVRuntime:
                 raise OumvError(
                     SECURITY_VIOLATION,
                     f"SECURITY_VIOLATION: cannot resolve {path}: {error}",
+                    {"reason": "path_traversal"},
                 ) from error
             if stat.S_ISLNK(info.st_mode):
+                symlink_hops += 1
+                if symlink_hops > 40:
+                    raise OumvError(
+                        SECURITY_VIOLATION,
+                        f"SECURITY_VIOLATION: symlink loop detected: {path}",
+                        {"reason": "path_traversal"},
+                    )
                 target = os.readlink(candidate)
                 if not os.path.isabs(target):
                     target = os.path.join(os.path.dirname(candidate), target)
-                # realpath follows the whole chain, including a dangling final
-                # target, so the boundary check sees where a write would land.
-                current = os.path.realpath(target)
+                # realpath(strict=True) catches loops; fall back only on FileNotFoundError (dangling link).
+                try:
+                    current = os.path.realpath(target, strict=True)
+                except FileNotFoundError:
+                    current = os.path.realpath(target)
+                except OSError as error:
+                    raise OumvError(
+                        SECURITY_VIOLATION,
+                        f"SECURITY_VIOLATION: cannot resolve symlink {path}: {error}",
+                        {"reason": "path_traversal"},
+                    ) from error
             else:
                 current = candidate
             index += 1
         real_path = os.path.normpath(current)
         if real_path == root_abs or real_path.startswith(root_abs + os.sep):
-            if _SENSITIVE_PATH.search(real_path):
+            if is_sensitive_path(real_path) or is_sensitive_path(abs_path):
                 raise OumvError(
                     SECURITY_VIOLATION,
                     f"SECURITY_VIOLATION: access to a credential file is blocked: {path}",
+                    {"reason": "sensitive_path"},
                 )
             return real_path
-        raise OumvError(SECURITY_VIOLATION, f"SECURITY_VIOLATION: path traversal blocked: {path}")
+        raise OumvError(
+            SECURITY_VIOLATION,
+            f"SECURITY_VIOLATION: path traversal blocked: {path}",
+            {"reason": "path_traversal"},
+        )
 
     _lock_guard = threading.Lock()
     _lock_registry: Dict[str, Any] = {}
 
     @contextmanager
     def _file_lock(self, abs_path: str):
-        """Serialises a read-check-write across threads and processes.
-
-        The check-then-write pair used to race: two writers with the same
-        expectedVersion both passed and one silently lost its update. The lock
-        lives under .tokensafe/locks, so a create target works too.
-        """
-        root = self._project_root_abs()
-        lock_dir = os.path.join(root, ".tokensafe", "locks")
-        os.makedirs(lock_dir, exist_ok=True)
-        key = hashlib.sha256(os.path.relpath(abs_path, root).encode("utf-8")).hexdigest()[:16]
-        # Same-process threads must serialise too: BSD flock does not reliably
-        # conflict between two opens in one process, and the runtimes dispatch
-        # concurrent requests on a thread pool.
+        """Serialises a read-check-write across threads and processes using the canonical lock."""
+        lock_path = lock_path_for_file(abs_path)
+        key = os.path.basename(lock_path)
         with type(self)._lock_guard:
             thread_lock = type(self)._lock_registry.setdefault(key, threading.Lock())
         thread_lock.acquire()
-        handle = open(os.path.join(lock_dir, key + ".lock"), "a+")
         try:
-            try:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            except ImportError:  # Windows: the atomic replace still prevents tear
-                pass
-            yield
+            with acquire_lockfile(lock_path, timeout_seconds=5.0, stale_seconds=60.0):
+                yield
         finally:
-            try:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            except ImportError:
-                pass
-            handle.close()
             thread_lock.release()
 
     @staticmethod
     def _atomic_write(abs_path: str, content: Union[str, bytes]) -> None:
-        """Same-directory temp file + os.replace: no reader ever sees a torn file."""
+        """Same-directory temp file + os.replace, preserving existing file mode."""
         directory = os.path.dirname(abs_path) or "."
         os.makedirs(directory, exist_ok=True)
+        existing_mode: Optional[int] = None
+        try:
+            existing_mode = stat.S_IMODE(os.stat(abs_path).st_mode)
+        except OSError:
+            existing_mode = None
         fd, tmp = tempfile.mkstemp(prefix=".tokensafe-", suffix=".tmp", dir=directory)
         try:
             if isinstance(content, bytes):
@@ -2303,6 +2374,11 @@ class OUMVRuntime:
                     handle.write(content)
                     handle.flush()
                     os.fsync(handle.fileno())
+            if existing_mode is not None:
+                try:
+                    os.chmod(tmp, existing_mode)
+                except OSError:
+                    pass
             os.replace(tmp, abs_path)
         finally:
             try:

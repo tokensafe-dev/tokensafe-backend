@@ -35,8 +35,10 @@ public sealed class OumvCrossSiteGuard
 
     public OumvCrossSiteGuard(IEnumerable<string> allowedOrigins, IEnumerable<string> allowedHosts)
     {
-        _origins = new HashSet<string>(allowedOrigins.SelectMany(Split), StringComparer.Ordinal);
-        _hosts = new HashSet<string>(allowedHosts.SelectMany(Split), StringComparer.OrdinalIgnoreCase);
+        _origins = new HashSet<string>(
+            allowedOrigins.SelectMany(Split).Where(o => o != "*"),
+            StringComparer.OrdinalIgnoreCase);
+        _hosts = new HashSet<string>(allowedHosts.SelectMany(Split).Where(h => h != "*"), StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>Comma-separated list → trimmed entries without a trailing slash.</summary>
@@ -56,10 +58,21 @@ public sealed class OumvCrossSiteGuard
     /// </summary>
     public string? Check(HttpRequest request, bool tokenConfigured)
     {
-        var hasOrigin = request.Headers.TryGetValue("Origin", out var originValues);
-        if (hasOrigin && !IsOriginAllowed(originValues.ToString().Trim())) return OriginNotAllowed;
         if (!tokenConfigured && (!request.Host.HasValue || string.IsNullOrWhiteSpace(request.Host.Host) || !IsHostAllowed(request.Host)))
             return HostNotAllowed;
+        var fetchSite = request.Headers["Sec-Fetch-Site"].ToString().Trim();
+        var isCrossSite = fetchSite.Equals("cross-site", StringComparison.OrdinalIgnoreCase);
+        var hasOrigin = request.Headers.TryGetValue("Origin", out var originValues);
+        if (hasOrigin)
+        {
+            var origin = originValues.ToString().Trim().TrimEnd('/');
+            if (!IsOriginAllowed(origin)) return OriginNotAllowed;
+            if (isCrossSite && !_origins.Contains(origin)) return OriginNotAllowed;
+        }
+        else if (isCrossSite && !tokenConfigured)
+        {
+            return OriginNotAllowed;
+        }
         return null;
     }
 
@@ -73,13 +86,14 @@ public sealed class OumvCrossSiteGuard
 
     public bool IsOriginAllowed(string origin)
     {
-        if (origin.Length == 0 || origin.Equals("null", StringComparison.OrdinalIgnoreCase)) return false;
-        if (_origins.Contains(origin)) return true;
-        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
+        var normalized = origin.Trim().TrimEnd('/');
+        if (normalized.Length == 0 || normalized.Equals("null", StringComparison.OrdinalIgnoreCase) || normalized == "*") return false;
+        if (_origins.Contains(normalized)) return true;
+        if (!Uri.TryCreate(normalized, UriKind.Absolute, out var uri)) return false;
         if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return false;
         // An origin is scheme://host[:port] and nothing else.
-        var authorityEnd = origin.IndexOf("//", StringComparison.Ordinal) + 2;
-        var rest = origin[authorityEnd..];
+        var authorityEnd = normalized.IndexOf("//", StringComparison.Ordinal) + 2;
+        var rest = normalized[authorityEnd..];
         if (rest.Length == 0 || rest.IndexOfAny(['/', '?', '#', '@', '\\']) >= 0) return false;
         return IsLoopbackName(uri.Host);
     }

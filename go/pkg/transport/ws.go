@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/protocol"
@@ -34,7 +36,14 @@ type WSOptions struct {
 	Origin OriginPolicy
 	// MaxBodyBytes caps each incoming WebSocket message (defaults to MaxBodyBytes).
 	MaxBodyBytes int64
+	// MaxConnections caps concurrent WebSocket connections (defaults to 64).
+	MaxConnections int64
 }
+
+const (
+	defaultMaxWSConnections = 64
+	wsWriteTimeout          = 10 * time.Second
+)
 
 // NewWSHandler implements the optional WebSocket binding from spec §2.4:
 // frames are JSON-RPC 2.0 objects, one message per frame; notifications (no id)
@@ -58,6 +67,12 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 		CheckOrigin: func(r *http.Request) bool { return policy.Check(r).Allowed },
 	}
 
+	maxConns := opt.MaxConnections
+	if maxConns <= 0 {
+		maxConns = defaultMaxWSConnections
+	}
+	var activeConns int64
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := policy.Guard(w, r); !ok {
 			return
@@ -70,6 +85,12 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 			RefusePeer(w)
 			return
 		}
+		if atomic.AddInt64(&activeConns, 1) > maxConns {
+			atomic.AddInt64(&activeConns, -1)
+			http.Error(w, "too many WebSocket connections", http.StatusServiceUnavailable)
+			return
+		}
+		defer atomic.AddInt64(&activeConns, -1)
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -85,6 +106,7 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 		write := func(payload []byte) error {
 			writeMu.Lock()
 			defer writeMu.Unlock()
+			_ = conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
 			return conn.WriteMessage(websocket.TextMessage, payload)
 		}
 
@@ -159,8 +181,8 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 			frame := append([]byte(nil), payload...)
 
 			var probe struct {
-				ID     interface{} `json:"id"`
-				Method string      `json:"method"`
+				ID     *json.RawMessage `json:"id"`
+				Method string           `json:"method"`
 			}
 			_ = json.Unmarshal(frame, &probe)
 
@@ -168,7 +190,7 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 				// Bypass the serial queue: run as soon as the previous frame has
 				// registered its request, concurrently with that request.
 				wait := lastStarted
-				go func(raw []byte, id interface{}) {
+				go func(raw []byte, id *json.RawMessage) {
 					<-wait
 					resp := dispatcher.Handle(context.Background(), raw)
 					if id == nil {
@@ -194,7 +216,7 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 			id := probe.ID
 			trimmed := bytes.TrimSpace(frame)
 			isBatch := len(trimmed) > 0 && trimmed[0] == '['
-			go func(raw []byte, id interface{}, batch bool) {
+			go func(raw []byte, id *json.RawMessage, batch bool) {
 				defer close(done)
 				var startedOnce sync.Once
 				fireStarted := func() { startedOnce.Do(func() { close(started) }) }
@@ -215,10 +237,14 @@ func NewWSHandler(dispatcher *Dispatcher, stream EventSubscriber, opts ...WSOpti
 						writeErrorFrame(write, protocol.ErrInvalidRequest, "INVALID_REQUEST: empty batch")
 						return
 					}
+					if len(items) > MaxBatchSize {
+						writeErrorFrame(write, protocol.ErrInvalidRequest, "INVALID_REQUEST: batch exceeds maximum size")
+						return
+					}
 					responses := make([]*protocol.OumvResponse, 0, len(items))
 					for _, item := range items {
 						var entry struct {
-							ID interface{} `json:"id"`
+							ID *json.RawMessage `json:"id"`
 						}
 						_ = json.Unmarshal(item, &entry)
 						resp := dispatcher.Handle(context.Background(), item)

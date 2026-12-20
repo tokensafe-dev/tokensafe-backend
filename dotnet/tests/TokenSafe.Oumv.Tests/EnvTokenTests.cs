@@ -59,6 +59,7 @@ public sealed class EnvTokenTests : IDisposable
     private static async Task<int> Post(OumvMiddleware middleware, string? token)
     {
         var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
         context.Request.Method = "POST";
         context.Request.Path = "/__oumv/rpc";
         context.Request.Host = new HostString("127.0.0.1:5000");

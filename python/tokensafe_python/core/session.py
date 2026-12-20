@@ -6,7 +6,10 @@ id must be live. Expiry is enforced on read, so no background sweeper is needed.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import errno
 import hashlib
+import json
 import os
 import secrets
 import time
@@ -44,12 +47,21 @@ class SessionRegistry:
         # §3 (wire 1.11.0): sessionId -> sha256 of the auth token presented at handshake.
         self._bindings: Dict[str, str] = {}
 
+    def _prune_expired(self, now: float) -> None:
+        expired = [sid for sid, exp in self._sessions.items() if now > exp]
+        for sid in expired:
+            self._sessions.pop(sid, None)
+            self._budgets.pop(sid, None)
+            self._bindings.pop(sid, None)
+
     def create(self, ttl_seconds: Optional[int] = None, rate_limit_requests: Optional[int] = None, binding: str = "") -> str:
         """Issues a session; a requested lifetime and budget are clamped, not trusted."""
+        now = time.time()
+        self._prune_expired(now)
         ttl = self.ttl if ttl_seconds is None else clamp_ttl(ttl_seconds)
         session_id = "sess-" + secrets.token_hex(8)
-        self._sessions[session_id] = time.time() + ttl
-        self._budgets[session_id] = [clamp_rate_limit(rate_limit_requests), time.time(), 0]
+        self._sessions[session_id] = now + ttl
+        self._budgets[session_id] = [clamp_rate_limit(rate_limit_requests), now, 0]
         self._bindings[session_id] = binding
         return session_id
 
@@ -66,16 +78,17 @@ class SessionRegistry:
         """
         if not session_id:
             return None
+        now = time.time()
+        self._prune_expired(now)
         if self._bindings.get(session_id, "") != binding:
             return None
         budget = self._budgets.get(session_id)
         if budget is None:
             return None
         expires_at = self._sessions.get(session_id)
-        if expires_at is not None and time.time() > expires_at:
+        if expires_at is not None and now > expires_at:
             return None
         limit, window_start, used = budget
-        now = time.time()
         if now - window_start >= DEFAULT_RATE_WINDOW_SECONDS:
             window_start, used = now, 0
         if used >= limit:
@@ -90,16 +103,14 @@ class SessionRegistry:
         expires_at = self._sessions.get(session_id)
         if expires_at is None:
             return False
-        # Wire 1.11.0: a session replayed with a different credential is dead.
-        if self._bindings.get(session_id, "") != binding:
-            self._sessions.pop(session_id, None)
-            self._budgets.pop(session_id, None)
-            self._bindings.pop(session_id, None)
-            return False
         if time.time() > expires_at:
             self._sessions.pop(session_id, None)
             self._budgets.pop(session_id, None)
             self._bindings.pop(session_id, None)
+            return False
+        # Wire 1.11.0: a session replayed with a different credential is rejected without
+        # evicting the legitimate owner's live session.
+        if self._bindings.get(session_id, "") != binding:
             return False
         return True
 
@@ -114,9 +125,159 @@ class SessionRegistry:
         return len(self._sessions)
 
 
+EMPTY_LOCK_GRACE_SECONDS = 2.0
+RECLAIM_STALE_SECONDS = 5.0
+
+
+def tokensafe_home_dir(home: Optional[str] = None) -> str:
+    configured = (os.environ.get("TOKENSAFE_HOME") or "").strip()
+    if configured:
+        return os.path.abspath(configured)
+    if home and home.strip():
+        return os.path.abspath(home)
+    return os.path.join(os.path.expanduser("~"), ".tokensafe")
+
+
+def lock_path_for_file(file_path: str, home: Optional[str] = None) -> str:
+    """Canonical cross-language lock path: $TOKENSAFE_HOME/locks/<sha256(realpath(abs))[:16]>.lock."""
+    canonical = os.path.realpath(os.path.abspath(file_path))
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+    return os.path.join(tokensafe_home_dir(home), "locks", f"{digest}.lock")
+
+
+def is_pid_alive(pid: int) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name == "nt":
+        return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError as exc:
+        return exc.errno == errno.EPERM
+
+
+def _read_lock_metadata(lock_path: str) -> Optional[dict]:
+    try:
+        with open(lock_path, "r", encoding="utf-8") as handle:
+            raw = handle.read().strip()
+        if not raw:
+            return None
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _is_lock_stale(lock_path: str, stale_seconds: float) -> bool:
+    try:
+        stat_info = os.stat(lock_path)
+    except OSError:
+        return False
+    info = _read_lock_metadata(lock_path)
+    if info is not None:
+        pid = info.get("pid")
+        if isinstance(pid, int) and pid > 0 and os.name != "nt" and not is_pid_alive(pid):
+            return True
+        started_at = info.get("startedAt")
+        if isinstance(started_at, (int, float)) and started_at > 0:
+            if (time.time() * 1000.0 - float(started_at)) > stale_seconds * 1000.0:
+                return True
+        return False
+    grace = max(stale_seconds, EMPTY_LOCK_GRACE_SECONDS)
+    return (time.time() - stat_info.st_mtime) > grace
+
+
+def _release_lock_if_owner(lock_path: str, token: str) -> None:
+    info = _read_lock_metadata(lock_path)
+    if info is None or info.get("token") in (None, "", token):
+        try:
+            os.unlink(lock_path)
+        except OSError:
+            pass
+
+
+def _try_acquire_reclaim_guard(reclaim_path: str) -> Optional[int]:
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    try:
+        return os.open(reclaim_path, flags, 0o600)
+    except FileExistsError:
+        try:
+            if (time.time() - os.stat(reclaim_path).st_mtime) > RECLAIM_STALE_SECONDS:
+                os.unlink(reclaim_path)
+                return os.open(reclaim_path, flags, 0o600)
+        except OSError:
+            return None
+        return None
+    except OSError:
+        return None
+
+
+def _try_reclaim_stale_lock(lock_path: str, stale_seconds: float) -> bool:
+    if not _is_lock_stale(lock_path, stale_seconds):
+        return False
+    reclaim_path = lock_path + ".reclaim"
+    guard_fd = _try_acquire_reclaim_guard(reclaim_path)
+    if guard_fd is None:
+        return False
+    try:
+        if not os.path.exists(lock_path):
+            return True
+        if not _is_lock_stale(lock_path, stale_seconds):
+            return False
+        os.unlink(lock_path)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            os.close(guard_fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(reclaim_path)
+        except OSError:
+            pass
+
+
+@contextmanager
+def acquire_lockfile(lock_path: str, timeout_seconds: float = 5.0, stale_seconds: float = 60.0):
+    """Canonical O_EXCL JSON lockfile with .reclaim guard and owner-token release."""
+    os.makedirs(os.path.dirname(lock_path) or ".", mode=0o700, exist_ok=True)
+    token = secrets.token_hex(16)
+    payload = json.dumps({"pid": os.getpid(), "startedAt": int(time.time() * 1000), "token": token}).encode("utf-8")
+    deadline = time.monotonic() + timeout_seconds
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    acquired = False
+    while not acquired:
+        try:
+            fd = os.open(lock_path, flags, 0o600)
+            try:
+                view = memoryview(payload)
+                written = 0
+                while written < len(view):
+                    n = os.write(fd, view[written:])
+                    if n <= 0:
+                        break
+                    written += n
+            finally:
+                os.close(fd)
+            acquired = True
+        except FileExistsError:
+            if _try_reclaim_stale_lock(lock_path, stale_seconds):
+                continue
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Timed out acquiring lock {lock_path}")
+            time.sleep(0.01)
+    try:
+        yield
+    finally:
+        _release_lock_if_owner(lock_path, token)
+
+
 def descriptor_path(project_root: str, home: Optional[str] = None) -> str:
     """~/.tokensafe/runtimes/<sha256(realpath(project_root))[:16]>.json (spec §9.2)."""
-    root = os.environ.get("TOKENSAFE_HOME") or home or os.path.join(os.path.expanduser("~"), ".tokensafe")
+    root = tokensafe_home_dir(home)
     digest = hashlib.sha256(os.path.realpath(project_root).encode("utf-8")).hexdigest()[:16]
     return os.path.join(root, "runtimes", f"{digest}.json")
 
@@ -176,41 +337,51 @@ def write_descriptor(
     and this backend share one file, so a backend write preserves the frontend entry.
     """
     path = descriptor_path(project_root)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    registry = _read_registry(path)
-    registry["backend"] = {
-        "type": "backend",
-        "name": name,
-        "version": version,
-        "url": url,
-        "authToken": session_token,
-        # Legacy alias for one MINOR (§9.2, wire 1.11.0).
-        "sessionToken": session_token,
-        "workspace": os.path.realpath(project_root),
-        "capabilities": {
-            "observeLevels": observe_levels or ["L0", "L1", "L2", "L3", "L4"],
-            "transports": transports or ["http"],
-        },
-        "startedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }
-    registry["workspaceRoot"] = os.path.realpath(project_root)
-    registry["pid"] = os.getpid()
-    registry["updatedAt"] = int(time.time() * 1000)
-    _write_registry(path, registry)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    with acquire_lockfile(path + ".lock", timeout_seconds=10.0, stale_seconds=10.0):
+        registry = _read_registry(path)
+        registry["backend"] = {
+            "type": "backend",
+            "name": name,
+            "version": version,
+            "url": url,
+            "pid": os.getpid(),
+            "authToken": session_token,
+            # Legacy alias for one MINOR (§9.2, wire 1.11.0).
+            "sessionToken": session_token,
+            "workspace": os.path.realpath(project_root),
+            "capabilities": {
+                "observeLevels": observe_levels or ["L0", "L1", "L2", "L3", "L4"],
+                "transports": transports or ["http"],
+            },
+            "startedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        registry["workspaceRoot"] = os.path.realpath(project_root)
+        registry["pid"] = os.getpid()
+        registry["updatedAt"] = int(time.time() * 1000)
+        _write_registry(path, registry)
     return path
 
 
 def delete_descriptor(project_root: str) -> None:
     """Removes only this runtime's entry; other profiles keep the file alive."""
     path = descriptor_path(project_root)
-    registry = _read_registry(path)
-    if not registry:
+    if not os.path.exists(path):
         return
-    registry.pop("backend", None)
-    if "frontend" in registry:
-        _write_registry(path, registry)
-    else:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+    with acquire_lockfile(path + ".lock", timeout_seconds=10.0, stale_seconds=10.0):
+        registry = _read_registry(path)
+        if not registry:
+            return
+        backend = registry.get("backend")
+        if isinstance(backend, dict):
+            owner_pid = backend.get("pid")
+            if isinstance(owner_pid, int) and owner_pid > 0 and owner_pid != os.getpid() and is_pid_alive(owner_pid):
+                return
+        registry.pop("backend", None)
+        if "frontend" in registry:
+            _write_registry(path, registry)
+        else:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass

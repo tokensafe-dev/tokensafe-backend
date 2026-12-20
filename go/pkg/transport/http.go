@@ -34,6 +34,9 @@ func (o HTTPOptions) OriginPolicy() OriginPolicy {
 // before parsing, so a runtime never buffers an unbounded payload.
 const MaxBodyBytes = 8 << 20
 
+// MaxBatchSize bounds the number of entries in a single JSON-RPC batch array.
+const MaxBatchSize = 64
+
 // mediaType strips the parameters from a Content-Type header.
 func mediaType(value string) string {
 	return strings.ToLower(strings.TrimSpace(strings.SplitN(value, ";", 2)[0]))
@@ -143,10 +146,17 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}))
 			return
 		}
+		if len(items) > MaxBatchSize {
+			_ = json.NewEncoder(w).Encode(protocol.NewErrorResponse(nil, &protocol.OumvError{
+				Code:    protocol.ErrInvalidRequest,
+				Message: "INVALID_REQUEST: batch exceeds maximum size",
+			}))
+			return
+		}
 		responses := make([]*protocol.OumvResponse, 0, len(items))
 		for _, item := range items {
 			var probe struct {
-				ID interface{} `json:"id"`
+				ID *json.RawMessage `json:"id"`
 			}
 			_ = json.Unmarshal(item, &probe)
 			resp := h.dispatcher.Handle(r.Context(), item)

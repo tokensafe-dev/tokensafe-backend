@@ -125,14 +125,15 @@ func (r *SessionRegistry) consumeBound(id string, binding string) (int, bool) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := r.now()
+	r.pruneExpiredLocked(now)
 	s, ok := r.sessions[id]
-	if !ok || s.binding != binding || r.now().After(s.expiresAt) {
+	if !ok || s.binding != binding || now.After(s.expiresAt) {
 		return 0, true
 	}
 	if s.limit <= 0 {
 		return 0, true
 	}
-	now := r.now()
 	if now.Sub(s.windowStart) >= DefaultRateWindowSeconds*time.Second {
 		s.windowStart = now
 		s.used = 0
@@ -168,10 +169,20 @@ func (r *SessionRegistry) createWithBound(ttl time.Duration, limit int, binding 
 	}
 	id := "sess-" + hex.EncodeToString(buf)
 
+	now := r.now()
 	r.mu.Lock()
-	r.sessions[id] = session{expiresAt: r.now().Add(ttl), binding: binding, limit: limit, windowStart: r.now()}
+	r.pruneExpiredLocked(now)
+	r.sessions[id] = session{expiresAt: now.Add(ttl), binding: binding, limit: limit, windowStart: now}
 	r.mu.Unlock()
 	return id
+}
+
+func (r *SessionRegistry) pruneExpiredLocked(now time.Time) {
+	for sid, s := range r.sessions {
+		if now.After(s.expiresAt) {
+			delete(r.sessions, sid)
+		}
+	}
 }
 
 // Validate reports whether id is a live session. An empty id is accepted (stateless).
@@ -180,7 +191,8 @@ func (r *SessionRegistry) Validate(id string) bool {
 }
 
 // ValidateBound also compares the credential fingerprint the session was issued to
-// (wire 1.11.0): a session replayed with a different token is as dead as an unknown id.
+// (wire 1.11.0): a session replayed with a different token is as dead as an unknown id,
+// without evicting the legitimate owner's live session.
 func (r *SessionRegistry) ValidateBound(id string, binding string) bool {
 	if id == "" {
 		return true
@@ -194,12 +206,11 @@ func (r *SessionRegistry) ValidateBound(id string, binding string) bool {
 	if !ok {
 		return false
 	}
-	if s.binding != binding {
+	if r.now().After(s.expiresAt) {
 		delete(r.sessions, id)
 		return false
 	}
-	if r.now().After(s.expiresAt) {
-		delete(r.sessions, id)
+	if s.binding != binding {
 		return false
 	}
 	return true

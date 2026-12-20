@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { parse as parseJs } from '@babel/parser';
 import {
-  acquireFileLock as coreAcquireFileLock,
   computeOccConflictDiff,
   writeFileAtomic as atomicWriteFile,
 } from 'tokensafe-oumv/runtime-core';
@@ -30,13 +29,152 @@ import type { BrowserBridge, BrowserSnapshot } from './browser/types.js';
 
 export const PROTOCOL_VERSION = '1.11.0';
 
-async function acquireFileLock(workspaceDir: string, file: string): Promise<() => void> {
+const LOCK_RECLAIM_STALE_MS = 5_000;
+const LOCK_EMPTY_GRACE_MS = 2_000;
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (process.platform === 'win32') return true;
   try {
-    return await coreAcquireFileLock(workspaceDir, file);
+    process.kill(pid, 0);
+    return true;
+  } catch (err: any) {
+    return err?.code === 'EPERM';
+  }
+}
+
+function getCanonicalLockPath(targetPath: string): string {
+  const abs = path.resolve(targetPath);
+  let canonical = abs;
+  const tail: string[] = [];
+  let cursor = abs;
+  while (true) {
+    try {
+      const real = fs.realpathSync(cursor);
+      canonical = tail.length ? path.join(real, ...tail.reverse()) : real;
+      break;
+    } catch {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) break;
+      tail.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+  const home = String(process.env.TOKENSAFE_HOME ?? '').trim()
+    ? path.resolve(String(process.env.TOKENSAFE_HOME).trim())
+    : path.join(os.homedir(), '.tokensafe');
+  const key = crypto.createHash('sha256').update(canonical, 'utf-8').digest('hex').slice(0, 16);
+  return path.join(home, 'locks', `${key}.lock`);
+}
+
+function readLockMeta(lockPath: string): { pid?: unknown; startedAt?: unknown; token?: unknown } | null {
+  try {
+    const raw = fs.readFileSync(lockPath, 'utf-8').trim();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
-    throw conflict('CONFLICT_DETECTED: another edit holds the file lock', {
-      reason: 'version_mismatch',
-    });
+    return null;
+  }
+}
+
+function isLockStale(lockPath: string, staleMs: number): boolean {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(lockPath);
+  } catch {
+    return false;
+  }
+  const info = readLockMeta(lockPath);
+  if (info) {
+    const pid = Number(info.pid);
+    if (Number.isInteger(pid) && pid > 0 && process.platform !== 'win32' && !isPidAlive(pid)) return true;
+    const startedAt = Number(info.startedAt);
+    if (Number.isFinite(startedAt) && startedAt > 0 && Date.now() - startedAt > staleMs) return true;
+    return false;
+  }
+  return Date.now() - stat.mtimeMs > Math.max(staleMs, LOCK_EMPTY_GRACE_MS);
+}
+
+function tryReclaimLock(lockPath: string, staleMs: number): boolean {
+  if (!isLockStale(lockPath, staleMs)) return false;
+  const reclaimPath = `${lockPath}.reclaim`;
+  let guardFd: number | null = null;
+  try {
+    guardFd = fs.openSync(reclaimPath, 'wx', 0o600);
+  } catch (err: any) {
+    if (err?.code === 'EEXIST') {
+      try {
+        if (Date.now() - fs.statSync(reclaimPath).mtimeMs > LOCK_RECLAIM_STALE_MS) {
+          fs.rmSync(reclaimPath, { force: true });
+          guardFd = fs.openSync(reclaimPath, 'wx', 0o600);
+        }
+      } catch {
+        return false;
+      }
+    }
+    if (guardFd === null) return false;
+  }
+  try {
+    if (!fs.existsSync(lockPath)) return true;
+    if (!isLockStale(lockPath, staleMs)) return false;
+    fs.rmSync(lockPath, { force: true });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try { fs.closeSync(guardFd); } catch {}
+    try { fs.rmSync(reclaimPath, { force: true }); } catch {}
+  }
+}
+
+async function acquireFileLock(workspaceDir: string, file: string): Promise<() => void> {
+  const resolved = path.isAbsolute(file) ? file : path.resolve(workspaceDir, file);
+  const lockPath = getCanonicalLockPath(resolved);
+  const timeoutMs = 5_000;
+  const staleMs = 60_000;
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 });
+  const token = crypto.randomBytes(16).toString('hex');
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx', 0o600);
+      try {
+        fs.writeSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now(), token }));
+      } catch {}
+      try { fs.closeSync(fd); } catch {}
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        try {
+          const info = readLockMeta(lockPath);
+          if (!info || info.token === token) fs.rmSync(lockPath, { force: true });
+        } catch {}
+      };
+    } catch (err: any) {
+      if (err?.code !== 'EEXIST') {
+        throw conflict('CONFLICT_DETECTED: another edit holds the file lock', { reason: 'version_mismatch' });
+      }
+      if (tryReclaimLock(lockPath, staleMs)) continue;
+      if (Date.now() >= deadline) {
+        throw conflict('CONFLICT_DETECTED: another edit holds the file lock', { reason: 'version_mismatch' });
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+}
+
+function writeBackupPrivate(workspaceDir: string, resolved: string, content: string): string | undefined {
+  try {
+    const backupDir = path.join(workspaceDir, '.tokensafe', 'backups');
+    fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    const backupName = `${Date.now()}-${path.basename(resolved)}`;
+    const backupFull = path.join(backupDir, backupName);
+    atomicWriteFile(backupFull, content, 0o600);
+    return path.relative(workspaceDir, backupFull).split(path.sep).join('/');
+  } catch {
+    return undefined;
   }
 }
 
@@ -295,7 +433,7 @@ export class OumvRuntime {
 
   constructor(options: OumvRuntimeOptions = {}) {
     this.name = options.name || 'tokensafe-node';
-    this.version = options.version || '0.17.9';
+    this.version = options.version || '0.17.10';
     // Canonical root: `resolveWorkspacePath` realpaths the target, so a symlinked
     // root (macOS /var → /private/var) would otherwise leak `../../..` into every
     // reported `path`/`backupPath`.
@@ -1231,7 +1369,13 @@ export class OumvRuntime {
     await new Promise<void>((resolve) => {
       execFile(argv0, argvRest, { cwd: this.workspaceDir, timeout: timeoutMs, windowsHide: true, signal: inFlight?.abort.signal }, (err, stdout, stderr) => {
         failed = Boolean(err);
-        timedOut = Boolean(err && (err as any).killed && Date.now() - started >= timeoutMs - 50);
+        const errCode = (err as any)?.code;
+        timedOut = Boolean(
+          err &&
+            errCode !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' &&
+            (err as any).killed &&
+            Date.now() - started >= timeoutMs - 50,
+        );
         for (const line of String(stderr || '').split('\n').concat(String(stdout || '').split('\n'))) {
           if (!line.trim() || diagnostics.length >= 50) continue;
           const low = line.toLowerCase();
@@ -1675,23 +1819,17 @@ export class OumvRuntime {
         });
       }
       let backupPath: string | undefined;
-      try {
-        const backupDir = path.join(this.workspaceDir, '.tokensafe', 'backups');
-        fs.mkdirSync(backupDir, { recursive: true });
-        const backupName = `${Date.now()}-${path.basename(resolved)}`;
-        backupPath = path.relative(this.workspaceDir, path.join(backupDir, backupName)).split(path.sep).join('/');
-        fs.writeFileSync(path.join(this.workspaceDir, backupPath), current, 'utf-8');
-      } catch {
-        backupPath = undefined;
-      }
       await withFileLock(this.workspaceDir, resolved, () => {
-        const fresh = sha256(fs.readFileSync(resolved, 'utf-8'));
+        const freshContent = fs.readFileSync(resolved, 'utf-8');
+        const fresh = sha256(freshContent);
         if (fresh !== expectedVersion) {
           throw conflict('CONFLICT_DETECTED: version mismatch on patch', {
+            reason: 'version_mismatch',
             expected: expectedVersion,
             current: fresh,
           });
         }
+        backupPath = writeBackupPrivate(this.workspaceDir, resolved, freshContent);
         atomicWriteFile(resolved, text);
       });
       return {
@@ -1840,23 +1978,17 @@ export class OumvRuntime {
         });
       }
       let backupPath: string | undefined;
-      try {
-        const backupDir = path.join(this.workspaceDir, '.tokensafe', 'backups');
-        fs.mkdirSync(backupDir, { recursive: true });
-        const backupName = `${Date.now()}-${path.basename(resolved)}`;
-        backupPath = path.relative(this.workspaceDir, path.join(backupDir, backupName)).split(path.sep).join('/');
-        fs.writeFileSync(path.join(this.workspaceDir, backupPath), current, 'utf-8');
-      } catch {
-        backupPath = undefined;
-      }
       await withFileLock(this.workspaceDir, resolved, () => {
-        const fresh = sha256(fs.readFileSync(resolved, 'utf-8'));
+        const freshContent = fs.readFileSync(resolved, 'utf-8');
+        const fresh = sha256(freshContent);
         if (fresh !== expectedVersion) {
           throw conflict(`CONFLICT_DETECTED: expected ${expectedVersion}, current is ${fresh}`, {
+            reason: 'version_mismatch',
             expected: expectedVersion,
             current: fresh,
           });
         }
+        backupPath = writeBackupPrivate(this.workspaceDir, resolved, freshContent);
         atomicWriteFile(resolved, patched);
       });
       return {
@@ -1895,26 +2027,19 @@ export class OumvRuntime {
       });
     }
 
-    const backupPath = path.join(this.workspaceDir, '.tokensafe', 'backups', `${Date.now()}-${path.basename(resolved)}`);
     let backedUp: string | undefined;
-    try {
-      fs.mkdirSync(path.dirname(backupPath), { recursive: true });
-      fs.writeFileSync(backupPath, current, 'utf-8');
-      backedUp = path.relative(this.workspaceDir, backupPath).split(path.sep).join('/');
-    } catch {
-      backedUp = undefined;
-    }
-
     await withFileLock(this.workspaceDir, resolved, () => {
       const freshText = fs.readFileSync(resolved, 'utf-8');
       const fresh = sha256(freshText);
       if (fresh !== expectedVersion) {
         throw conflict(`CONFLICT_DETECTED: expected ${expectedVersion}, current is ${fresh}`, {
+          reason: 'version_mismatch',
           expected: expectedVersion,
           current: fresh,
           ...computeOccConflictDiff(replacement, freshText),
         });
       }
+      backedUp = writeBackupPrivate(this.workspaceDir, resolved, freshText);
       atomicWriteFile(resolved, replacement);
     });
     return {

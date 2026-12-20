@@ -19,13 +19,17 @@ public sealed record SyntaxCheck(string Status, string? Tool = null, string? Err
 public sealed class SourceEditor
 {
     private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Preview);
-    // Same credential set the Go/Node jails refuse: a runtime must not hand `.env`
-    // or a private key to an agent, even inside the workspace.
-    private static readonly Regex SensitivePath = new(
-        @"(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|credentials\.json|secrets\.ya?ml|[^\\/]*\.pem|[^\\/]*\.key)$"
-            + @"|(^|[\\/])\.git([\\/]|$)"
-            + @"|(^|[\\/])\.tokensafe[\\/]keys([\\/]|$)",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly HashSet<string> EnvAllowlist = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".env.example", ".env.sample", ".env.template"
+    };
+    private static readonly HashSet<string> ExactSensitiveBasenames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".npmrc", ".pypirc", ".netrc", "credentials.json", "service_account.json",
+        "secrets.json", "secrets.yaml", "secrets.yml"
+    };
+    private static readonly string[] SensitiveKeyPrefixes = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
+    private static readonly string[] SensitiveExtensions = [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"];
 
     public SourceEditor(string workspaceRoot)
     {
@@ -33,6 +37,27 @@ public sealed class SourceEditor
     }
 
     public string Root { get; }
+
+    /// <summary>Canonical §12 sensitive-path policy matching oumv/fixtures/sensitive-paths.json.</summary>
+    public static bool IsSensitivePath(string path)
+    {
+        var slash = path.Replace('\\', '/');
+        var parts = slash.Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(p => p.ToLowerInvariant())
+            .ToArray();
+        if (parts.Length == 0) return false;
+        if (parts.Contains(".git", StringComparer.Ordinal)) return true;
+        for (var i = 0; i + 1 < parts.Length; i++)
+        {
+            if (parts[i] == ".tokensafe" && parts[i + 1] == "keys") return true;
+        }
+        var name = parts[^1];
+        if (name.StartsWith(".env", StringComparison.Ordinal) && !EnvAllowlist.Contains(name)) return true;
+        if (ExactSensitiveBasenames.Contains(name)) return true;
+        if (SensitiveKeyPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal))) return true;
+        if (SensitiveExtensions.Any(ext => name.EndsWith(ext, StringComparison.Ordinal))) return true;
+        return false;
+    }
 
     /// <summary>Resolves a wire path inside the workspace or throws -32003.</summary>
     public string Resolve(string path)
@@ -45,24 +70,27 @@ public sealed class SourceEditor
             : Path.GetFullPath(Path.Combine(Root, path));
 
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var realRoot = RealPath(Root);
-        var realCandidate = RealPath(candidate);
+        var realRoot = RealPath(Root, 0);
+        var realCandidate = RealPath(candidate, 0);
         if (!realCandidate.Equals(realRoot, comparison) && !realCandidate.StartsWith(realRoot + Path.DirectorySeparatorChar, comparison))
-            throw OumvException.Security($"SECURITY_VIOLATION: path escapes the workspace root: {path}");
-        if (SensitivePath.IsMatch(realCandidate) || SensitivePath.IsMatch(candidate))
-            throw OumvException.Security($"SECURITY_VIOLATION: access to a credential file is blocked: {path}");
+            throw OumvException.Security($"SECURITY_VIOLATION: path escapes the workspace root: {path}",
+                new Dictionary<string, object?> { ["reason"] = "path_traversal" });
+        if (IsSensitivePath(realCandidate) || IsSensitivePath(candidate))
+            throw OumvException.Security($"SECURITY_VIOLATION: access to a credential file is blocked: {path}",
+                new Dictionary<string, object?> { ["reason"] = "sensitive_path" });
 
         return candidate;
     }
 
     /// <summary>
     /// Resolves symlinks for the jail comparison, ancestor by ancestor, including a
-    /// missing leaf. A dangling link is followed too: probing only the deepest
-    /// existing ancestor treated the link as missing and re-appended it lexically,
-    /// so a write through `escape -> outside` landed outside the workspace.
+    /// missing leaf. Fails closed on symlink loops or unresolvable links.
     /// </summary>
-    private static string RealPath(string path)
+    private static string RealPath(string path, int depth)
     {
+        if (depth > 32)
+            throw OumvException.Security($"SECURITY_VIOLATION: symlink loop detected: {path}",
+                new Dictionary<string, object?> { ["reason"] = "path_traversal" });
         var full = Path.GetFullPath(path);
         var root = Path.GetPathRoot(full) ?? string.Empty;
         var segments = full[root.Length..].Split(
@@ -72,17 +100,14 @@ public sealed class SourceEditor
         for (var index = 0; index < segments.Length; index++)
         {
             var candidate = Path.Combine(current, segments[index]);
-            // Inspect the component itself before the existence probe: a dangling
-            // symlink does not "exist" but must still be resolved.
             var link = ResolveLink(candidate);
             if (link is not null)
             {
-                current = Path.GetFullPath(link.FullName);
+                current = RealPath(link.FullName, depth + 1);
                 continue;
             }
             if (!File.Exists(candidate) && !Directory.Exists(candidate))
             {
-                // Missing tail: no remaining component can be a link.
                 var missing = candidate;
                 for (var rest = index + 1; rest < segments.Length; rest++)
                     missing = Path.Combine(missing, segments[rest]);
@@ -93,22 +118,56 @@ public sealed class SourceEditor
         return Path.GetFullPath(current);
     }
 
-    /// <summary>Final target of one component link, or null when it is not a link.</summary>
+    /// <summary>Final target of one component link, or null when it is not a link. Fails closed on IO errors (loops/dangling errors).</summary>
     private static FileSystemInfo? ResolveLink(string candidate)
     {
         try
         {
-            var target = File.ResolveLinkTarget(candidate, returnFinalTarget: true);
-            if (target is not null) return target;
+            var fi = new FileInfo(candidate);
+            if (fi.LinkTarget is not null)
+            {
+                var target = File.ResolveLinkTarget(candidate, returnFinalTarget: true);
+                if (target is null)
+                    throw OumvException.Security($"SECURITY_VIOLATION: unresolvable symlink: {candidate}",
+                        new Dictionary<string, object?> { ["reason"] = "path_traversal" });
+                return target;
+            }
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (OumvException) { throw; }
+        catch (IOException)
+        {
+            throw OumvException.Security($"SECURITY_VIOLATION: symlink loop or unresolvable link: {candidate}",
+                new Dictionary<string, object?> { ["reason"] = "path_traversal" });
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw OumvException.Security($"SECURITY_VIOLATION: cannot inspect path link: {candidate}",
+                new Dictionary<string, object?> { ["reason"] = "path_traversal" });
+        }
         try
         {
-            return Directory.ResolveLinkTarget(candidate, returnFinalTarget: true);
+            var di = new DirectoryInfo(candidate);
+            if (di.LinkTarget is not null)
+            {
+                var target = Directory.ResolveLinkTarget(candidate, returnFinalTarget: true);
+                if (target is null)
+                    throw OumvException.Security($"SECURITY_VIOLATION: unresolvable symlink: {candidate}",
+                        new Dictionary<string, object?> { ["reason"] = "path_traversal" });
+                return target;
+            }
         }
-        catch (IOException) { return null; }
-        catch (UnauthorizedAccessException) { return null; }
+        catch (OumvException) { throw; }
+        catch (IOException)
+        {
+            throw OumvException.Security($"SECURITY_VIOLATION: symlink loop or unresolvable link: {candidate}",
+                new Dictionary<string, object?> { ["reason"] = "path_traversal" });
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw OumvException.Security($"SECURITY_VIOLATION: cannot inspect path link: {candidate}",
+                new Dictionary<string, object?> { ["reason"] = "path_traversal" });
+        }
+        return null;
     }
 
     /// <summary>Wire-relative path with forward slashes (what the result reports).</summary>

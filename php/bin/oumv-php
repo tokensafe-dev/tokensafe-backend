@@ -1330,28 +1330,50 @@ function oumv_lexical_absolute(string $path, string $root): string
 
 function oumv_is_sensitive_path(string $relative, string $absolute): bool
 {
-    $relative = ltrim(str_replace('\\', '/', $relative), '/');
-    $parts = $relative === '' ? [] : explode('/', $relative);
-    foreach ($parts as $part) {
-        if ($part === '.git' || $part === '.tokensafe') {
+    $raw = str_replace('\\', '/', $relative !== '' ? $relative : $absolute);
+    $parts = array_values(array_filter(array_map('strtolower', explode('/', $raw)), static fn (string $s): bool => $s !== ''));
+    if ($parts === []) {
+        return false;
+    }
+    if (in_array('.git', $parts, true)) {
+        return true;
+    }
+    $count = count($parts);
+    for ($i = 0; $i + 1 < $count; $i++) {
+        if ($parts[$i] === '.tokensafe' && $parts[$i + 1] === 'keys') {
             return true;
         }
     }
-    $base = strtolower((string) basename($absolute));
-    if (str_starts_with($base, '.env') || $base === '.git') {
+    $base = $parts[$count - 1];
+    $envAllowlist = ['.env.example', '.env.sample', '.env.template'];
+    if (str_starts_with($base, '.env') && !in_array($base, $envAllowlist, true)) {
         return true;
     }
-    if (str_starts_with($base, 'id_rsa') || str_starts_with($base, 'id_ed25519')) {
+    $exactBasenames = [
+        '.npmrc',
+        '.pypirc',
+        '.netrc',
+        'credentials.json',
+        'service_account.json',
+        'secrets.json',
+        'secrets.yaml',
+        'secrets.yml',
+    ];
+    if (in_array($base, $exactBasenames, true)) {
         return true;
     }
-    if (str_ends_with($base, '.pem') || str_ends_with($base, '.key') || $base === 'credentials.json'
-        || $base === '.npmrc' || $base === '.pypirc'
-        || $base === 'secrets.yml' || $base === 'secrets.yaml') {
-        return true;
+    foreach (['id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519'] as $prefix) {
+        if (str_starts_with($base, $prefix)) {
+            return true;
+        }
     }
-    return str_contains('/' . $relative, '/.git/') || str_contains('/' . $relative, '/.tokensafe/keys');
+    foreach (['.pem', '.key', '.p12', '.pfx', '.jks', '.keystore'] as $ext) {
+        if (str_ends_with($base, $ext)) {
+            return true;
+        }
+    }
+    return false;
 }
-
 /**
  * Resolves every symlink component, including a dangling one, without ever
  * falling back to the lexical path: a link pointing outside the workspace must
@@ -1442,12 +1464,23 @@ function oumv_atomic_write(string $absolute, string $content): void
     if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
         throw new OumvError(-32603, 'INTERNAL_ERROR: cannot create directory ' . $dir);
     }
+    $existingMode = is_file($absolute) ? @fileperms($absolute) : false;
+    $mode = $existingMode !== false ? ($existingMode & 0777) : 0644;
     $temp = $dir . '/.' . basename($absolute) . '.oumv-' . bin2hex(random_bytes(6)) . '.tmp';
-    if (@file_put_contents($temp, $content) === false) {
+    $prevUmask = umask(0077);
+    $handle = @fopen($temp, 'x');
+    umask($prevUmask);
+    if ($handle === false) {
+        throw new OumvError(-32603, 'INTERNAL_ERROR: cannot create the temporary file ' . $temp);
+    }
+    $written = @fwrite($handle, $content);
+    @fflush($handle);
+    @fclose($handle);
+    if ($written === false || $written !== strlen($content)) {
         @unlink($temp);
         throw new OumvError(-32603, 'INTERNAL_ERROR: cannot write the temporary file ' . $temp);
     }
-    @chmod($temp, 0644);
+    @chmod($temp, $mode);
     if (!@rename($temp, $absolute)) {
         @unlink($temp);
         throw new OumvError(-32603, 'INTERNAL_ERROR: cannot persist ' . $absolute);
@@ -1550,6 +1583,7 @@ function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $canc
     stream_set_blocking($pipes[2], false);
     $open = [1 => $pipes[1], 2 => $pipes[2]];
     $output = '';
+    $outputCap = 4 * 1024 * 1024;
     $cancelled = false;
     $timedOut = false;
     $deadline = $started + ($timeoutSeconds ?? 30.0);
@@ -1591,13 +1625,21 @@ function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $canc
                 }
                 continue;
             }
-            $output .= $chunk;
+            if (strlen($output) < $outputCap) {
+                $output .= substr($chunk, 0, $outputCap - strlen($output));
+            }
         }
     }
+    if (!$cancelled && microtime(true) >= $deadline) {
+        @proc_terminate($process, 9);
+        $timedOut = true;
+    }
     foreach ($open as $stream) {
-        $chunk = stream_get_contents($stream);
-        if (is_string($chunk) && $chunk !== '') {
-            $output .= $chunk;
+        if (!$cancelled && !$timedOut && strlen($output) < $outputCap) {
+            $chunk = stream_get_contents($stream, $outputCap - strlen($output));
+            if (is_string($chunk) && $chunk !== '') {
+                $output .= $chunk;
+            }
         }
         fclose($stream);
     }
@@ -1607,10 +1649,8 @@ function oumv_proc_run(array|string $command, ?string $cwd = null, ?string $canc
     if ($cancelMarker !== null && is_file($cancelMarker)) {
         $cancelled = true;
     }
-    if (!$cancelled && microtime(true) >= $deadline) {
-        // The loop can stop exactly on the deadline: report it as a timeout, not
-        // as a process that exited on its own.
-        $timedOut = true;
+    if ($timedOut) {
+        @proc_close($process);
         $exitCode = -1;
     } else {
         $exitCode = proc_close($process);
@@ -2646,37 +2686,239 @@ function oumv_require_mode_for_scoped_fields(array $item): void
  *
  * @param resource $handle
  */
-function oumv_edit_lock(Workspace $workspace): mixed
+function oumv_tokensafe_home_dir(): string
 {
-    $dir = $workspace->root . '/.tokensafe/locks';
+    $home = getenv('TOKENSAFE_HOME');
+    if (is_string($home) && trim($home) !== '') {
+        return rtrim(trim($home), '/');
+    }
+    $userHome = getenv('HOME');
+    if (is_string($userHome) && trim($userHome) !== '') {
+        return rtrim(trim($userHome), '/') . '/.tokensafe';
+    }
+    return rtrim(sys_get_temp_dir(), '/') . '/.tokensafe';
+}
+
+function oumv_canonical_lock_path(string $filePath): string
+{
+    $abs = $filePath;
+    if (!str_starts_with($abs, '/')) {
+        $cwd = getcwd();
+        $abs = ($cwd !== false ? $cwd : '.') . '/' . $abs;
+    }
+    $real = @realpath($abs);
+    if ($real === false) {
+        $cursor = $abs;
+        $tail = [];
+        while (true) {
+            $probe = @realpath($cursor);
+            if ($probe !== false) {
+                $real = $tail === [] ? $probe : rtrim($probe, '/') . '/' . implode('/', array_reverse($tail));
+                break;
+            }
+            $parent = dirname($cursor);
+            if ($parent === $cursor) {
+                $real = $abs;
+                break;
+            }
+            $tail[] = basename($cursor);
+            $cursor = $parent;
+        }
+    }
+    $key = substr(hash('sha256', $real), 0, 16);
+    return oumv_tokensafe_home_dir() . '/locks/' . $key . '.lock';
+}
+
+function oumv_pid_alive(int $pid): bool
+{
+    if ($pid <= 0) {
+        return false;
+    }
+    if (PHP_OS_FAMILY === 'Windows') {
+        return true;
+    }
+    if (function_exists('posix_kill')) {
+        if (@posix_kill($pid, 0)) {
+            return true;
+        }
+        $errno = function_exists('posix_get_last_error') ? posix_get_last_error() : 0;
+        return $errno === 1; // EPERM
+    }
+    return is_dir('/proc/' . $pid);
+}
+
+/** @return ?array<string,mixed> */
+function oumv_read_lock_meta(string $lockPath): ?array
+{
+    $raw = @file_get_contents($lockPath);
+    if (!is_string($raw)) {
+        return null;
+    }
+    $trimmed = trim($raw);
+    if ($trimmed === '') {
+        return null;
+    }
+    $decoded = json_decode($trimmed, true);
+    return is_array($decoded) ? $decoded : null;
+}
+
+function oumv_is_lock_stale(string $lockPath, float $staleSeconds): bool
+{
+    $mtime = @filemtime($lockPath);
+    if ($mtime === false) {
+        return false;
+    }
+    $meta = oumv_read_lock_meta($lockPath);
+    if ($meta !== null) {
+        $pid = isset($meta['pid']) && is_int($meta['pid']) ? $meta['pid'] : 0;
+        if ($pid > 0 && PHP_OS_FAMILY !== 'Windows' && !oumv_pid_alive($pid)) {
+            return true;
+        }
+        $startedAt = $meta['startedAt'] ?? 0;
+        if (is_numeric($startedAt) && (float) $startedAt > 0) {
+            if ((microtime(true) * 1000.0 - (float) $startedAt) > $staleSeconds * 1000.0) {
+                return true;
+            }
+        }
+        return false;
+    }
+    $grace = max($staleSeconds, 2.0);
+    return (microtime(true) - (float) $mtime) > $grace;
+}
+
+function oumv_try_reclaim_lock(string $lockPath, float $staleSeconds): bool
+{
+    if (!oumv_is_lock_stale($lockPath, $staleSeconds)) {
+        return false;
+    }
+    $reclaimPath = $lockPath . '.reclaim';
+    $guard = @fopen($reclaimPath, 'x');
+    if ($guard === false) {
+        $rmtime = @filemtime($reclaimPath);
+        if ($rmtime !== false && (microtime(true) - (float) $rmtime) > 5.0) {
+            @unlink($reclaimPath);
+            $guard = @fopen($reclaimPath, 'x');
+        }
+        if ($guard === false) {
+            return false;
+        }
+    }
+    @chmod($reclaimPath, 0600);
+    try {
+        clearstatcache(true, $lockPath);
+        if (!file_exists($lockPath)) {
+            return true;
+        }
+        if (!oumv_is_lock_stale($lockPath, $staleSeconds)) {
+            return false;
+        }
+        return @unlink($lockPath);
+    } finally {
+        @fclose($guard);
+        @unlink($reclaimPath);
+    }
+}
+
+/** @return array{path:string,token:string} */
+function oumv_acquire_lockfile(string $lockPath, float $timeoutSeconds = 5.0, float $staleSeconds = 60.0): array
+{
+    $dir = dirname($lockPath);
     if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
         throw new OumvError(-32603, 'INTERNAL_ERROR: cannot create the lock directory ' . $dir);
     }
-    $handle = @fopen($dir . '/edit.lock', 'c');
-    if ($handle === false) {
-        throw new OumvError(-32603, 'INTERNAL_ERROR: cannot open the edit lock');
+    @chmod($dir, 0700);
+    $token = bin2hex(random_bytes(16));
+    $payload = json_encode([
+        'pid' => getmypid(),
+        'startedAt' => (int) round(microtime(true) * 1000),
+        'token' => $token,
+    ]);
+    $deadline = microtime(true) + $timeoutSeconds;
+    while (true) {
+        $prevUmask = umask(0077);
+        $handle = @fopen($lockPath, 'x');
+        umask($prevUmask);
+        if ($handle !== false) {
+            @chmod($lockPath, 0600);
+            if (is_string($payload)) {
+                @fwrite($handle, $payload);
+            }
+            @fclose($handle);
+            return ['path' => $lockPath, 'token' => $token];
+        }
+        if (oumv_try_reclaim_lock($lockPath, $staleSeconds)) {
+            continue;
+        }
+        if (microtime(true) >= $deadline) {
+            throw new OumvError(-32603, 'INTERNAL_ERROR: timed out acquiring lock ' . $lockPath);
+        }
+        usleep(10000);
     }
-    if (!@flock($handle, LOCK_EX)) {
-        fclose($handle);
-        throw new OumvError(-32603, 'INTERNAL_ERROR: cannot acquire the edit lock');
-    }
-    return $handle;
 }
 
-/** @param resource $handle */
-function oumv_edit_unlock($handle): void
+/** @param array{path:string,token:string} $lock */
+function oumv_release_lockfile(array $lock): void
 {
-    @flock($handle, LOCK_UN);
-    @fclose($handle);
+    $meta = oumv_read_lock_meta($lock['path']);
+    if ($meta === null || !isset($meta['token']) || $meta['token'] === $lock['token']) {
+        @unlink($lock['path']);
+    }
+}
+
+/** @return list<array{path:string,token:string}> */
+function oumv_acquire_edit_locks(Workspace $workspace, array $params): array
+{
+    $targets = [];
+    $batch = $params['edits'] ?? null;
+    if (is_array($batch) && $batch !== [] && array_is_list($batch)) {
+        foreach ($batch as $item) {
+            if (is_array($item) && is_string($item['path'] ?? null) && trim($item['path']) !== '') {
+                $targets[] = $workspace->root . '/' . ltrim($item['path'], '/');
+            }
+        }
+    } else {
+        $path = is_string($params['path'] ?? null) ? trim($params['path']) : (is_string($params['filePath'] ?? null) ? trim($params['filePath']) : '');
+        if ($path !== '') {
+            $targets[] = str_starts_with($path, '/') ? $path : $workspace->root . '/' . $path;
+        }
+        $renameTo = is_string($params['renameTo'] ?? null) ? trim($params['renameTo']) : '';
+        if ($renameTo !== '') {
+            $targets[] = str_starts_with($renameTo, '/') ? $renameTo : $workspace->root . '/' . $renameTo;
+        }
+    }
+    $lockPaths = [];
+    foreach ($targets as $target) {
+        $lp = oumv_canonical_lock_path($target);
+        $lockPaths[$lp] = true;
+    }
+    if ($lockPaths === []) {
+        $lockPaths[oumv_canonical_lock_path($workspace->root . '/.oumv-workspace')] = true;
+    }
+    $sorted = array_keys($lockPaths);
+    sort($sorted, SORT_STRING);
+    $held = [];
+    try {
+        foreach ($sorted as $lp) {
+            $held[] = oumv_acquire_lockfile($lp, 5.0, 60.0);
+        }
+        return $held;
+    } catch (Throwable $err) {
+        for ($i = count($held) - 1; $i >= 0; $i--) {
+            oumv_release_lockfile($held[$i]);
+        }
+        throw $err;
+    }
 }
 
 function oumv_apply_edit(Workspace $workspace, array $params, ?string $command = null, ?string $appUrl = null): array
 {
-    $lock = oumv_edit_lock($workspace);
+    $locks = oumv_acquire_edit_locks($workspace, $params);
     try {
         return oumv_apply_edit_locked($workspace, $params, $command, $appUrl);
     } finally {
-        oumv_edit_unlock($lock);
+        for ($i = count($locks) - 1; $i >= 0; $i--) {
+            oumv_release_lockfile($locks[$i]);
+        }
     }
 }
 
@@ -4210,10 +4452,28 @@ final class SessionRegistry
         return (int) min(min($requested, self::MAX_RATE_LIMIT_REQUESTS), self::RATE_LIMIT);
     }
 
+    private function pruneExpired(int $nowMs): void
+    {
+        foreach (self::$revoked as $sid => $expiresAt) {
+            if ($nowMs > $expiresAt) {
+                unset(self::$revoked[$sid]);
+            }
+        }
+        foreach (array_keys(self::$budgets) as $sid) {
+            if (preg_match('/^sess-([0-9a-f]+)-([0-9a-f]+)-/', $sid, $m)) {
+                $expMs = (int) hexdec($m[1]) + ((int) hexdec($m[2])) * 1000;
+                if ($nowMs > $expMs) {
+                    unset(self::$budgets[$sid]);
+                }
+            }
+        }
+    }
+
     public function create(int $requestedTtl = 0, int $requestedLimit = 0, string $binding = ''): string
     {
         // Milliseconds, not seconds: a 1-second TTL must really expire after ~1s.
         $issued = (int) floor(microtime(true) * 1000);
+        $this->pruneExpired($issued);
         $ttl = self::clampTtl($requestedTtl);
         $nonce = bin2hex(random_bytes(4));
         $signature = $this->signature($issued, $ttl, $nonce, $binding);
@@ -4228,6 +4488,8 @@ final class SessionRegistry
      */
     public function consume(string $id): int
     {
+        $nowMs = (int) floor(microtime(true) * 1000);
+        $this->pruneExpired($nowMs);
         if ($id === '' || !isset(self::$budgets[$id])) {
             return -1;
         }
@@ -4236,7 +4498,6 @@ final class SessionRegistry
         if ($limit <= 0) {
             return -1;
         }
-        $nowMs = (int) floor(microtime(true) * 1000);
         if ($nowMs - $windowStart >= self::RATE_WINDOW_SECONDS * 1000) {
             $windowStart = $nowMs;
             $used = 0;
@@ -4255,7 +4516,9 @@ final class SessionRegistry
         if ($id === '') {
             return false;
         }
-        $expiresAt = (int) floor(microtime(true) * 1000) + 86400 * 1000;
+        $nowMs = (int) floor(microtime(true) * 1000);
+        $this->pruneExpired($nowMs);
+        $expiresAt = $nowMs + 86400 * 1000;
         if (preg_match('/^sess-([0-9a-f]+)-([0-9a-f]+)-/', $id, $matches)) {
             $expiresAt = (int) hexdec($matches[1]) + ((int) hexdec($matches[2])) * 1000;
         }
@@ -4397,42 +4660,104 @@ function oumv_descriptor_payload(Workspace $workspace, array $options): array
     return $payload;
 }
 
-/** Registers this runtime in ~/.tokensafe/runtimes (read-modify-write, atomic). */
+/** Registers this runtime in ~/.tokensafe/runtimes (locked, atomic 0600). */
 function oumv_write_registry(Workspace $workspace, array $options): void
 {
     $path = oumv_descriptor_path($workspace->root);
     $dir = dirname($path);
-    if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
         throw new OumvError(-32603, 'INTERNAL_ERROR: cannot create the discovery registry directory');
     }
-    $registry = [];
-    if (is_file($path)) {
-        $raw = @file_get_contents($path);
-        $decoded = is_string($raw) ? json_decode($raw, true) : null;
-        if (is_array($decoded)) {
-            $registry = $decoded;
+    @chmod($dir, 0700);
+    $lock = oumv_acquire_lockfile($path . '.lock', 10.0, 10.0);
+    try {
+        $registry = [];
+        if (is_file($path)) {
+            $raw = @file_get_contents($path);
+            $decoded = is_string($raw) ? json_decode($raw, true) : null;
+            if (is_array($decoded)) {
+                $registry = $decoded;
+            }
         }
-    }
-    $descriptor = oumv_descriptor_payload($workspace, $options);
-    $descriptor['pid'] = getmypid();
-    $registry['backend'] = $descriptor;
-    $registry['workspaceRoot'] = $workspace->root;
-    $registry['pid'] = getmypid();
-    $registry['updatedAt'] = (int) round(microtime(true) * 1000);
-    $temp = $path . '.tmp';
-    $json = json_encode($registry, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-    if ($json === false || @file_put_contents($temp, $json . "\n") === false) {
-        throw new OumvError(-32603, 'INTERNAL_ERROR: cannot write the discovery registry');
-    }
-    @chmod($temp, 0600);
-    if (!@rename($temp, $path)) {
-        @unlink($temp);
-        throw new OumvError(-32603, 'INTERNAL_ERROR: cannot publish the discovery registry');
+        $descriptor = oumv_descriptor_payload($workspace, $options);
+        $descriptor['pid'] = getmypid();
+        $registry['backend'] = $descriptor;
+        $registry['workspaceRoot'] = $workspace->root;
+        $registry['pid'] = getmypid();
+        $registry['updatedAt'] = (int) round(microtime(true) * 1000);
+        $temp = $dir . '/.' . basename($path) . '.' . getmypid() . '.' . bin2hex(random_bytes(6)) . '.tmp';
+        $json = json_encode($registry, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        if ($json === false) {
+            throw new OumvError(-32603, 'INTERNAL_ERROR: cannot encode the discovery registry');
+        }
+        $prevUmask = umask(0077);
+        $handle = @fopen($temp, 'x');
+        umask($prevUmask);
+        if ($handle === false) {
+            throw new OumvError(-32603, 'INTERNAL_ERROR: cannot write the discovery registry');
+        }
+        @chmod($temp, 0600);
+        $written = @fwrite($handle, $json . "\n");
+        @fclose($handle);
+        if ($written === false) {
+            @unlink($temp);
+            throw new OumvError(-32603, 'INTERNAL_ERROR: cannot write the discovery registry');
+        }
+        if (!@rename($temp, $path)) {
+            @unlink($temp);
+            throw new OumvError(-32603, 'INTERNAL_ERROR: cannot publish the discovery registry');
+        }
+    } finally {
+        oumv_release_lockfile($lock);
     }
 }
 
-// ---------------------------------------------------------------------------
-// JSON-RPC adapter
+/** Drops this process's backend entry if owned by this PID (dead holders may be replaced). */
+function oumv_delete_descriptor(string $root): void
+{
+    $path = oumv_descriptor_path($root);
+    if (!is_file($path)) {
+        return;
+    }
+    $lock = oumv_acquire_lockfile($path . '.lock', 10.0, 10.0);
+    try {
+        $raw = @file_get_contents($path);
+        $registry = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($registry)) {
+            return;
+        }
+        $backend = $registry['backend'] ?? null;
+        $ownerPid = is_array($backend) && isset($backend['pid']) && is_int($backend['pid']) ? $backend['pid'] : 0;
+        if ($ownerPid > 0 && $ownerPid !== getmypid() && oumv_pid_alive($ownerPid)) {
+            return;
+        }
+        unset($registry['backend']);
+        if (!isset($registry['frontend'])) {
+            @unlink($path);
+            return;
+        }
+        $dir = dirname($path);
+        $temp = $dir . '/.' . basename($path) . '.' . getmypid() . '.' . bin2hex(random_bytes(6)) . '.tmp';
+        $json = json_encode($registry, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        if ($json === false) {
+            return;
+        }
+        $prevUmask = umask(0077);
+        $handle = @fopen($temp, 'x');
+        umask($prevUmask);
+        if ($handle === false) {
+            return;
+        }
+        @chmod($temp, 0600);
+        @fwrite($handle, $json . "\n");
+        @fclose($handle);
+        if (!@rename($temp, $path)) {
+            @unlink($temp);
+        }
+    } finally {
+        oumv_release_lockfile($lock);
+    }
+}
 // ---------------------------------------------------------------------------
 
 final class Adapter
@@ -5205,24 +5530,46 @@ function oumv_host_header_allowed(string $hostHeader, array $options): bool
     return false;
 }
 
-/** Origin: exact allowlist match, or an http(s) origin whose host is loopback. `null` never. */
+/** Origin: exact case-insensitive allowlist match, or an http(s) origin whose host is loopback. `null` / `*` never. */
 function oumv_origin_allowed(string $origin, array $options): bool
 {
-    if ($origin === '' || strtolower($origin) === 'null') {
+    $trimmed = rtrim(trim($origin), '/');
+    if ($trimmed === '' || strtolower($trimmed) === 'null' || $trimmed === '*') {
         return false;
     }
-    if (in_array($origin, oumv_cross_site_list($options['allowedOrigins'] ?? null), true)) {
-        return true;
+    foreach (oumv_cross_site_list($options['allowedOrigins'] ?? null) as $allowed) {
+        $norm = rtrim(trim($allowed), '/');
+        if ($norm === '' || $norm === '*') {
+            continue;
+        }
+        if (strcasecmp($norm, $trimmed) === 0) {
+            return true;
+        }
     }
-    if (preg_match('#^https?://[A-Za-z0-9.\-:\[\]]+$#i', $origin) !== 1) {
+    if (preg_match('#^https?://[A-Za-z0-9.\-:\[\]]+$#i', $trimmed) !== 1) {
         return false;
     }
-    $parts = parse_url($origin);
+    $parts = parse_url($trimmed);
     if (!is_array($parts) || !isset($parts['host']) || isset($parts['user']) || isset($parts['pass'])
         || isset($parts['path']) || isset($parts['query']) || isset($parts['fragment'])) {
         return false;
     }
     return oumv_is_loopback_name((string) $parts['host']);
+}
+
+function oumv_origin_explicitly_listed(string $origin, array $options): bool
+{
+    $trimmed = rtrim(trim($origin), '/');
+    if ($trimmed === '' || strtolower($trimmed) === 'null' || $trimmed === '*') {
+        return false;
+    }
+    foreach (oumv_cross_site_list($options['allowedOrigins'] ?? null) as $allowed) {
+        $norm = rtrim(trim($allowed), '/');
+        if ($norm !== '' && $norm !== '*' && strcasecmp($norm, $trimmed) === 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /**
@@ -5234,19 +5581,6 @@ function oumv_origin_allowed(string $origin, array $options): bool
  */
 function oumv_http_cross_site(array $options): array
 {
-    $hasOrigin = array_key_exists('HTTP_ORIGIN', $_SERVER);
-    $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
-    if ($hasOrigin && !oumv_origin_allowed($origin, $options)) {
-        return [
-            'ok' => false,
-            'status' => 403,
-            'error' => new OumvError(
-                -32007,
-                'PERMISSION_DENIED: cross-origin request refused (Origin is not loopback or allowlisted)',
-                ['reason' => 'origin_not_allowed']
-            ),
-        ];
-    }
     $token = isset($options['token']) && is_string($options['token']) ? $options['token'] : '';
     $hostHeader = trim((string) ($_SERVER['HTTP_HOST'] ?? ''));
     if ($token === '' && ($hostHeader === '' || !oumv_host_header_allowed($hostHeader, $options))) {
@@ -5260,6 +5594,33 @@ function oumv_http_cross_site(array $options): array
             ),
         ];
     }
+    $fetchSite = strtolower(trim((string) ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '')));
+    $hasOrigin = array_key_exists('HTTP_ORIGIN', $_SERVER);
+    $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
+    if ($hasOrigin && !oumv_origin_allowed($origin, $options)) {
+        return [
+            'ok' => false,
+            'status' => 403,
+            'error' => new OumvError(
+                -32007,
+                'PERMISSION_DENIED: cross-origin request refused (Origin is not loopback or allowlisted)',
+                ['reason' => 'origin_not_allowed']
+            ),
+        ];
+    }
+    if ($fetchSite === 'cross-site') {
+        if ($hasOrigin ? !oumv_origin_explicitly_listed($origin, $options) : $token === '') {
+            return [
+                'ok' => false,
+                'status' => 403,
+                'error' => new OumvError(
+                    -32007,
+                    'PERMISSION_DENIED: cross-site request refused',
+                    ['reason' => 'origin_not_allowed']
+                ),
+            ];
+        }
+    }
     if ($hasOrigin) {
         header('Access-Control-Allow-Origin: ' . $origin);
         header('Vary: Origin');
@@ -5271,7 +5632,10 @@ function oumv_http_cross_site(array $options): array
 function oumv_http_authorize(array $options): array
 {
     $expected = isset($options['token']) && is_string($options['token']) ? $options['token'] : '';
-    $provided = (string) ($_SERVER['HTTP_X_OUMV_AUTH_TOKEN'] ?? $_SERVER['HTTP_X_OUMV_SESSION_TOKEN'] ?? '');
+    $provided = trim((string) ($_SERVER['HTTP_X_OUMV_AUTH_TOKEN'] ?? ''));
+    if ($provided === '') {
+        $provided = trim((string) ($_SERVER['HTTP_X_OUMV_SESSION_TOKEN'] ?? ''));
+    }
     if ($provided === '') {
         $authorization = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
         if (preg_match('/^Bearer\s+(.+)$/i', $authorization, $matches)) {
@@ -5380,13 +5744,22 @@ function oumv_serve_http(Adapter $adapter, array $options): void
         return;
     }
 
-    $raw = file_get_contents('php://input');
-    if (!is_string($raw)) {
-        $raw = '';
-    }
-    if (strlen($raw) > OUMV_MAX_BODY_BYTES) {
-        oumv_http_respond(413, oumv_error_envelope(null, new OumvError(-32600, 'INVALID_REQUEST: request body exceeds maxBodyBytes')));
-        return;
+    $inHandle = @fopen('php://input', 'rb');
+    $raw = '';
+    if ($inHandle !== false) {
+        while (!feof($inHandle)) {
+            $chunk = fread($inHandle, 65536);
+            if ($chunk === false || $chunk === '') {
+                break;
+            }
+            $raw .= $chunk;
+            if (strlen($raw) > OUMV_MAX_BODY_BYTES) {
+                fclose($inHandle);
+                oumv_http_respond(413, oumv_error_envelope(null, new OumvError(-32600, 'INVALID_REQUEST: request body exceeds maxBodyBytes')));
+                return;
+            }
+        }
+        fclose($inHandle);
     }
 
     $shape = json_decode($raw);
@@ -5399,6 +5772,10 @@ function oumv_serve_http(Adapter $adapter, array $options): void
     if (is_array($shape)) {
         if ($shape === []) {
             oumv_http_respond(200, oumv_error_envelope(null, new OumvError(-32600, 'INVALID_REQUEST: an empty batch is not a request')));
+            return;
+        }
+        if (count($shape) > 64) {
+            oumv_http_respond(200, oumv_error_envelope(null, new OumvError(-32600, 'INVALID_REQUEST: batch exceeds maximum size')));
             return;
         }
         $responses = [];

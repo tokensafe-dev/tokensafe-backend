@@ -166,7 +166,10 @@ def is_authorized(headers) -> bool:
     if not expected:
         return True
     # Constant-time: a byte-by-byte early exit leaks the token prefix.
-    return hmac.compare_digest(credential_from_headers(headers), expected)
+    return hmac.compare_digest(
+        credential_from_headers(headers).encode("utf-8"),
+        expected.encode("utf-8"),
+    )
 
 
 def auth_refusal() -> JSONResponse:
@@ -213,12 +216,20 @@ class HTTPBinding:
 
     def admit(self, headers) -> bool:
         """Origin/Host gate: runs before auth on every OUMV endpoint."""
-        return self.policy.check(headers.get("origin"), headers.get("host"))
+        return self.policy.check(
+            headers.get("origin"),
+            headers.get("host"),
+            sec_fetch_site=headers.get("sec-fetch-site"),
+        )
 
     def refusal(self, headers) -> JSONResponse:
         """The 403 for a request the gate refuses, with the §2.2 data.reason."""
         return origin_refusal(
-            self.policy.refusal_reason(headers.get("origin"), headers.get("host"))
+            self.policy.refusal_reason(
+                headers.get("origin"),
+                headers.get("host"),
+                sec_fetch_site=headers.get("sec-fetch-site"),
+            )
         )
 
     def _with_cors(self, response, headers, *, preflight: bool = False):

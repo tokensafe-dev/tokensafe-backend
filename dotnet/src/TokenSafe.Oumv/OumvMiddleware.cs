@@ -277,14 +277,15 @@ public sealed class OumvMiddleware
             Encoding.UTF8.GetBytes(provided), Encoding.UTF8.GetBytes(expected));
     }
 
-    /// <summary>Loopback (or an unbound/test address) may run tokenless in development.</summary>
+    /// <summary>Loopback (or explicit in-process opt-in) may run tokenless in development.</summary>
     private static bool IsLoopbackConnection(HttpContext context)
     {
         // The peer, never the bound local address: a reverse proxy makes every
-        // remote client arrive with LocalIpAddress 127.0.0.1. A missing peer is an
-        // in-process/test server call, which cannot be a remote network client.
+        // remote client arrive with LocalIpAddress 127.0.0.1. A missing peer fails
+        // closed unless TOKENSAFE_OUMV_ALLOW_IN_PROCESS=1 is explicitly set.
         var peer = context.Connection.RemoteIpAddress;
-        if (peer is null) return true;
+        if (peer is null)
+            return string.Equals(Environment.GetEnvironmentVariable("TOKENSAFE_OUMV_ALLOW_IN_PROCESS"), "1", StringComparison.Ordinal);
         if (peer.IsIPv4MappedToIPv6) peer = peer.MapToIPv4();
         return System.Net.IPAddress.IsLoopback(peer);
     }
@@ -391,8 +392,12 @@ public sealed class OumvMiddleware
 
         var lastId = ParseLastEventId(context);
         long sent = lastId;
-        var channel = System.Threading.Channels.Channel.CreateUnbounded<(long Id, string Type, string Json)>(
-            new System.Threading.Channels.UnboundedChannelOptions { SingleReader = true });
+        var channel = System.Threading.Channels.Channel.CreateBounded<(long Id, string Type, string Json)>(
+            new System.Threading.Channels.BoundedChannelOptions(1024)
+            {
+                SingleReader = true,
+                FullMode = System.Threading.Channels.BoundedChannelFullMode.DropOldest,
+            });
         try
         {
             foreach (var (id, type, json) in _runtime.Events.Since(lastId))
@@ -409,9 +414,12 @@ public sealed class OumvMiddleware
             var cancellation = context.RequestAborted;
             while (!cancellation.IsCancellationRequested)
             {
+                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
                 var wait = channel.Reader.WaitToReadAsync(cancellation).AsTask();
-                var heartbeat = Task.Delay(TimeSpan.FromSeconds(15), cancellation);
-                if (await Task.WhenAny(wait, heartbeat) != wait)
+                var heartbeat = Task.Delay(TimeSpan.FromSeconds(15), delayCts.Token);
+                var completed = await Task.WhenAny(wait, heartbeat);
+                delayCts.Cancel();
+                if (completed != wait)
                 {
                     await context.Response.WriteAsync(": heartbeat\n\n", cancellation);
                     await context.Response.Body.FlushAsync(cancellation);

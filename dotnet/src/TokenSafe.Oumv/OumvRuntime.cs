@@ -22,14 +22,14 @@ public sealed class OumvRuntime
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
     private readonly List<OumvTrace> _traces = new();
-    // §3 cooperative cancellation: requestId -> the token its handler observes.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> _inFlight = new();
+    // §3 cooperative cancellation: (sessionId, requestId) -> the token its handler observes.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> _inFlight = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _lastRequestIdBySession = new(StringComparer.Ordinal);
     // §3 idempotency (wire 1.6.0): sessionId:idempotencyKey -> params hash + the
     // first final result, bounded by size and TTL.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset StoredAt, string ParamsHash, JsonNode Result)> _idempotency = new(StringComparer.Ordinal);
     private const int IdempotencyLimit = 1024;
     private static readonly TimeSpan IdempotencyTtl = TimeSpan.FromHours(1);
-    private volatile string _lastRequestId = string.Empty;
     private readonly object _traceGate = new();
     // §4.3 atomicity: the OCC read-check-write pair must not interleave. Two edits
     // based on the same expectedVersion used to both pass and one update vanished;
@@ -238,14 +238,16 @@ public sealed class OumvRuntime
                         new Dictionary<string, object?> { ["reason"] = "rate_limited", ["retryAfterMs"] = retryAfterMs.Value });
             }
 
+            var sessionIdForCancel = OumvJson.Str(paramsNode["sessionId"]) ?? string.Empty;
             var requestId = OumvJson.Str(paramsNode["requestId"])?.Trim();
+            var cancelKey = $"{sessionIdForCancel}\0{requestId}";
             var effectiveToken = cancellationToken;
             CancellationTokenSource? requestCts = null;
             if (!string.IsNullOrEmpty(requestId) && method != "oumv/cancel")
             {
                 requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                _inFlight[requestId] = requestCts;
-                _lastRequestId = requestId;
+                _inFlight[cancelKey] = requestCts;
+                _lastRequestIdBySession[sessionIdForCancel] = requestId;
                 effectiveToken = requestCts.Token;
                 // §3: the request is addressable now; a transport that queued a
                 // cancel behind this frame may dispatch it concurrently.
@@ -276,7 +278,7 @@ public sealed class OumvRuntime
             {
                 if (requestCts is not null && requestId is not null)
                 {
-                    _inFlight.TryRemove(requestId, out _);
+                    _inFlight.TryRemove(cancelKey, out _);
                     requestCts.Dispose();
                 }
             }
@@ -908,6 +910,12 @@ public sealed class OumvRuntime
                     new Dictionary<string, object?> { ["reason"] = "verify_not_batchable" });
             lock (_editLock)
             {
+                var batchTargets = edits.OfType<JsonObject>()
+                    .Select(e => OumvJson.Str(e["path"]) ?? OumvJson.Str(e["filePath"]))
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Select(p => Path.IsPathRooted(p!) ? Path.GetFullPath(p!) : Path.GetFullPath(Path.Combine(_editor.Root, p!)))
+                    .ToList();
+                using var fileLocks = OumvDescriptorRegistry.AcquireCanonicalFileLocks(batchTargets);
                 return ApplyEditBatch(parameters, edits);
             }
         }
@@ -915,6 +923,14 @@ public sealed class OumvRuntime
         JsonObject result;
         lock (_editLock)
         {
+            var singleTargets = new List<string>();
+            var p1 = OumvJson.Str(parameters["path"]) ?? OumvJson.Str(parameters["filePath"]);
+            if (!string.IsNullOrWhiteSpace(p1))
+                singleTargets.Add(Path.IsPathRooted(p1) ? Path.GetFullPath(p1) : Path.GetFullPath(Path.Combine(_editor.Root, p1)));
+            var p2 = OumvJson.Str(parameters["renameTo"]);
+            if (!string.IsNullOrWhiteSpace(p2))
+                singleTargets.Add(Path.IsPathRooted(p2) ? Path.GetFullPath(p2) : Path.GetFullPath(Path.Combine(_editor.Root, p2)));
+            using var fileLocks = OumvDescriptorRegistry.AcquireCanonicalFileLocks(singleTargets);
             result = ApplyEditSingle(parameters);
         }
         PublishState(
@@ -1459,17 +1475,19 @@ public sealed class OumvRuntime
     /// <summary>§3 cancellation: best-effort, and an unknown id is a result, not an error.</summary>
     private JsonNode Cancel(JsonObject parameters)
     {
+        var sessionId = OumvJson.Str(parameters["sessionId"]) ?? string.Empty;
         var requestId = OumvJson.Str(parameters["requestId"])?.Trim();
         var target = OumvJson.Str(parameters["target"])?.Trim();
         if (string.IsNullOrEmpty(requestId) && string.Equals(target, "last", StringComparison.OrdinalIgnoreCase))
-            requestId = _lastRequestId;
+            _lastRequestIdBySession.TryGetValue(sessionId, out requestId);
         if (string.IsNullOrEmpty(requestId))
         {
             throw OumvException.Validation("VALIDATION_FAILED: requestId is required (or target=\"last\")",
                 new Dictionary<string, object?> { ["reason"] = "request_id_required" });
         }
 
-        if (_inFlight.TryGetValue(requestId, out var source))
+        var cancelKey = $"{sessionId}\0{requestId}";
+        if (_inFlight.TryGetValue(cancelKey, out var source))
         {
             try { source.Cancel(); } catch (ObjectDisposedException) { /* finished between lookup and cancel */ }
             return OumvJson.Obj(("cancelled", true), ("requestId", requestId));
@@ -1946,6 +1964,11 @@ public sealed class OumvRuntime
             argv = declared.Value.Argv;
             source = declared.Value.Source;
         }
+        if (argv.Count == 0)
+        {
+            throw OumvException.Validation("VALIDATION_FAILED: build command is empty",
+                new Dictionary<string, object?> { ["reason"] = "invalid_command" });
+        }
         var timeoutMs = Math.Clamp(OumvJson.Int(parameters["timeoutMs"]) ?? 120_000, 1_000, 600_000);
 
         var startInfo = new ProcessStartInfo
@@ -1974,10 +1997,25 @@ public sealed class OumvRuntime
                 ("error", $"could not start the command: {error.Message}"));
         }
 
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+        const int BuildOutputCap = 4 * 1024 * 1024;
+        static async Task<string> ReadBoundedAsync(StreamReader reader, int cap, CancellationToken ct)
+        {
+            var sb = new StringBuilder();
+            var buffer = new char[8192];
+            while (true)
+            {
+                var n = await reader.ReadAsync(buffer.AsMemory(0, buffer.Length), ct);
+                if (n <= 0) break;
+                var remaining = cap - sb.Length;
+                if (remaining > 0) sb.Append(buffer, 0, Math.Min(n, remaining));
+            }
+            return sb.ToString();
+        }
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(timeoutMs);
+        var stdoutTask = ReadBoundedAsync(process.StandardOutput, BuildOutputCap, timeout.Token);
+        var stderrTask = ReadBoundedAsync(process.StandardError, BuildOutputCap, timeout.Token);
         var timedOut = false;
         // §3: an expired budget is -32008 with reason=timeout, never a status field.
         try
@@ -1998,8 +2036,10 @@ public sealed class OumvRuntime
         }
         stopwatch.Stop();
 
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
+        string stdout;
+        string stderr;
+        try { stdout = await stdoutTask; } catch (OperationCanceledException) { stdout = string.Empty; }
+        try { stderr = await stderrTask; } catch (OperationCanceledException) { stderr = string.Empty; }
         var diagnostics = ParseDiagnostics(stdout, stderr);
         if (timedOut)
         {

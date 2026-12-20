@@ -36,6 +36,20 @@ export function originPolicyFor(
  * reflected CORS headers (only when it carried an Origin).
  */
 export function guardOrigin(policy: OriginPolicy, req: IncomingMessage, res: ServerResponse): boolean {
+  const fetchSite = String(req.headers['sec-fetch-site'] ?? '').trim().toLowerCase();
+  const rawOrigin = String(req.headers.origin ?? '').trim();
+  if (fetchSite === 'cross-site' && (!rawOrigin || !policy.check(rawOrigin, req.headers.host).ok)) {
+    res.statusCode = 403;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(
+      JSON.stringify(
+        failure(null, ERROR_CODES.PERMISSION_DENIED, 'PERMISSION_DENIED: cross-site request refused', {
+          reason: 'origin_not_allowed',
+        })
+      )
+    );
+    return false;
+  }
   const verdict = policy.check(req.headers.origin, req.headers.host);
   if (!verdict.ok) {
     res.statusCode = 403;
@@ -46,6 +60,25 @@ export function guardOrigin(policy: OriginPolicy, req: IncomingMessage, res: Ser
       )
     );
     return false;
+  }
+  if (fetchSite === 'cross-site' && rawOrigin) {
+    const allowedList = String(process.env.OUMV_ALLOWED_ORIGINS ?? '')
+      .split(',')
+      .map((s) => s.trim().replace(/\/+$/, '').toLowerCase())
+      .filter((s) => s && s !== '*');
+    const normalized = rawOrigin.replace(/\/+$/, '').toLowerCase();
+    if (!allowedList.includes(normalized)) {
+      res.statusCode = 403;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify(
+          failure(null, ERROR_CODES.PERMISSION_DENIED, 'PERMISSION_DENIED: cross-site loopback request refused', {
+            reason: 'origin_not_allowed',
+          })
+        )
+      );
+      return false;
+    }
   }
   for (const [name, value] of Object.entries(corsHeadersFor(verdict))) res.setHeader(name, value);
   return true;

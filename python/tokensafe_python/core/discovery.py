@@ -4,8 +4,11 @@ Auto-discovery file registration for TokenSafe MCP Gateway.
 
 import json
 import os
+import tempfile
 from datetime import datetime, timezone
 from typing import Optional
+
+from tokensafe_python.core.session import acquire_lockfile, is_pid_alive
 
 
 class DiscoveryManager:
@@ -59,31 +62,40 @@ class DiscoveryManager:
                 continue
             try:
                 filepath = os.path.join(dirpath, "runtime.json")
-                tmp_path = f"{filepath}.{os.getpid()}.tmp"
-                fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                try:
-                    with os.fdopen(fd, "w", encoding="utf-8") as f:
-                        json.dump(payload, f, indent=2)
+                with acquire_lockfile(filepath + ".lock", timeout_seconds=5.0, stale_seconds=10.0):
+                    fd, tmp_path = tempfile.mkstemp(prefix=".runtime-", suffix=".tmp", dir=dirpath)
                     try:
+                        with os.fdopen(fd, "w", encoding="utf-8") as f:
+                            json.dump(payload, f, indent=2)
                         os.chmod(tmp_path, 0o600)
-                    except Exception:
-                        pass
-                except Exception:
-                    try:
-                        os.unlink(tmp_path)
-                    except OSError:
-                        pass
-                    raise
-                os.replace(tmp_path, filepath)
+                        os.replace(tmp_path, filepath)
+                    except BaseException:
+                        try:
+                            os.unlink(tmp_path)
+                        except OSError:
+                            pass
+                        raise
                 self._registered_files.append(filepath)
             except Exception:
                 pass
 
     def unregister_runtime(self):
-        """Removes written discovery descriptors on server shutdown."""
+        """Removes written discovery descriptors on server shutdown if owned by this PID."""
         for filepath in self._registered_files:
             try:
-                if os.path.exists(filepath):
+                if not os.path.exists(filepath):
+                    continue
+                with acquire_lockfile(filepath + ".lock", timeout_seconds=5.0, stale_seconds=10.0):
+                    if not os.path.exists(filepath):
+                        continue
+                    try:
+                        with open(filepath, "r", encoding="utf-8") as f:
+                            data = json.load(f)
+                        owner_pid = data.get("pid") if isinstance(data, dict) else None
+                        if isinstance(owner_pid, int) and owner_pid > 0 and owner_pid != os.getpid() and is_pid_alive(owner_pid):
+                            continue
+                    except (OSError, ValueError):
+                        pass
                     os.remove(filepath)
             except Exception:
                 pass

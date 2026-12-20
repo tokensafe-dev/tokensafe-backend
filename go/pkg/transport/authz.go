@@ -90,8 +90,11 @@ func (a *Authorizer) PeerAllowed(r *http.Request) bool {
 func RefusePeer(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusForbidden)
-	_ = json.NewEncoder(w).Encode(protocol.NewErrorResponse(nil,
-		protocol.NewPermissionDeniedError("PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token")))
+	_ = json.NewEncoder(w).Encode(protocol.NewErrorResponse(nil, &protocol.OumvError{
+		Code:    protocol.ErrPermissionDenied,
+		Message: "PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token",
+		Data:    map[string]string{"reason": "token_required_non_loopback"},
+	}))
 }
 
 // Refuse writes the §12 refusal — HTTP 401 with the -32007 envelope — before any

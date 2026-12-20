@@ -47,6 +47,7 @@ public sealed class CrossSiteTests : IDisposable
         string? token = null, string? tokenServer = null, string path = "/__oumv/rpc")
     {
         var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
         context.Request.Method = method;
         context.Request.Path = path;
         context.Request.Host = new HostString(host);

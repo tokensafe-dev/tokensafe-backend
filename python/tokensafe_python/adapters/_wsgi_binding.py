@@ -68,7 +68,10 @@ def is_authorized(environ: Dict[str, Any]) -> bool:
     expected = expected_auth_token()
     if not expected:
         return True
-    return hmac.compare_digest(credential_from_environ(environ), expected)
+    return hmac.compare_digest(
+        credential_from_environ(environ).encode("utf-8"),
+        expected.encode("utf-8"),
+    )
 
 
 def _json_response(
@@ -95,7 +98,7 @@ def _read_body(environ: Dict[str, Any]) -> bytes:
         length = 0
     if length <= 0:
         return b""
-    return environ["wsgi.input"].read(length)
+    return environ["wsgi.input"].read(min(length, MAX_BODY_BYTES + 1))
 
 
 class WSGIBinding:
@@ -140,7 +143,11 @@ class WSGIBinding:
 
         # Origin/Host gate before anything else, preflight and health included:
         # a rejected request gets 403 and no CORS headers.
-        refusal = self.policy.refusal_reason(raw_origin, environ.get("HTTP_HOST"))
+        refusal = self.policy.refusal_reason(
+            raw_origin,
+            environ.get("HTTP_HOST"),
+            sec_fetch_site=environ.get("HTTP_SEC_FETCH_SITE"),
+        )
         if refusal is not None:
             return _json_response(start_response, "403 Forbidden", refusal_body(refusal))
         cors = OriginPolicy.cors_headers(origin)
