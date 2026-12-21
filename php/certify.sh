@@ -245,8 +245,10 @@ const out = {
 };
 fs.writeFileSync(dest, JSON.stringify(out, null, 2) + "\n");
 ' -- "$FIXTURES" "$TMP/wire-fixtures.json"
+# 4 workers (not 2): Node fetch()/undici keep-alive plus Linux accept() scheduling
+# can queue oumv/cancel behind an in-flight oumv/build when only 2 workers exist.
 ( cd "$TMP/app-http" && SESSION_DRIVER=array CACHE_STORE=array QUEUE_CONNECTION=sync \
-    PHP_CLI_SERVER_WORKERS=2 exec "$PHP" -S "127.0.0.1:$HTTP_PORT" "$ADAPTER" --root "$TMP/app-http" --register \
+    PHP_CLI_SERVER_WORKERS=4 exec "$PHP" -S "127.0.0.1:$HTTP_PORT" "$ADAPTER" --root "$TMP/app-http" --register \
       --app-url "$APP_URL" --db "sqlite:$TMP/oumv-cert-http.db" ) >"$TMP/http.log" 2>&1 &
 HTTP_PID=$!
 # The cancel case needs a concurrent server: `php -S` only forks workers when the
@@ -272,7 +274,7 @@ done
 # just made; give the fork a moment, then count the server's children.
 sleep 0.5
 HTTP_WORKERS="$(pgrep -P "$HTTP_PID" 2>/dev/null | wc -l | tr -d ' ')"
-echo "▸ php worker support: pcntl_fork=$PCNTL_FORK · PHP_CLI_SERVER_WORKERS=2 · forked workers=$HTTP_WORKERS"
+echo "▸ php worker support: pcntl_fork=$PCNTL_FORK · PHP_CLI_SERVER_WORKERS=4 · forked workers=$HTTP_WORKERS"
 if [ "$HTTP_WORKERS" -lt 2 ]; then
   echo "✗ a single-process 'php -S' cannot answer oumv/cancel while a build is in flight;" >&2
   echo "  the cancel case needs PHP_CLI_SERVER_WORKERS>=2 and a pcntl-enabled CLI binary." >&2
