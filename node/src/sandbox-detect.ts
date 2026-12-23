@@ -63,7 +63,7 @@ function toHook(candidate: any): VerifySandboxHook | undefined {
     return drizzleSandbox(candidate);
   }
   if (typeof candidate.$transaction === 'function') {
-    return prismaSandboxEnhanced(candidate as { $transaction: (...args: any[]) => Promise<unknown>; $queryRawUnsafe?: (...args: any[]) => Promise<unknown> });
+    const hook = prismaSandboxEnhanced(candidate as { $transaction: (...args: any[]) => Promise<unknown>; $queryRawUnsafe?: (...args: any[]) => Promise<unknown> });
     if (typeof candidate.$queryRawUnsafe === 'function' && hook.db) {
       hook.db.query = async (sql: string, params: unknown[], limit: number) => {
         const result = await candidate.$queryRawUnsafe(sql, ...params, limit);

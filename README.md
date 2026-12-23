@@ -128,7 +128,7 @@ Adapter-specific: the schema source differs (Pydantic in FastAPI, Roslyn-reflect
 ### Go / Gin
 
 ```bash
-go get github.com/tokensafe-dev/tokensafe-backend/go@v0.24.2
+go get github.com/tokensafe-dev/tokensafe-backend/go@v0.24.3
 ```
 
 ```go
