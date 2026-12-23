@@ -2225,6 +2225,10 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 	if !r.config.Capabilities.Verify {
 		return nil, protocol.NewPermissionDeniedError("verify capability is disabled by policy")
 	}
+	var seGuard *SideEffectGuard
+	if params != nil && (params.SideEffects != nil || params.SandboxSession != "" || params.Traceparent != "" || tx != nil) {
+		ctx, seGuard = WithSideEffectGuard(ctx, params.SideEffects, params.SandboxSession, params.Traceparent)
+	}
 	r.mu.RLock()
 	handler := r.handler
 	r.mu.RUnlock()
@@ -2268,6 +2272,15 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 		if tx != nil {
 			innerCtx = context.WithValue(innerCtx, db.TxContextKey, tx)
 			req.Header.Set("X-TokenSafe-Dry-Run", "true")
+		}
+		if se := SideEffectGuardFromContext(ctx); se != nil {
+			innerCtx = context.WithValue(innerCtx, sideEffectCtxKey{}, se)
+			if se.SandboxSession != "" {
+				req.Header.Set("X-OUMV-Sandbox-Session", se.SandboxSession)
+			}
+			if se.Traceparent != "" {
+				req.Header.Set("traceparent", se.Traceparent)
+			}
 		}
 		req = req.WithContext(innerCtx)
 		if body != nil {
@@ -2424,12 +2437,28 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 	if assertionStatus == "failed" {
 		status = "failed"
 	}
+	var capturedSE []protocol.SideEffectRecord
+	var seSession string
+	var seFaultOrigin string
+	var seWarnings []string
+	if seGuard != nil {
+		capturedSE = seGuard.Records()
+		seSession = seGuard.SandboxSession
+		if seGuard.Blocked() {
+			seFaultOrigin = "sandbox"
+			seWarnings = append(seWarnings, "outbound side effect blocked by dry-run sandbox")
+		}
+	}
 	return &protocol.VerifyResult{
 		Success:             status == "passed",
 		Status:              status,
 		TransportStatus:     transportStatus,
 		AssertionStatus:     assertionStatus,
 		AssertionMismatches: mismatches,
+		FaultOrigin:         seFaultOrigin,
+		AdapterWarnings:     seWarnings,
+		SideEffectsCaptured: capturedSE,
+		SandboxSession:      seSession,
 		Target:              params.Target,
 		StatusCode:          rec.Code,
 		Diff: map[string]interface{}{

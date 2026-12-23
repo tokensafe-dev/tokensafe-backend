@@ -18,6 +18,16 @@ export interface TableDiff {
 
 export function normalizeConstraintError(err: unknown): ConstraintViolation | null {
   if (!err) return null;
+  const code = (err as any)?.code;
+  const meta = (err as any)?.meta;
+  if (typeof code === 'string' && /^P20\d\d$/.test(code)) {
+    const target = Array.isArray(meta?.target) ? String(meta.target[0] ?? '') : (typeof meta?.target === 'string' ? meta.target : undefined);
+    const fieldName = typeof meta?.field_name === 'string' ? meta.field_name : undefined;
+    if (code === 'P2002') return { kind: 'unique', ...(target ? { column: target } : {}), constraint: code };
+    if (code === 'P2003') return { kind: 'foreign_key', ...(fieldName ? { column: fieldName } : {}), constraint: code };
+    if (code === 'P2011') return { kind: 'not_null', ...(target ? { column: target } : {}), constraint: code };
+    if (code === 'P2004') return { kind: 'check', constraint: code };
+  }
   const msg = err instanceof Error ? err.message : String(err);
   const low = msg.toLowerCase();
 

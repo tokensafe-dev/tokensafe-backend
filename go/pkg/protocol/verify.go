@@ -4,6 +4,22 @@ import "encoding/json"
 
 func unmarshalJSON(data []byte, v interface{}) error { return json.Unmarshal(data, v) }
 
+// SideEffectPolicy configures outbound HTTP/broker interception during sandboxed verify.
+type SideEffectPolicy struct {
+	Mode       string   `json:"mode,omitempty"` // "fail_closed" | "record_stub" | "allow"
+	AllowHosts []string `json:"allowHosts,omitempty"`
+}
+
+// SideEffectRecord describes one intercepted outbound call (never secrets or PII).
+type SideEffectRecord struct {
+	Kind    string `json:"kind"`
+	Target  string `json:"target"`
+	Method  string `json:"method,omitempty"`
+	Topic   string `json:"topic,omitempty"`
+	Action  string `json:"action"`
+	Summary string `json:"summary,omitempty"`
+}
+
 // VerifyParams defines the request payload for `oumv/verify`.
 type VerifyParams struct {
 	SessionID string            `json:"sessionId,omitempty"`
@@ -20,7 +36,10 @@ type VerifyParams struct {
 	// runs the whole request in one transaction and forces a rollback.
 	Sandbox       *VerifySandbox         `json:"sandbox,omitempty"`
 	Expect        *VerifyExpect          `json:"expect,omitempty"`
-	BypassSandbox bool                   `json:"bypassSandbox,omitempty"`
+	BypassSandbox  bool              `json:"bypassSandbox,omitempty"`
+	SideEffects    *SideEffectPolicy `json:"sideEffects,omitempty"`
+	SandboxSession string            `json:"sandboxSession,omitempty"`
+	Traceparent    string            `json:"traceparent,omitempty"`
 }
 
 // VerifyExpectPredicate represents one assertion predicate (TS-INT-10).
@@ -115,6 +134,8 @@ type VerifyResult struct {
 	AssertionMismatches []VerifyAssertionMismatch `json:"assertionMismatches,omitempty"`
 	FaultOrigin         string                    `json:"faultOrigin,omitempty"`
 	AdapterWarnings     []string                  `json:"adapterWarnings,omitempty"`
+	SideEffectsCaptured []SideEffectRecord        `json:"sideEffectsCaptured,omitempty"`
+	SandboxSession      string                    `json:"sandboxSession,omitempty"`
 	Target              string                    `json:"target,omitempty"`
 	StatusCode   int                    `json:"statusCode"`
 	Diff         map[string]interface{} `json:"diff,omitempty"` // State or payload diff

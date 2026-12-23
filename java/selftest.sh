@@ -28,7 +28,7 @@ cp -R "$HERE/testdata/plain" "$WORK/plain"
 mkdir -p "$WORK/classes" "$WORK/adapter-classes"
 
 echo "== compiling adapter + selftest (javac, no dependencies)"
-javac -d "$WORK/adapter-classes" "$SRC/OumvSpring.java" "$SRC/Selftest.java"
+javac -d "$WORK/adapter-classes" "$SRC/OumvSpring.java" "$SRC/Selftest.java" "$SRC/OumvDryRunDataSourceProxy.java" "$SRC/OumvOutboundGuard.java" "$SRC/OumvEphemeralDb.java"
 
 # §14.2 query block: a JDBC driver is only needed to prove the read-only surface.
 # It is pinned and cached like every other managed download in this repo.

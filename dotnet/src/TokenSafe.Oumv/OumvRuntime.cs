@@ -1382,7 +1382,26 @@ public sealed class OumvRuntime
         var headers = ReadHeaders(parameters["headers"]);
         if (sandboxRequested) headers["X-TokenSafe-Dry-Run"] = "true";
 
+        var seObj = parameters["sideEffects"] as JsonObject;
+        var seSession = OumvJson.Str(parameters["sandboxSession"]);
+        var seTraceparent = OumvJson.Str(parameters["traceparent"]);
+        SideEffectScope? seScope = null;
+        if (seObj is not null || !string.IsNullOrEmpty(seSession) || !string.IsNullOrEmpty(seTraceparent) || sandboxRequested)
+        {
+            var allow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (seObj?["allowHosts"] is JsonArray arr)
+                foreach (var h in arr) { var s = OumvJson.Str(h); if (!string.IsNullOrEmpty(s)) allow.Add(s); }
+            seScope = new SideEffectScope
+            {
+                Mode = OumvJson.Str(seObj?["mode"]) ?? "fail_closed",
+                AllowHosts = allow,
+                SandboxSession = seSession,
+                Traceparent = seTraceparent,
+            };
+        }
+
         var stopwatch = Stopwatch.StartNew();
+        using var _seToken = seScope is not null ? OumvOutboundSideEffectHandler.Enter(seScope) : null;
         var (outcome, results) = await _sandbox.RunAsync(_services, async services =>
         {
             var collected = new List<JsonObject>();
@@ -1401,10 +1420,18 @@ public sealed class OumvRuntime
         }, cancellationToken);
         stopwatch.Stop();
 
-        var passed = results is { Count: > 0 } && results.All(step => (int)step["statusCode"]! < 400);
+        var transportPassed = results is { Count: > 0 } && results.All(step => (int)step["statusCode"]! < 400);
         var last = results?.LastOrDefault();
+        JsonNode? parsedBody = null;
+        var rawBody = OumvJson.Str(last?["responseBody"]);
+        if (!string.IsNullOrEmpty(rawBody)) { try { parsedBody = JsonNode.Parse(rawBody); } catch { } }
+        var (assertionStatus, mismatches) = VerifyExpect.Evaluate(parameters["expect"] as JsonObject,
+            last?["statusCode"] is not null ? (int)last["statusCode"]! : 0, parsedBody);
+        var passed = transportPassed && assertionStatus != "failed" && seScope?.Blocked != true;
         var payload = OumvJson.Obj(
             ("status", passed ? "passed" : "failed"),
+            ("transportStatus", transportPassed ? "passed" : "failed"),
+            ("assertionStatus", assertionStatus),
             ("target", OumvJson.Str(parameters["target"]) ?? string.Empty),
             ("statusCode", last?["statusCode"]?.DeepClone()),
             ("diff", OumvJson.Obj(("statusCode", last?["statusCode"]?.DeepClone()))),
@@ -1420,6 +1447,32 @@ public sealed class OumvRuntime
         {
             payload["rolledBack"] = true;
             payload["dbDiff"] = OumvJson.Obj(("rollback", true), ("driver", _sandbox.Driver));
+        }
+        if (mismatches.Count > 0)
+        {
+            payload["assertionMismatches"] = new JsonArray(mismatches.Select(m => (JsonNode)OumvJson.Obj(
+                ("path", m.Path), ("op", m.Op), ("message", m.Message))).ToArray());
+        }
+        if (seScope is not null)
+        {
+            if (seScope.Captured.Count > 0)
+            {
+                payload["sideEffectsCaptured"] = new JsonArray(seScope.Captured.Select(c => (JsonNode)OumvJson.Obj(
+                    ("kind", c.Kind), ("target", c.Target), ("action", c.Action),
+                    ("method", c.Method), ("topic", c.Topic), ("summary", c.Summary))).ToArray());
+            }
+            if (!string.IsNullOrEmpty(seScope.SandboxSession))
+                payload["sandboxSession"] = seScope.SandboxSession;
+            if (seScope.Blocked)
+                payload["faultOrigin"] = "sandbox";
+        }
+        if (outcome.ConstraintViolation is { } cv)
+        {
+            var dbObj = payload["dbDiff"] as JsonObject ?? OumvJson.Obj(("rollback", outcome.RolledBack), ("driver", _sandbox.Driver));
+            dbObj["constraintViolation"] = OumvJson.Obj(
+                ("kind", cv.Kind), ("table", cv.Table), ("column", cv.Column), ("constraint", cv.Constraint), ("sqlState", cv.SqlState));
+            payload["dbDiff"] = dbObj;
+            payload["faultOrigin"] = "application";
         }
         if (outcome.Errors.Count > 0)
             payload["rollbackErrors"] = new JsonArray(outcome.Errors.Select(error => (JsonNode)JsonValue.Create(error)!).ToArray());

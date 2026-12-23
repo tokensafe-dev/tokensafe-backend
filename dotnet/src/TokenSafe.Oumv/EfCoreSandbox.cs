@@ -43,7 +43,14 @@ public interface IOumvDbSandbox
 public sealed record QueryOutcome(string[] Columns, IReadOnlyList<object?[]> Rows, bool Truncated);
 
 /// <summary>Evidence for the sandboxed verify: what was observed, never assumed.</summary>
-public sealed record SandboxOutcome(bool HasEngine, bool RolledBack, IReadOnlyList<string> Errors)
+public sealed record SandboxOutcome(
+    bool HasEngine,
+    bool RolledBack,
+    IReadOnlyList<string> Errors,
+    ConstraintViolation? ConstraintViolation = null,
+    bool? DeferredChecked = null,
+    bool? ForeignKeysEnabled = null,
+    IReadOnlyList<TableDiff>? TableDiffs = null)
 {
     public string RollbackStatus => !HasEngine ? "not_applicable" : RolledBack ? "verified" : "unverified";
 }
@@ -128,9 +135,16 @@ public sealed class EfCoreSandbox : IOumvDbSandbox
         }
 
         T? result = default;
+        ConstraintViolation? violation = null;
         try
         {
             result = await body(scope.ServiceProvider);
+        }
+        catch (Exception ex)
+        {
+            violation = DbConstraints.ParseConstraintViolation(ex);
+            errors.Add($"{ex.GetType().Name}: {ex.Message}");
+            throw;
         }
         finally
         {
@@ -144,7 +158,7 @@ public sealed class EfCoreSandbox : IOumvDbSandbox
         // Evidence rule: `verified` only when at least one transaction was opened
         // and every rollback call succeeded — never inferred from configuration.
         var rolledBack = transactions.Count > 0 && errors.Count == 0;
-        return (new SandboxOutcome(true, rolledBack, errors), result);
+        return (new SandboxOutcome(true, rolledBack, errors, violation), result);
     }
 
     /// <summary>Runs one read-only statement over the first discovered DbContext's connection.</summary>

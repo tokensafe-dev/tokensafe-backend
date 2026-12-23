@@ -2763,9 +2763,38 @@ class OUMVRuntime:
                 method, path = parts[0].upper(), parts[1]
             else:
                 method, path = "POST", parts[0]
-            sim = await self.handle_mutation_simulate(
-                action={"type": "http_request", "path": path, "method": method, "body": payload}
-            )
+            _se_policy = kwargs.get("sideEffects")
+            _se_sess = str(kwargs.get("sandboxSession") or "")
+            _se_tp = str(kwargs.get("traceparent") or "")
+            _se_captured = []
+            if _se_policy or _se_sess or _se_tp:
+                from tokensafe_python.core.side_effects import intercept_outbound_side_effects, SideEffectBlockedError
+                with intercept_outbound_side_effects(_se_policy if isinstance(_se_policy, dict) else None, sandbox_session=_se_sess, traceparent=_se_tp) as _se_guard:
+                    try:
+                        sim = await self.handle_mutation_simulate(
+                            action={"type": "http_request", "path": path, "method": method, "body": payload}
+                        )
+                    except SideEffectBlockedError as _se_err:
+                        _se_captured = list(_se_guard.captured)
+                        return {
+                            "status": "failed",
+                            "transportStatus": "failed",
+                            "assertionStatus": "not_checked",
+                            "faultOrigin": "sandbox",
+                            "adapterWarnings": [str(_se_err)],
+                            "sideEffectsCaptured": _se_captured,
+                            **({"sandboxSession": _se_sess} if _se_sess else {}),
+                            "target": target,
+                            "diff": {},
+                            "timings": {"t_action_ms": 0.0, "t_schema_ms": 0.0, "t_propagation_ms": 0.0, "t_dom_ms": 0.0, "t_total_ms": 0.0},
+                            "durationMs": 0.0,
+                            "scope": {"dispatch": "in-process", "checked": ["outbound side-effect guard"], "notExecuted": [], "notSupported": ["browser/DOM assertions"]},
+                        }
+                    _se_captured = list(_se_guard.captured)
+            else:
+                sim = await self.handle_mutation_simulate(
+                    action={"type": "http_request", "path": path, "method": method, "body": payload}
+                )
             elapsed = float(sim.execution_time_ms or 0.0)
             return {
                 "status": "passed" if sim.success else "failed",
@@ -2787,6 +2816,8 @@ class OUMVRuntime:
                 },
                 "statusCode": sim.status_code,
                 "responseBody": sim.response,
+                **({"sideEffectsCaptured": _se_captured} if _se_captured else {}),
+                **({"sandboxSession": _se_sess} if _se_sess else {}),
                 **({"rolledBack": True, "rollbackStatus": sim.rollback_status} if sim.rolled_back else {}),
             }
         elif "action" in kwargs and isinstance(kwargs["action"], dict):

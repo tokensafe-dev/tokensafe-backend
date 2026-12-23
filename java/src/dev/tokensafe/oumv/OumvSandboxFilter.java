@@ -96,6 +96,16 @@ public class OumvSandboxFilter implements Filter {
 
         TransactionStatus status = transactionManager.getTransaction(
                 new DefaultTransactionDefinition(DefaultTransactionDefinition.PROPAGATION_REQUIRED));
+        String seMode = httpRequest.getHeader("X-TokenSafe-Side-Effects-Mode");
+        String seSession = httpRequest.getHeader("X-OUMV-Sandbox-Session");
+        String traceparent = httpRequest.getHeader("traceparent");
+        String sandboxMode = httpRequest.getHeader("X-TokenSafe-Sandbox-Mode");
+        if (seMode != null || seSession != null || traceparent != null) {
+            OumvOutboundGuard.enter(seMode, java.util.Collections.emptySet(), seSession, traceparent);
+        }
+        if ("ephemeral".equalsIgnoreCase(sandboxMode)) {
+            httpResponse.setHeader("X-TokenSafe-Sandbox-Mode", "ephemeral");
+        }
         OumvDryRunDataSourceProxy.enterDryRun();
         // The verdict is only known after the chain ran, but by then the handler has
         // already written the body: buffering keeps the response mutable so the header
@@ -122,6 +132,10 @@ public class OumvSandboxFilter implements Filter {
             deferredViolation = checkDeferredConstraints(dataSource);
             verdict = rollback(transactionManager, status, dataSource, probeTable, probeId);
             leaked = OumvDryRunDataSourceProxy.exitDryRunAndDidLeak();
+            String seCompact = OumvOutboundGuard.toCompactHeader(OumvOutboundGuard.exitAndCollect());
+            if (!seCompact.isEmpty()) {
+                buffered.setHeader("X-TokenSafe-Side-Effects", seCompact);
+            }
             if (leaked) {
                 verdict = "unverified";
                 buffered.setHeader("X-TokenSafe-Fault-Origin", "sandbox");
@@ -133,6 +147,7 @@ public class OumvSandboxFilter implements Filter {
                 buffered.setHeader("X-TokenSafe-Skipped-Hooks", skippedHooks);
             }
         } catch (IOException | ServletException | RuntimeException error) {
+            OumvOutboundGuard.exitAndCollect();
             leaked = OumvDryRunDataSourceProxy.exitDryRunAndDidLeak();
             rollback(transactionManager, status, dataSource, probeTable, probeId);
             buffered.setHeader(ROLLBACK_HEADER, "unverified");

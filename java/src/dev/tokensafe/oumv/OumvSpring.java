@@ -346,6 +346,7 @@ public final class OumvSpring {
      * cannot observe a servlet filter from another process.
      */
     boolean sandboxRollback;
+        boolean sandboxEphemeral;
         String host = "127.0.0.1";
         int port = 7331;
         String token;
@@ -497,6 +498,9 @@ public final class OumvSpring {
                         break;
                     case "--sandbox-rollback":
                         o.sandboxRollback = true;
+                        break;
+                    case "--sandbox-ephemeral":
+                        o.sandboxEphemeral = true;
                         break;
                     case "--version":
                         o.version = true;
@@ -2918,7 +2922,7 @@ public final class OumvSpring {
                 // claiming it without one made sandbox verify look supported while
                 // the application actually committed the probe.
                 capabilities.put("verify", map("multiMetric", true, "build", true,
-                        "sandboxRollback", opts.sandboxRollback));
+                        "sandboxRollback", opts.sandboxRollback, "sandboxEphemeral", opts.sandboxEphemeral));
             }
             return map(
                     "protocolVersion", PROTOCOL_VERSION,

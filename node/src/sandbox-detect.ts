@@ -1,3 +1,4 @@
+import { drizzleSandbox, prismaSandboxEnhanced, typeormSandbox } from './orm-sandbox.js';
 import type { OumvRuntimeOptions, VerifySandboxHook } from './runtime.js';
 
 /**
@@ -55,9 +56,14 @@ function toHook(candidate: any): VerifySandboxHook | undefined {
   if (typeof candidate.query === 'function') {
     return { db: { query: candidate.query.bind(candidate) } };
   }
+  if (typeof candidate.createQueryRunner === 'function') {
+    return typeormSandbox(candidate);
+  }
+  if (typeof candidate.transaction === 'function' && !candidate.$transaction && !candidate.run) {
+    return drizzleSandbox(candidate);
+  }
   if (typeof candidate.$transaction === 'function') {
-    // Prisma can read through $queryRawUnsafe; the write path stays rollback-only.
-    const hook = prismaSandbox(candidate as { $transaction: (...args: any[]) => Promise<unknown> });
+    return prismaSandboxEnhanced(candidate as { $transaction: (...args: any[]) => Promise<unknown>; $queryRawUnsafe?: (...args: any[]) => Promise<unknown> });
     if (typeof candidate.$queryRawUnsafe === 'function' && hook.db) {
       hook.db.query = async (sql: string, params: unknown[], limit: number) => {
         const result = await candidate.$queryRawUnsafe(sql, ...params, limit);
@@ -82,7 +88,7 @@ export function detectSandbox(app: any): DetectedSandboxSource | undefined {
   const candidates: Array<{ source: string; value: any }> = [];
   const locals = app?.locals;
   if (locals && typeof locals === 'object') {
-    for (const name of ['db', 'database', 'prisma', 'knex']) {
+    for (const name of ['db', 'database', 'prisma', 'drizzle', 'dataSource', 'typeorm', 'knex']) {
       if (locals[name] !== undefined) candidates.push({ source: `app.locals.${name}`, value: locals[name] });
     }
   }

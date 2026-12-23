@@ -149,6 +149,8 @@ public final class Selftest {
             }
         }
 
+        runV2JavaHelpers(adapter, root);
+
         // HTTP binding: Origin allowlist, DNS-rebinding Host guard and reflected CORS.
         runHttpCrossSite(adapter, root);
 
@@ -1099,6 +1101,54 @@ public final class Selftest {
             } catch (InterruptedException err) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    static void runV2JavaHelpers(Path adapter, Path root) throws Exception {
+        System.out.println();
+        System.out.println("---- v2 Java helpers (OumvOutboundGuard, OumvEphemeralDb, --sandbox-ephemeral)");
+        // 1. OumvOutboundGuard fail_closed and record_stub
+        OumvOutboundGuard.enter("fail_closed", java.util.Set.of("internal.svc"), "jsess-1", "00-aa-bb-01");
+        boolean blocked = false;
+        try {
+            OumvOutboundGuard.checkHttp("POST", "https://payments.example.com/charge");
+        } catch (OumvOutboundGuard.SideEffectBlockedException expected) {
+            blocked = true;
+        }
+        check(blocked, "OumvOutboundGuard blocks external HTTP in fail_closed");
+        check(OumvOutboundGuard.checkHttp("GET", "http://internal.svc/ping"),
+                "OumvOutboundGuard allows allowlisted host");
+        List<OumvOutboundGuard.SideEffectRecord> recs = OumvOutboundGuard.exitAndCollect();
+        check(recs.size() == 2 && "blocked".equals(recs.get(0).action) && "allowed".equals(recs.get(1).action),
+                "OumvOutboundGuard records blocked and allowed actions");
+
+        OumvOutboundGuard.enter("record_stub", java.util.Set.of(), "jsess-2", "");
+        check(!OumvOutboundGuard.checkHttp("POST", "https://mail.example.com/send"),
+                "OumvOutboundGuard stubs external HTTP in record_stub");
+        OumvOutboundGuard.checkBroker("kafka", "order.created");
+        List<OumvOutboundGuard.SideEffectRecord> stubRecs = OumvOutboundGuard.exitAndCollect();
+        check(stubRecs.size() == 2 && "stubbed".equals(stubRecs.get(1).action),
+                "OumvOutboundGuard records stubbed broker publish");
+
+        // 2. OumvEphemeralDb SQLite clone + cleanup
+        Path srcDb = Files.createTempFile("oumv-src-", ".db");
+        Files.writeString(srcDb, "sqlite-fixture");
+        Path clonedPath;
+        try (OumvEphemeralDb.EphemeralHandle h = OumvEphemeralDb.create("jdbc:sqlite:" + srcDb)) {
+            check("sqlite".equals(h.driver) && h.jdbcUrl.startsWith("jdbc:sqlite:"),
+                    "OumvEphemeralDb creates isolated sqlite clone");
+            clonedPath = Paths.get(h.jdbcUrl.substring("jdbc:sqlite:".length()));
+            check(Files.exists(clonedPath) && !clonedPath.equals(srcDb),
+                    "OumvEphemeralDb clone exists separately from source");
+        }
+        check(!Files.exists(clonedPath), "OumvEphemeralDb deletes clone on close");
+        Files.deleteIfExists(srcDb);
+
+        // 3. --sandbox-ephemeral handshake capability
+        try (Client eph = new Client("java", adapter.toString(), "--root", root.toString(), "--stdio", "--sandbox-ephemeral")) {
+            Map<String, Object> hs = result(eph.call("oumv/handshake", OumvSpring.map("protocolVersion", "1.10.0")), "eph handshake");
+            checkEquals(deep(hs, "capabilities", "verify", "sandboxEphemeral"), Boolean.TRUE,
+                    "with --sandbox-ephemeral handshake advertises verify.sandboxEphemeral");
         }
     }
 }

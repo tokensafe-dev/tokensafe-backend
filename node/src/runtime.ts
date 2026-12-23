@@ -1,3 +1,4 @@
+import { runWithSideEffectGuard } from './side-effects.js';
 import { evaluateExpect } from './verify-expect.js';
 import { classifyFaultOrigin, normalizeConstraintError } from './db-constraints.js';
 import crypto from 'node:crypto';
@@ -1995,7 +1996,35 @@ export class OumvRuntime {
       }
       return result;
     }
-    const res = await this.verifyInternal(params, false);
+    let res: Record<string, unknown>;
+    const wantsSideEffects = Boolean(params.sideEffects || params.sandboxSession || params.traceparent);
+    if (wantsSideEffects) {
+      const guarded = await runWithSideEffectGuard(
+        { policy: params.sideEffects, sandboxSession: params.sandboxSession, traceparent: params.traceparent },
+        () => this.verifyInternal(params, false)
+      );
+      if (guarded.error) {
+        return {
+          status: 'failed',
+          transportStatus: 'failed',
+          assertionStatus: 'not_checked',
+          faultOrigin: guarded.blocked ? 'sandbox' : classifyFaultOrigin(guarded.error),
+          sideEffectsCaptured: guarded.captured,
+          ...(params.sandboxSession ? { sandboxSession: params.sandboxSession } : {}),
+          target: params.target,
+          diff: {},
+          timings: { t_action_ms: 0, t_schema_ms: 0, t_propagation_ms: 0, t_dom_ms: 0, t_total_ms: 0 },
+          durationMs: 0,
+          scope: { dispatch: 'http-loopback', checked: ['outbound side-effect guard'], notExecuted: [], notSupported: [] },
+          error: guarded.error instanceof Error ? guarded.error.message : String(guarded.error),
+        };
+      }
+      res = guarded.result as Record<string, unknown>;
+      if (guarded.captured.length > 0) res.sideEffectsCaptured = guarded.captured;
+      if (params.sandboxSession) res.sandboxSession = params.sandboxSession;
+    } else {
+      res = await this.verifyInternal(params, false);
+    }
     const sc = typeof res.statusCode === 'number' ? res.statusCode : undefined;
     const tStatus: 'passed' | 'failed' = res.status === 'passed' || (sc !== undefined && sc < 400) ? 'passed' : 'failed';
     res.transportStatus = tStatus;
