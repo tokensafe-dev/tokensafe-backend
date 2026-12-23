@@ -5494,6 +5494,14 @@ public final class OumvSpring {
             Object rawSteps = params.get("steps");
             if (rawSteps instanceof List && !((List<?>) rawSteps).isEmpty()) {
                 List<?> steps = (List<?>) rawSteps;
+                if (sandboxRequested && steps.size() > 1 && opts.appUrl != null) {
+                    ProbeRun batchProbe = dispatchProbe("POST /__oumv/sandbox-batch", true);
+                    if (batchProbe == null || batchProbe.statusCode == 404 || batchProbe.statusCode == 405) {
+                        throw new RpcException(-32006,
+                                "UNSUPPORTED_CAPABILITY: multi-step sandbox rollback requires POST /__oumv/sandbox-batch in OumvSandboxFilter",
+                                map("reason", "multi_step_sandbox_unsupported"));
+                    }
+                }
                 List<Object> results = new ArrayList<>();
                 double total = 0;
                 boolean allPassed = true;

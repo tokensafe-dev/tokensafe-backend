@@ -1,3 +1,5 @@
+import { evaluateExpect } from './verify-expect.js';
+import { classifyFaultOrigin, normalizeConstraintError } from './db-constraints.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -133,7 +135,7 @@ export interface RuntimeCapabilities {
     inlineVerify?: boolean;
     ephemeralDispatch?: boolean;
   };
-  verify: { multiMetric: boolean; surfaceDiff: boolean; sandboxRollback?: boolean; build?: boolean };
+  verify: { multiMetric: boolean; surfaceDiff: boolean; sandboxRollback?: boolean; sandboxEphemeral?: boolean; assertions?: boolean; faultAttribution?: boolean; build?: boolean };
   /** §3 session lifecycle (wire 1.5.0/1.6.0). */
   sessions?: { ttlSeconds?: boolean; cancel?: boolean; idempotency?: boolean; rateLimit?: boolean };
   /** Bindings this runtime actually mounted (spec §2.3/§2.4). */
@@ -483,6 +485,9 @@ export class OumvRuntime {
         multiMetric: true,
         surfaceDiff: false,
         sandboxRollback: Boolean(this.sandbox?.db?.run),
+          sandboxEphemeral: Boolean((this.sandbox?.db as any)?.runEphemeral),
+          assertions: true,
+          faultAttribution: true,
         build: true,
       },
       index: { symbols: true },
@@ -1930,6 +1935,21 @@ export class OumvRuntime {
     this.throwIfCancelled(params);
     const sandbox = params?.sandbox as { mode?: string } | undefined;
     if (sandbox && sandbox.mode) {
+      if (sandbox.mode === 'ephemeral') {
+        const ephFn = (this.sandbox?.db as any)?.runEphemeral;
+        if (typeof ephFn !== 'function') {
+          throw unsupported(
+            'UNSUPPORTED_CAPABILITY: sandbox=ephemeral requires verify.sandboxEphemeral, which this runtime does not advertise',
+            { reason: 'capability_not_advertised' }
+          );
+        }
+        const outcome = await ephFn(() => this.verifyInternal(params, false));
+        const res = (outcome?.result ?? outcome) as Record<string, unknown>;
+        res.rolledBack = false;
+        res.rollbackStatus = 'not_applicable';
+        res.dbDiff = { rollback: false, driver: 'ephemeral' };
+        return res;
+      }
       if (sandbox.mode !== 'rollback') {
         throw unsupported(`UNSUPPORTED_CAPABILITY: sandbox mode ${JSON.stringify(sandbox.mode)}`);
       }
@@ -1942,7 +1962,25 @@ export class OumvRuntime {
         );
       }
       // The adopter's hook owns the transaction; we only report what it observes.
-      const outcome = await hook.run(() => this.verifyInternal(params, true));
+      let outcome: any;
+      try {
+        outcome = await hook.run(() => this.verifyInternal(params, true));
+      } catch (err) {
+        const cv = normalizeConstraintError(err);
+        return {
+          status: 'failed',
+          transportStatus: 'failed',
+          assertionStatus: 'not_checked',
+          faultOrigin: classifyFaultOrigin(err),
+          target: params.target,
+          diff: {},
+          timings: { t_action_ms: 0, t_schema_ms: 0, t_propagation_ms: 0, t_dom_ms: 0, t_total_ms: 0 },
+          durationMs: 0,
+          scope: { dispatch: 'in-process', checked: [], notExecuted: ['rollback sandbox aborted on error'], notSupported: [] },
+          dbDiff: { rollback: true, ...(cv ? { constraintViolation: cv } : {}) },
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
       const result = outcome.result as Record<string, unknown>;
       result.rolledBack = outcome.rolledBack;
       result.rollbackStatus = outcome.rolledBack ? 'verified' : 'unverified';
@@ -1957,7 +1995,21 @@ export class OumvRuntime {
       }
       return result;
     }
-    return this.verifyInternal(params, false);
+    const res = await this.verifyInternal(params, false);
+    const sc = typeof res.statusCode === 'number' ? res.statusCode : undefined;
+    const tStatus: 'passed' | 'failed' = res.status === 'passed' || (sc !== undefined && sc < 400) ? 'passed' : 'failed';
+    res.transportStatus = tStatus;
+    let parsedBody: unknown = (res.diff as any)?.responseBody;
+    if (typeof parsedBody === 'string') {
+      try { parsedBody = JSON.parse(parsedBody); } catch {}
+    }
+    const exp = evaluateExpect(params.expect, sc, parsedBody, res.diff as Record<string, unknown>);
+    res.assertionStatus = exp.status;
+    if (exp.mismatches.length > 0) {
+      res.assertionMismatches = exp.mismatches;
+      res.status = 'failed';
+    }
+    return res;
   }
 
   private async verifyInternal(params: Record<string, any>, dryRun: boolean): Promise<Record<string, unknown>> {

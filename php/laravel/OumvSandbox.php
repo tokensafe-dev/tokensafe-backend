@@ -51,10 +51,42 @@ class OumvSandbox
 
         $response = null;
         $failure = null;
+        $faultOrigin = null;
+        $deferredErr = null;
         try {
-            $response = $next($request);
+            if ($request->is('__oumv/sandbox-batch') && $request->isMethod('POST')) {
+                $steps = $request->input('steps', []);
+                $batchResults = [];
+                foreach ($steps as $step) {
+                    $target = trim((string) ($step['target'] ?? ''));
+                    $parts = preg_split('/\s+/', $target, 2);
+                    $method = count($parts) === 2 ? strtoupper($parts[0]) : 'GET';
+                    $uri = count($parts) === 2 ? $parts[1] : ($parts[0] ?? '/');
+                    $subReq = Request::create($uri, $method, is_array($step['payload'] ?? null) ? $step['payload'] : []);
+                    $subResp = app()->handle($subReq);
+                    $sc = $subResp->getStatusCode();
+                    $batchResults[] = [
+                        'target' => $target,
+                        'statusCode' => $sc,
+                        'status' => $sc < 400 ? 'passed' : 'failed',
+                        'responseBody' => $subResp->getContent(),
+                    ];
+                }
+                $response = response()->json(['steps' => $batchResults, 'singleTransaction' => true]);
+            } else {
+                $response = $next($request);
+            }
+            // TS-INT-14: Check PostgreSQL deferred constraints before rollback
+            try {
+                if (DB::getDriverName() === 'pgsql') {
+                    DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
+                }
+            } catch (\Throwable $dEx) {
+                $deferredErr = method_exists($dEx, 'getCode') ? (string) $dEx->getCode() : 'deferred_constraint';
+            }
         } catch (\Throwable $error) {
             $failure = $error;
+            $faultOrigin = str_contains($error->getFile(), 'OumvSandbox') ? 'sandbox' : 'application';
         }
 
         $verdict = $this->rollback();
@@ -62,7 +94,14 @@ class OumvSandbox
             throw $failure;
         }
 
-        return $response->header(self::ROLLBACK_HEADER, $verdict);
+        $response = $response->header(self::ROLLBACK_HEADER, $verdict);
+        if ($deferredErr !== null) {
+            $response = $response->header('X-TokenSafe-Constraint-Violation', $deferredErr);
+        }
+        if ($faultOrigin !== null) {
+            $response = $response->header('X-TokenSafe-Fault-Origin', $faultOrigin);
+        }
+        return $response;
     }
 
     /**

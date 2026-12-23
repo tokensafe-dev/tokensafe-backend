@@ -70,7 +70,11 @@ type VerifyCapability struct {
 	MultiMetric bool `json:"multiMetric"`
 	SurfaceDiff bool `json:"surfaceDiff,omitempty"`
 	// SandboxRollback is advertised only when a database sandbox is configured.
-	SandboxRollback bool `json:"sandboxRollback,omitempty"`
+	SandboxRollback    bool `json:"sandboxRollback,omitempty"`
+	SandboxEphemeral   bool `json:"sandboxEphemeral,omitempty"`
+	Assertions         bool `json:"assertions,omitempty"`
+	ContractValidation bool `json:"contractValidation,omitempty"`
+	FaultAttribution   bool `json:"faultAttribution,omitempty"`
 	// Build advertises the §14.3 `oumv/build` structured diagnostics (wire 1.6.0).
 	Build       bool `json:"build,omitempty"`
 	DBSandbox   bool `json:"-"`

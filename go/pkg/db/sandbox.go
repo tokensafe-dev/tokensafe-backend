@@ -207,8 +207,12 @@ type DryRunReport struct {
 	// ended the transaction itself) must read as unverified.
 	RollbackVerified bool                   `json:"rollbackVerified"`
 	RollbackErr      string                 `json:"rollbackError,omitempty"`
-	StateDiff        map[string]interface{} `json:"stateDiff"`
-	ErrorMessage     string                 `json:"errorMessage,omitempty"`
+	StateDiff           map[string]interface{} `json:"stateDiff"`
+	ErrorMessage        string                 `json:"errorMessage,omitempty"`
+	DeferredChecked     *bool                  `json:"deferredChecked,omitempty"`
+	ConstraintViolation *ConstraintViolation   `json:"constraintViolation,omitempty"`
+	ForeignKeysEnabled  *bool                  `json:"foreignKeysEnabled,omitempty"`
+	SavepointUsed       bool                   `json:"savepointUsed,omitempty"`
 }
 
 // ExecuteDryRun runs fn inside an isolated SQL transaction that is ALWAYS rolled back.
@@ -236,6 +240,11 @@ func (s *Sandbox) ExecuteDryRun(ctx context.Context, fn func(ctx context.Context
 	ctxWithTx := context.WithValue(ctx, TxContextKey, tx)
 
 	execErr := fn(ctxWithTx, tx)
+	// TS-INT-14: Verify DEFERRABLE INITIALLY DEFERRED constraints before ROLLBACK
+	defChecked, defViolation, defErr := CheckDeferredConstraints(ctxWithTx, tx)
+	if defErr != nil && execErr == nil {
+		execErr = defErr
+	}
 	duration := float64(time.Since(start).Microseconds()) / 1000.0
 	rollbackErr := tx.Rollback()
 	finished = true
@@ -249,6 +258,12 @@ func (s *Sandbox) ExecuteDryRun(ctx context.Context, fn func(ctx context.Context
 			"rollback":    rollbackErr == nil,
 			"persistence": "NONE",
 		},
+	}
+	report.DeferredChecked = &defChecked
+	if defViolation != nil {
+		report.ConstraintViolation = defViolation
+	} else if execErr != nil {
+		report.ConstraintViolation = NormalizeConstraintError(execErr)
 	}
 	if rollbackErr != nil {
 		report.RollbackErr = rollbackErr.Error()

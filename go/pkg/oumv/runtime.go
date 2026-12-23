@@ -56,7 +56,8 @@ type Runtime struct {
 	traceIdx     int
 	sessions     *SessionRegistry
 	transports   []string
-	dbSandbox    *db.Sandbox
+	dbSandbox        *db.Sandbox
+	ephemeralSandbox db.EphemeralRunner
 	events       []protocol.StreamEvent
 	eventSeq     uint64
 	subs         map[chan protocol.StreamEvent]struct{}
@@ -91,15 +92,25 @@ type routeSource struct {
 }
 
 // requestTrace is an observed request execution (runtime causality evidence).
+// OutboundTrace records an outgoing service call made while handling a request (TS-INT-05).
+type OutboundTrace struct {
+	Method      string `json:"method"`
+	URL         string `json:"url"`
+	StatusCode  int    `json:"statusCode,omitempty"`
+	Traceparent string `json:"traceparent,omitempty"`
+}
+
 type requestTrace struct {
-	Method     string    `json:"method"`
-	Path       string    `json:"path"`
-	Route      string    `json:"route"`
-	Handler    string    `json:"handler"`
-	StatusCode int       `json:"statusCode"`
-	DurationMs float64   `json:"durationMs"`
-	Error      string    `json:"error,omitempty"`
-	Timestamp  time.Time `json:"timestamp"`
+	Method        string          `json:"method"`
+	Path          string          `json:"path"`
+	Route         string          `json:"route"`
+	Handler       string          `json:"handler"`
+	StatusCode    int             `json:"statusCode"`
+	DurationMs    float64         `json:"durationMs"`
+	Error         string          `json:"error,omitempty"`
+	Traceparent   string          `json:"traceparent,omitempty"`
+	OutboundCalls []OutboundTrace `json:"outboundCalls,omitempty"`
+	Timestamp     time.Time       `json:"timestamp"`
 }
 
 // isSensitivePath checks if a path references secrets, keys, or VCS internals.
@@ -248,6 +259,29 @@ func (r *Runtime) SetDBSandbox(sandbox *db.Sandbox) {
 	r.mu.Lock()
 	r.dbSandbox = sandbox
 	r.mu.Unlock()
+}
+
+// SetEphemeralSandbox attaches a disposable DB/schema runner allowing real COMMITs (TS-INT-20).
+func (r *Runtime) SetEphemeralSandbox(runner db.EphemeralRunner) {
+	r.mu.Lock()
+	r.ephemeralSandbox = runner
+	r.mu.Unlock()
+}
+
+// RecordOutboundTrace attaches an outgoing service call to the most recent trace (TS-INT-05).
+func (r *Runtime) RecordOutboundTrace(method, url string, statusCode int, traceparent string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.traces) == 0 {
+		return
+	}
+	idx := r.traceIdx - 1
+	if idx < 0 {
+		idx = len(r.traces) - 1
+	}
+	r.traces[idx].OutboundCalls = append(r.traces[idx].OutboundCalls, OutboundTrace{
+		Method: strings.ToUpper(method), URL: url, StatusCode: statusCode, Traceparent: traceparent,
+	})
 }
 
 // RecordTrace records an observed request execution into the bounded L4 trace
@@ -545,6 +579,9 @@ func (r *Runtime) Handshake(ctx context.Context, params *protocol.OumvHandshakeP
 	caps := protocol.DefaultBackendCapabilities()
 	r.mu.RLock()
 	caps.Verify.SandboxRollback = r.dbSandbox != nil
+	caps.Verify.SandboxEphemeral = r.ephemeralSandbox != nil
+	caps.Verify.Assertions = true
+	caps.Verify.FaultAttribution = true
 	// §14.2: read-only data access is honest only with a wired, query-capable engine.
 	caps.ObserveQuery = &protocol.ObserveQueryCapability{ReadOnly: r.dbSandbox.SupportsReads()}
 	r.mu.RUnlock()
@@ -2078,6 +2115,41 @@ func (r *Runtime) Verify(ctx context.Context, params *protocol.VerifyParams) (*p
 	}
 	if params != nil && params.Sandbox != nil && strings.TrimSpace(params.Sandbox.Mode) != "" {
 		mode := strings.ToLower(strings.TrimSpace(params.Sandbox.Mode))
+		if mode == "ephemeral" {
+			r.mu.RLock()
+			eph := r.ephemeralSandbox
+			r.mu.RUnlock()
+			if eph == nil {
+				return nil, &protocol.OumvError{
+					Code:    protocol.ErrUnsupportedCapability,
+					Message: "UNSUPPORTED_CAPABILITY: sandbox=ephemeral requires verify.sandboxEphemeral, which this runtime does not advertise",
+					Data:    map[string]string{"reason": "capability_not_advertised"},
+				}
+			}
+			var result *protocol.VerifyResult
+			var verifyErr *protocol.OumvError
+			report, err := eph.ExecuteEphemeral(ctx, func(ephCtx context.Context) error {
+				result, verifyErr = r.verify(ephCtx, params, nil)
+				return nil
+			})
+			if err != nil {
+				return nil, &protocol.OumvError{
+					Code:    protocol.ErrInternalError,
+					Message: "EPHEMERAL_SANDBOX_ERROR: " + err.Error(),
+				}
+			}
+			if verifyErr != nil {
+				return nil, verifyErr
+			}
+			rolledBack := report != nil && report.RollbackVerified
+			result.RolledBack = &rolledBack
+			result.RollbackStatus = "not_applicable"
+			result.DBDiff = &protocol.VerifyDBDiff{Rollback: rolledBack, Driver: "ephemeral"}
+			if result.Scope != nil {
+				result.Scope.Checked = append(result.Scope.Checked, "ephemeral disposable database/schema (real commits isolated)")
+			}
+			return result, nil
+		}
 		if mode != "rollback" {
 			return nil, &protocol.OumvError{
 				Code:    protocol.ErrUnsupportedCapability,
@@ -2120,7 +2192,18 @@ func (r *Runtime) Verify(ctx context.Context, params *protocol.VerifyParams) (*p
 		result.RolledBack = &rolledBack
 		if rolledBack {
 			result.RollbackStatus = "verified"
-			result.DBDiff = &protocol.VerifyDBDiff{Rollback: true, Driver: "database/sql"}
+			dbd := &protocol.VerifyDBDiff{Rollback: true, Driver: "database/sql", DeferredChecked: report.DeferredChecked, ForeignKeysEnabled: report.ForeignKeysEnabled}
+			if report.ConstraintViolation != nil {
+				dbd.ConstraintViolation = &protocol.VerifyConstraintViolation{
+					Kind: report.ConstraintViolation.Kind, Table: report.ConstraintViolation.Table,
+					Column: report.ConstraintViolation.Column, Constraint: report.ConstraintViolation.Constraint,
+					SQLState: report.ConstraintViolation.SQLState,
+				}
+				result.Status = "failed"
+				result.Success = false
+				result.FaultOrigin = "application"
+			}
+			result.DBDiff = dbd
 			if result.Scope != nil {
 				kept := make([]string, 0, len(result.Scope.NotExecuted))
 				for _, item := range result.Scope.NotExecuted {
@@ -2206,14 +2289,31 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 		for _, step := range params.Steps {
 			m, p, rec, duration := dispatch(step.Target, step.Method, step.Payload, step.Headers)
 			total += duration
-			stepStatus := "failed"
+			tStatus := "failed"
 			if rec.Code < 400 {
-				stepStatus = "passed"
+				tStatus = "passed"
+			}
+			aStatus, stepMM := EvaluateExpect(step.Expect, rec.Code, rec.Body.Bytes())
+			stepStatus := tStatus
+			if aStatus == "failed" {
+				stepStatus = "failed"
 			}
 			results = append(results, protocol.VerifyStepResult{
 				Target: step.Target, StatusCode: rec.Code, Status: stepStatus, ResponseBody: rec.Body.String(),
+				TransportStatus: tStatus, AssertionStatus: aStatus, AssertionMismatches: stepMM,
 			})
 			r.RecordTrace(m, p, p, "", rec.Code, duration, "")
+			if tp := step.Headers["traceparent"]; tp != "" {
+				r.mu.Lock()
+				idx := r.traceIdx - 1
+				if idx < 0 {
+					idx = len(r.traces) - 1
+				}
+				if idx >= 0 && idx < len(r.traces) {
+					r.traces[idx].Traceparent = tp
+				}
+				r.mu.Unlock()
+			}
 		}
 		last := results[len(results)-1]
 		status := "passed"
@@ -2249,16 +2349,89 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 
 	// Feed the L4 trace ring so Understand(causality) has real evidence after verification
 	r.RecordTrace(method, path, path, "", rec.Code, duration, "")
+	if tp := params.Headers["traceparent"]; tp != "" {
+		r.mu.Lock()
+		idx := r.traceIdx - 1
+		if idx < 0 {
+			idx = len(r.traces) - 1
+		}
+		if idx >= 0 && idx < len(r.traces) {
+			r.traces[idx].Traceparent = tp
+		}
+		r.mu.Unlock()
+	}
 
-	status := "failed"
+	transportStatus := "failed"
 	if rec.Code < 400 {
-		status = "passed"
+		transportStatus = "passed"
+	}
+	assertionStatus, mismatches := EvaluateExpect(params.Expect, rec.Code, rec.Body.Bytes())
+	if tx != nil && params.Expect != nil && len(params.Expect.SQLInvariants) > 0 {
+		for _, inv := range params.Expect.SQLInvariants {
+			q := strings.TrimSpace(inv.SQL)
+			if !strings.HasPrefix(strings.ToUpper(q), "SELECT ") {
+				mismatches = append(mismatches, protocol.VerifyAssertionMismatch{
+					Path: "sqlInvariant", Op: "read_only", Message: "SQL invariant must be a SELECT query",
+				})
+				assertionStatus = "failed"
+				continue
+			}
+			rows, qerr := tx.QueryContext(ctx, q)
+			if qerr != nil {
+				mismatches = append(mismatches, protocol.VerifyAssertionMismatch{
+					Path: "sqlInvariant", Op: "query", Message: qerr.Error(),
+				})
+				assertionStatus = "failed"
+				continue
+			}
+			rowCount := 0
+			var scalar interface{}
+			cols, _ := rows.Columns()
+			for rows.Next() {
+				if rowCount == 0 && len(cols) > 0 {
+					vals := make([]interface{}, len(cols))
+					ptrs := make([]interface{}, len(cols))
+					for i := range vals {
+						ptrs[i] = &vals[i]
+					}
+					if rows.Scan(ptrs...) == nil {
+						scalar = vals[0]
+					}
+				}
+				rowCount++
+			}
+			_ = rows.Close()
+			if inv.ExpectRowCount != nil && rowCount != *inv.ExpectRowCount {
+				mismatches = append(mismatches, protocol.VerifyAssertionMismatch{
+					Path: "sqlInvariant.rowCount", Op: "eq", Expected: *inv.ExpectRowCount, Received: rowCount,
+					Message: fmt.Sprintf("SQL invariant expected %d rows, got %d", *inv.ExpectRowCount, rowCount),
+				})
+				assertionStatus = "failed"
+			}
+			if inv.ExpectScalar != nil && !valuesEqual(scalar, inv.ExpectScalar) {
+				mismatches = append(mismatches, protocol.VerifyAssertionMismatch{
+					Path: "sqlInvariant.scalar", Op: "eq", Expected: inv.ExpectScalar, Received: scalar,
+					Message: fmt.Sprintf("SQL invariant expected scalar %v, got %v", inv.ExpectScalar, scalar),
+				})
+				assertionStatus = "failed"
+			}
+		}
+		if assertionStatus == "not_checked" {
+			assertionStatus = "passed"
+		}
+	}
+	status := transportStatus
+	if assertionStatus == "failed" {
+		status = "failed"
 	}
 	return &protocol.VerifyResult{
-		Success:    rec.Code < 400,
-		Status:     status,
-		Target:     params.Target,
-		StatusCode: rec.Code,
+		Success:             status == "passed",
+		Status:              status,
+		TransportStatus:     transportStatus,
+		AssertionStatus:     assertionStatus,
+		AssertionMismatches: mismatches,
+		Target:              params.Target,
+		StatusCode:          rec.Code,
 		Diff: map[string]interface{}{
 			"responseBody": rec.Body.String(),
 			"status":       rec.Code,

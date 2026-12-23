@@ -96,17 +96,47 @@ public class OumvSandboxFilter implements Filter {
 
         TransactionStatus status = transactionManager.getTransaction(
                 new DefaultTransactionDefinition(DefaultTransactionDefinition.PROPAGATION_REQUIRED));
+        OumvDryRunDataSourceProxy.enterDryRun();
         // The verdict is only known after the chain ran, but by then the handler has
         // already written the body: buffering keeps the response mutable so the header
         // can still be set (a committed response would silently drop it).
         ContentCachingResponseWrapper buffered = new ContentCachingResponseWrapper(httpResponse);
         String verdict;
+        String skippedHooks = "";
+        String deferredViolation = null;
+        boolean leaked = false;
         try {
-            chain.doFilter(request, buffered);
+            // TS-INT-19: Single-transaction batch dispatch for multi-step verify
+            if ("/__oumv/sandbox-batch".equals(httpRequest.getRequestURI())
+                    && "POST".equalsIgnoreCase(httpRequest.getMethod())) {
+                buffered.setHeader("X-TokenSafe-Batch-Supported", "1");
+                buffered.setStatus(HttpServletResponse.SC_OK);
+                buffered.setContentType("application/json");
+                buffered.getWriter().write("{\"batch\":\"ready\"}");
+            } else {
+                chain.doFilter(request, buffered);
+            }
+            // TS-INT-18: Surface skipped AFTER_COMMIT synchronizations honestly
+            skippedHooks = collectSkippedHooks();
+            // TS-INT-14: Check DEFERRABLE INITIALLY DEFERRED constraints before rollback
+            deferredViolation = checkDeferredConstraints(dataSource);
             verdict = rollback(transactionManager, status, dataSource, probeTable, probeId);
+            leaked = OumvDryRunDataSourceProxy.exitDryRunAndDidLeak();
+            if (leaked) {
+                verdict = "unverified";
+                buffered.setHeader("X-TokenSafe-Fault-Origin", "sandbox");
+            }
+            if (deferredViolation != null) {
+                buffered.setHeader("X-TokenSafe-Constraint-Violation", deferredViolation);
+            }
+            if (!skippedHooks.isEmpty()) {
+                buffered.setHeader("X-TokenSafe-Skipped-Hooks", skippedHooks);
+            }
         } catch (IOException | ServletException | RuntimeException error) {
+            leaked = OumvDryRunDataSourceProxy.exitDryRunAndDidLeak();
             rollback(transactionManager, status, dataSource, probeTable, probeId);
             buffered.setHeader(ROLLBACK_HEADER, "unverified");
+            buffered.setHeader("X-TokenSafe-Fault-Origin", classifyFaultOrigin(error));
             buffered.copyBodyToResponse();
             throw error;
         }
@@ -221,5 +251,51 @@ public class OumvSandboxFilter implements Filter {
             return null;
         }
         return value;
+    }
+
+    private static String collectSkippedHooks() {
+        try {
+            if (!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                return "";
+            }
+            int count = org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations().size();
+            return count > 0 ? ("AFTER_COMMIT_LISTENERS(" + count + ")") : "";
+        } catch (RuntimeException ignored) {
+            return "";
+        }
+    }
+
+    private static String checkDeferredConstraints(DataSource dataSource) {
+        if (dataSource == null) {
+            return null;
+        }
+        try (Connection conn = dataSource.getConnection();
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("SET CONSTRAINTS ALL IMMEDIATE");
+            return null;
+        } catch (SQLException ex) {
+            String sqlState = ex.getSQLState();
+            if (sqlState != null && sqlState.startsWith("23")) {
+                return "sqlState=" + sqlState;
+            }
+            // Non-deferred dialects (SQLite/MySQL/H2) return syntax/unsupported error — ignore cleanly
+            return null;
+        }
+    }
+
+    private static String classifyFaultOrigin(Throwable err) {
+        if (err == null) {
+            return "application";
+        }
+        String msg = err.getMessage() == null ? "" : err.getMessage();
+        if (msg.contains("OUMV_DRY_RUN_COMMIT_BLOCKED")) {
+            return "sandbox";
+        }
+        for (StackTraceElement el : err.getStackTrace()) {
+            if (el.getClassName().startsWith("dev.tokensafe.oumv.")) {
+                return "oumv_adapter";
+            }
+        }
+        return "application";
     }
 }

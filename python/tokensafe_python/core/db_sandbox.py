@@ -98,3 +98,32 @@ class DBSandbox:
         log = list(self._query_log)
         self._query_log = []
         return log
+
+
+    def get_table_diffs(self) -> List[Dict[str, Any]]:
+        """Returns PII-free DML table counters from recorded queries (TS-INT-13)."""
+        from tokensafe_python.core.db_constraints import summarize_table_diffs
+        return summarize_table_diffs([str(q.get("sql") or "") for q in self._query_log])
+
+    def check_deferred_constraints(self, conn: Any) -> Dict[str, Any]:
+        """Attempts SET CONSTRAINTS ALL IMMEDIATE before ROLLBACK (TS-INT-14)."""
+        from tokensafe_python.core.db_constraints import normalize_constraint_error
+        try:
+            cur = conn.cursor() if hasattr(conn, "cursor") else conn
+            cur.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            return {"deferredChecked": True, "violation": None}
+        except Exception as exc:
+            cv = normalize_constraint_error(exc)
+            if cv:
+                return {"deferredChecked": True, "violation": cv}
+            return {"deferredChecked": False, "violation": None}
+
+    def check_sqlite_foreign_keys(self, conn: Any) -> Optional[bool]:
+        """Checks SQLite PRAGMA foreign_keys status (TS-INT-15)."""
+        try:
+            cur = conn.cursor() if hasattr(conn, "cursor") else conn
+            cur.execute("PRAGMA foreign_keys")
+            row = cur.fetchone()
+            return bool(row and row[0])
+        except Exception:
+            return None

@@ -520,6 +520,9 @@ class OUMVRuntime:
                 # §4.5: only claim rollback when the adopter supplied the hook that
                 # actually owns the transaction (Node's `sandbox.db.run` analogue).
                 "sandboxRollback": self._sandbox_executor is not None or self.db_sandbox.has_run_hook(),
+                    "sandboxEphemeral": getattr(self, "_ephemeral_executor", None) is not None,
+                    "assertions": True,
+                    "faultAttribution": True,
                 # Wire 1.6.0: oumv/build runs the configured (or requested) command.
                 "build": True,
             },
@@ -2656,10 +2659,30 @@ class OUMVRuntime:
             )
         return results, total
 
+    def set_ephemeral_executor(self, executor):
+        """Registers an ephemeral DB/schema sandbox runner allowing real COMMITs (TS-INT-20)."""
+        self._ephemeral_executor = executor
+
     async def handle_oumv_verify(self, **kwargs) -> Dict[str, Any]:
         """Verifies state/DOM assertions or simulated mutation diffs."""
         sandbox = kwargs.get("sandbox") or {}
         if isinstance(sandbox, dict) and sandbox.get("mode"):
+            if sandbox.get("mode") == "ephemeral":
+                eph = getattr(self, "_ephemeral_executor", None)
+                if eph is None:
+                    raise OumvError(
+                        UNSUPPORTED_CAPABILITY,
+                        "UNSUPPORTED_CAPABILITY: sandbox=ephemeral requires verify.sandboxEphemeral, "
+                        "which this runtime does not advertise",
+                        {"reason": "capability_not_advertised"},
+                    )
+                inner_kwargs = {k: v for k, v in kwargs.items() if k != "sandbox"}
+                res = await eph(lambda: self.handle_oumv_verify(**inner_kwargs))
+                if isinstance(res, dict):
+                    res["rolledBack"] = False
+                    res["rollbackStatus"] = "not_applicable"
+                    res["dbDiff"] = {"rollback": False, "driver": "ephemeral"}
+                return res
             if sandbox.get("mode") != "rollback":
                 raise OumvError(
                     UNSUPPORTED_CAPABILITY,
@@ -2692,14 +2715,20 @@ class OUMVRuntime:
                 )
                 elapsed = float(sim.execution_time_ms or 0.0)
                 total += elapsed
-                results.append(
-                    {
-                        "target": target,
-                        "statusCode": int(sim.status_code or 0),
-                        "status": "passed" if sim.success else "failed",
-                        "responseBody": sim.response,
-                    }
-                )
+                from tokensafe_python.core.verify_expect import evaluate_expect as _eval_exp
+                _t_st = "passed" if sim.success else "failed"
+                _a_st, _a_mm = _eval_exp(step.get("expect"), status_code=int(sim.status_code or 0), body=sim.response)
+                _step_item = {
+                    "target": target,
+                    "statusCode": int(sim.status_code or 0),
+                    "status": "failed" if (_t_st == "failed" or _a_st == "failed") else "passed",
+                    "transportStatus": _t_st,
+                    "assertionStatus": _a_st,
+                    "responseBody": sim.response,
+                }
+                if _a_mm:
+                    _step_item["assertionMismatches"] = _a_mm
+                results.append(_step_item)
             last = results[-1]
             return {
                 "status": "passed" if all(step["status"] == "passed" for step in results) else "failed",

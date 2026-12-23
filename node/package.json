@@ -1,6 +1,6 @@
 {
   "name": "tokensafe-backend-node",
-  "version": "0.17.11",
+  "version": "0.18.0",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.cjs",
