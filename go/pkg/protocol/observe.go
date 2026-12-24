@@ -104,14 +104,15 @@ type L3SourceData struct {
 
 // TraceEntry is one recorded request execution (L4 observation evidence).
 type TraceEntry struct {
-	Method     string  `json:"method"`
-	Path       string  `json:"path"`
-	Route      string  `json:"route"`
-	Handler    string  `json:"handler"`
-	StatusCode int     `json:"statusCode"`
-	DurationMs float64 `json:"durationMs"`
-	Error      string  `json:"error,omitempty"`
-	Timestamp  string  `json:"timestamp"`
+	Method      string  `json:"method"`
+	Path        string  `json:"path"`
+	Route       string  `json:"route"`
+	Handler     string  `json:"handler"`
+	StatusCode  int     `json:"statusCode"`
+	DurationMs  float64 `json:"durationMs"`
+	Error       string  `json:"error,omitempty"`
+	Traceparent string  `json:"traceparent,omitempty"`
+	Timestamp   string  `json:"timestamp"`
 }
 
 // L4TracesData represents recorded request traces for a target (or all targets).

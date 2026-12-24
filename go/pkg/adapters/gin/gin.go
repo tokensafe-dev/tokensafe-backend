@@ -65,7 +65,7 @@ func Mount(r *gin.Engine, rt *oumv.Runtime, opts ...Options) {
 		if len(c.Errors) > 0 {
 			errMsg = c.Errors.String()
 		}
-		rt.RecordTrace(
+		rt.RecordTraceWithTraceparent(
 			c.Request.Method,
 			c.Request.URL.Path,
 			route,
@@ -73,6 +73,7 @@ func Mount(r *gin.Engine, rt *oumv.Runtime, opts ...Options) {
 			c.Writer.Status(),
 			float64(time.Since(start).Microseconds())/1000.0,
 			errMsg,
+			c.Request.Header.Get("traceparent"),
 		)
 	})
 

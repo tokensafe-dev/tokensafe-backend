@@ -268,6 +268,19 @@ func (r *Runtime) SetEphemeralSandbox(runner db.EphemeralRunner) {
 	r.mu.Unlock()
 }
 
+// sanitizeTraceURL strips query strings and fragments so credentials (?token=,
+// ?api_key=, signed URLs) never enter L4 traces or stream notifications.
+func sanitizeTraceURL(raw string) string {
+	s := raw
+	if i := strings.IndexByte(s, '?'); i >= 0 {
+		s = s[:i]
+	}
+	if i := strings.IndexByte(s, '#'); i >= 0 {
+		s = s[:i]
+	}
+	return s
+}
+
 // RecordOutboundTrace attaches an outgoing service call to the most recent trace (TS-INT-05).
 func (r *Runtime) RecordOutboundTrace(method, url string, statusCode int, traceparent string) {
 	r.mu.Lock()
@@ -280,7 +293,7 @@ func (r *Runtime) RecordOutboundTrace(method, url string, statusCode int, tracep
 		idx = len(r.traces) - 1
 	}
 	r.traces[idx].OutboundCalls = append(r.traces[idx].OutboundCalls, OutboundTrace{
-		Method: strings.ToUpper(method), URL: url, StatusCode: statusCode, Traceparent: traceparent,
+		Method: strings.ToUpper(method), URL: sanitizeTraceURL(url), StatusCode: statusCode, Traceparent: strings.TrimSpace(traceparent),
 	})
 }
 
@@ -288,18 +301,26 @@ func (r *Runtime) RecordOutboundTrace(method, url string, statusCode int, tracep
 // ring buffer. Feeds Understand (causality) with real runtime evidence and
 // increments the 1-minute error counter on 5xx. Safe for concurrent use.
 func (r *Runtime) RecordTrace(method, path, route, handler string, statusCode int, durationMs float64, reqErr string) {
+	r.RecordTraceWithTraceparent(method, path, route, handler, statusCode, durationMs, reqErr, "")
+}
+
+// RecordTraceWithTraceparent records an observed request execution together with
+// its W3C traceparent inside a single critical section, avoiding concurrent
+// slot races across requests.
+func (r *Runtime) RecordTraceWithTraceparent(method, path, route, handler string, statusCode int, durationMs float64, reqErr, traceparent string) {
 	if r == nil {
 		return
 	}
 	trace := requestTrace{
-		Method:     method,
-		Path:       path,
-		Route:      route,
-		Handler:    handler,
-		StatusCode: statusCode,
-		DurationMs: durationMs,
-		Error:      reqErr,
-		Timestamp:  time.Now(),
+		Method:      method,
+		Path:        sanitizeTraceURL(path),
+		Route:       sanitizeTraceURL(route),
+		Handler:     handler,
+		StatusCode:  statusCode,
+		DurationMs:  durationMs,
+		Error:       reqErr,
+		Traceparent: strings.TrimSpace(traceparent),
+		Timestamp:   time.Now(),
 	}
 
 	r.mu.Lock()
@@ -984,14 +1005,15 @@ func (r *Runtime) RecentTracesSince(since time.Time) []protocol.TraceEntry {
 			continue
 		}
 		out = append(out, protocol.TraceEntry{
-			Method:     tr.Method,
-			Path:       tr.Path,
-			Route:      tr.Route,
-			Handler:    tr.Handler,
-			StatusCode: tr.StatusCode,
-			DurationMs: tr.DurationMs,
-			Error:      tr.Error,
-			Timestamp:  tr.Timestamp.UTC().Format(time.RFC3339Nano),
+			Method:      tr.Method,
+			Path:        tr.Path,
+			Route:       tr.Route,
+			Handler:     tr.Handler,
+			StatusCode:  tr.StatusCode,
+			DurationMs:  tr.DurationMs,
+			Error:       tr.Error,
+			Traceparent: tr.Traceparent,
+			Timestamp:   tr.Timestamp.UTC().Format(time.RFC3339Nano),
 		})
 	}
 	return out
@@ -1020,14 +1042,15 @@ func (r *Runtime) tracesForTarget(target string) ([]protocol.TraceEntry, string)
 	out := make([]protocol.TraceEntry, 0, len(source))
 	for _, tr := range source {
 		out = append(out, protocol.TraceEntry{
-			Method:     tr.Method,
-			Path:       tr.Path,
-			Route:      tr.Route,
-			Handler:    tr.Handler,
-			StatusCode: tr.StatusCode,
-			DurationMs: tr.DurationMs,
-			Error:      tr.Error,
-			Timestamp:  tr.Timestamp.UTC().Format(time.RFC3339Nano),
+			Method:      tr.Method,
+			Path:        tr.Path,
+			Route:       tr.Route,
+			Handler:     tr.Handler,
+			StatusCode:  tr.StatusCode,
+			DurationMs:  tr.DurationMs,
+			Error:       tr.Error,
+			Traceparent: tr.Traceparent,
+			Timestamp:   tr.Timestamp.UTC().Format(time.RFC3339Nano),
 		})
 	}
 	return out, note
@@ -2315,18 +2338,7 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 				Target: step.Target, StatusCode: rec.Code, Status: stepStatus, ResponseBody: rec.Body.String(),
 				TransportStatus: tStatus, AssertionStatus: aStatus, AssertionMismatches: stepMM,
 			})
-			r.RecordTrace(m, p, p, "", rec.Code, duration, "")
-			if tp := step.Headers["traceparent"]; tp != "" {
-				r.mu.Lock()
-				idx := r.traceIdx - 1
-				if idx < 0 {
-					idx = len(r.traces) - 1
-				}
-				if idx >= 0 && idx < len(r.traces) {
-					r.traces[idx].Traceparent = tp
-				}
-				r.mu.Unlock()
-			}
+			r.RecordTraceWithTraceparent(m, p, p, "", rec.Code, duration, "", step.Headers["traceparent"])
 		}
 		last := results[len(results)-1]
 		status := "passed"
@@ -2361,18 +2373,7 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 	method, path, rec, duration := dispatch(params.Target, params.Method, params.Payload, params.Headers)
 
 	// Feed the L4 trace ring so Understand(causality) has real evidence after verification
-	r.RecordTrace(method, path, path, "", rec.Code, duration, "")
-	if tp := params.Headers["traceparent"]; tp != "" {
-		r.mu.Lock()
-		idx := r.traceIdx - 1
-		if idx < 0 {
-			idx = len(r.traces) - 1
-		}
-		if idx >= 0 && idx < len(r.traces) {
-			r.traces[idx].Traceparent = tp
-		}
-		r.mu.Unlock()
-	}
+	r.RecordTraceWithTraceparent(method, path, path, "", rec.Code, duration, "", params.Headers["traceparent"])
 
 	transportStatus := "failed"
 	if rec.Code < 400 {

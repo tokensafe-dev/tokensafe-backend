@@ -112,7 +112,7 @@ func Mount(r chi.Router, rt *oumv.Runtime, opts ...Options) error {
 				if pattern == "" {
 					pattern = req.URL.Path
 				}
-				rt.RecordTrace(
+				rt.RecordTraceWithTraceparent(
 					req.Method,
 					req.URL.Path,
 					pattern,
@@ -120,6 +120,7 @@ func Mount(r chi.Router, rt *oumv.Runtime, opts ...Options) error {
 					status.status,
 					float64(time.Since(start).Microseconds())/1000.0,
 					"",
+					req.Header.Get("traceparent"),
 				)
 			})
 		})

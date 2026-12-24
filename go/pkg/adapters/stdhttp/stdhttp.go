@@ -128,7 +128,7 @@ func (m *ServeMux) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	start := time.Now()
 	recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 	m.ServeMux.ServeHTTP(recorder, req)
-	m.runtime.RecordTrace(
+	m.runtime.RecordTraceWithTraceparent(
 		req.Method,
 		req.URL.Path,
 		req.URL.Path,
@@ -136,6 +136,7 @@ func (m *ServeMux) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		recorder.status,
 		float64(time.Since(start).Microseconds())/1000.0,
 		"",
+		req.Header.Get("traceparent"),
 	)
 }
 
