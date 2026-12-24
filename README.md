@@ -117,9 +117,13 @@ Adapter-specific: the schema source differs (Pydantic in FastAPI, Roslyn-reflect
 ### Verify
 
 - **In-process dispatch** where the framework allows it: Go re-enters the router, ASP.NET Core runs the endpoint's real `RequestDelegate` on a synthetic `HttpContext`, FastAPI/Starlette dispatch through ASGI, Express/Fastify re-enter the app, Django/Flask through WSGI.
-- **Transactional dry-run** where a database sandbox is wired: Go (`pkg/db` over `database/sql`), Python (SQLAlchemy engine), ASP.NET Core (every `DbContext` discovered through `AddTokensafe()`), Node (detected db/prisma sandbox). The report says `rollbackStatus: "verified"` only when the rollback was actually observed on the connection; otherwise `unverified` / `not_applicable`.
+- **Transactional dry-run & ephemeral DB sandboxes**:
+  - `sandbox: { mode: "rollback" }` runs in one rolled-back transaction across Go (`pkg/db`), Python (SQLAlchemy), ASP.NET Core (`EfCoreSandbox`), Node (enhanced Prisma with `P2002`/`P2003` mapping, Drizzle, TypeORM `QueryRunner`), Spring (`OumvSandboxFilter` + `OumvDataSourceBeanPostProcessor` / `OumvDryRunDataSourceProxy`), and PHP/Laravel (`OumvSandbox`). Reports `DEFERRABLE` checks, `PRAGMA foreign_keys`, redacted `tableDiffs`, and PII-free `constraintViolation`. `rollbackStatus: "verified"` is set only when rollback was actually observed.
+  - `sandbox: { mode: "ephemeral" }` runs multi-transaction flows that need real commits inside an isolated disposable database or schema clone (SQLite file clone, H2 in-memory, PostgreSQL temp schema via `OumvEphemeralDb` / Go & Python ephemeral helpers; Spring sidecar `--sandbox-ephemeral`).
+- **Assertions & fault attribution**: supports declarative `expect` (`statusCode`, `fields`, `predicates`, `state`, `sqlInvariants`) separating `transportStatus` from `assertionStatus`, and classifies failures via `faultOrigin` (`application` | `oumv_adapter` | `sandbox`). ASP.NET Core ships full parity via `VerifyExpect.cs`, `DbConstraints.cs`, and `OumvOutboundSideEffectHandler.cs`.
+- **Outbound side-effect guards**: pass `sideEffects: { mode: "fail_closed" | "record_stub" | "allow", allowHosts }` plus `sandboxSession` / `traceparent` to block or stub external HTTP and broker publishes while forwarding `X-OUMV-Sandbox-Session` and W3C `traceparent` to loopback/allowlisted services (Go `NewSandboxRoundTripper` / `GuardBrokerPublish`, Python `intercept_outbound_side_effects`, Node `runWithSideEffectGuard`, Java `OumvOutboundGuard`, .NET `OumvOutboundSideEffectHandler`).
 - **Structured result**: status, duration, response body and per-phase timings. Sidecars verify by dispatching to the running application over HTTP (`--app-url`) or by running the configured command.
-- **Honest limits**: a sandbox rollback covers the transaction it opened. Anything a handler does outside that transaction — queued jobs, emitted events, third-party HTTP calls, files written to disk — is **not** rolled back and is not claimed to be.
+- **Honest limits**: a sandbox rollback covers only the transaction it opened. Unguarded side effects outside that transaction (queued jobs, emitted events, third-party HTTP calls, files written to disk) are **not** rolled back and are not claimed to be unless intercepted via outbound side-effect guards or isolated in `ephemeral` mode.
 
 ---
 
@@ -347,7 +351,7 @@ Each runtime has a committed read-only certificate (`certification/*-readonly.js
 
 ### Rollback scope — what a dry-run does and does not undo
 
-A transactional sandbox opens a transaction, runs the handler with the dry-run marker, and rolls that transaction back. `rollbackStatus: "verified"` is reported only when the rollback was observed. That guarantee is scoped to the transaction: side effects a handler performs outside it — message queues, outbound HTTP calls, caches, files, emails — are **not** rolled back, and the protocol does not claim they are.
+A transactional sandbox opens a transaction, runs the handler with the dry-run marker, and rolls that transaction back. `rollbackStatus: "verified"` is reported only when the rollback was observed. That guarantee is scoped to the transaction: side effects a handler performs outside it — message queues, outbound HTTP calls, caches, files, emails — are **not** rolled back, and the protocol does not claim they are. For multi-transaction flows that must commit, opt into `sandbox: { mode: "ephemeral" }` against a disposable database or schema clone. To stop or capture external HTTP and broker calls during dry-run checks, enable the outbound side-effect guard (`sideEffects.mode = "fail_closed"` or `"record_stub"`).
 
 ---
 
