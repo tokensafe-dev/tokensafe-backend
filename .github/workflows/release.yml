@@ -105,11 +105,12 @@ jobs:
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        # No pnpm cache here: when tokensafe-backend-node's version is already
+        # published, pnpm install is skipped and post-step cache save fails on
+        # the missing pnpm store directory.
         with:
           node-version: 22.x
           registry-url: 'https://registry.npmjs.org'
-          cache: 'pnpm'
-          cache-dependency-path: node/pnpm-lock.yaml
 
       # Idempotent: a backend tag that does not touch the Node adapter must not fail
       # on an npm version that already exists.
