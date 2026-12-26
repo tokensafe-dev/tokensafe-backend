@@ -78,7 +78,15 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/oumv-php-certify.XXXXXX")"
 TOKENSAFE_HOME="$(mktemp -d "${TMPDIR:-/tmp}/oumv-php-home.XXXXXX")"
 export TOKENSAFE_HOME
 APP_PID=""
+HTTP_PIDS=()
 cleanup() {
+  for pid in "${HTTP_PIDS[@]:-}"; do
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
+  HTTP_PIDS=()
   if [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null; then
     kill "$APP_PID" 2>/dev/null || true
     wait "$APP_PID" 2>/dev/null || true
@@ -245,42 +253,104 @@ const out = {
 };
 fs.writeFileSync(dest, JSON.stringify(out, null, 2) + "\n");
 ' -- "$FIXTURES" "$TMP/wire-fixtures.json"
-# 4 workers (not 2): Node fetch()/undici keep-alive plus Linux accept() scheduling
-# can queue oumv/cancel behind an in-flight oumv/build when only 2 workers exist.
-( cd "$TMP/app-http" && SESSION_DRIVER=array CACHE_STORE=array QUEUE_CONNECTION=sync \
-    PHP_CLI_SERVER_WORKERS=4 exec "$PHP" -S "127.0.0.1:$HTTP_PORT" "$ADAPTER" --root "$TMP/app-http" --register \
-      --app-url "$APP_URL" --db "sqlite:$TMP/oumv-cert-http.db" ) >"$TMP/http.log" 2>&1 &
-HTTP_PID=$!
-# The cancel case needs a concurrent server: `php -S` only forks workers when the
-# build has pcntl, and the fork is silent when it does not — the run then reports a
-# mysterious 14/15. Measure the real fan-out from the process tree instead of
-# echoing the variable we set: the number below is what the cancel case depends on.
+# 4 isolated single-process `php -S` workers behind a least-busy raw TCP dispatcher:
+# Linux `php -S` with PHP_CLI_SERVER_WORKERS>1 shares one listening FD across workers
+# calling select(), so one hot worker can accept both `oumv/build` and `oumv/cancel`
+# sockets and starve the cancel until the 2s build finishes. Separate processes behind
+# a raw TCP pipe preserve every wire byte/header while guaranteeing free-worker routing.
 PCNTL_FORK="$( "$PHP" -r 'echo function_exists("pcntl_fork") ? "yes" : "no";' )"
+WORKER_PORTS=()
+for i in 1 2 3 4; do
+  WP="$("$NODE" -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
+  WORKER_PORTS+=("$WP")
+  ( cd "$TMP/app-http" && SESSION_DRIVER=array CACHE_STORE=array QUEUE_CONNECTION=sync \
+      PHP_CLI_SERVER_WORKERS=1 exec "$PHP" -S "127.0.0.1:$WP" "$ADAPTER" --root "$TMP/app-http" --register \
+        --app-url "$APP_URL" --db "sqlite:$TMP/oumv-cert-http.db" ) >"$TMP/http-w$i.log" 2>&1 &
+  HTTP_PIDS+=("$!")
+done
+for idx in "${!WORKER_PORTS[@]}"; do
+  WP="${WORKER_PORTS[$idx]}"
+  WPID="${HTTP_PIDS[$idx]}"
+  W_READY=0
+  for _ in $(seq 1 120); do
+    if ! kill -0 "$WPID" 2>/dev/null; then
+      echo "✗ PHP HTTP worker $((idx + 1)) exited early; log:" >&2
+      tail -40 "$TMP/http-w$((idx + 1)).log" >&2
+      exit 1
+    fi
+    if "$PHP" -r 'exit(@file_get_contents("http://127.0.0.1:" . $argv[1] . "/__oumv/health") === false ? 1 : 0);' "$WP" 2>/dev/null; then
+      W_READY=1
+      break
+    fi
+    sleep 0.25
+  done
+  [ "$W_READY" -eq 1 ] || { echo "✗ PHP HTTP worker $((idx + 1)) did not answer /__oumv/health; log:" >&2; tail -40 "$TMP/http-w$((idx + 1)).log" >&2; exit 1; }
+done
+WORKER_PORTS_CSV="$(IFS=,; echo "${WORKER_PORTS[*]}")"
+"$NODE" -e '
+const net = require("node:net");
+const listenPort = Number(process.argv[1]);
+const workers = process.argv[2].split(",").map((p) => ({ port: Number(p), busy: 0 }));
+let cursor = 0;
+function pickWorker() {
+  let best = cursor;
+  let bestBusy = workers[best].busy;
+  for (let i = 1; i < workers.length; i++) {
+    const idx = (cursor + i) % workers.length;
+    if (workers[idx].busy < bestBusy) {
+      best = idx;
+      bestBusy = workers[idx].busy;
+    }
+  }
+  cursor = (best + 1) % workers.length;
+  return workers[best];
+}
+const server = net.createServer((client) => {
+  const w = pickWorker();
+  w.busy += 1;
+  let released = false;
+  const release = () => {
+    if (!released) {
+      released = true;
+      w.busy -= 1;
+    }
+  };
+  const upstream = net.connect(w.port, "127.0.0.1");
+  upstream.on("error", () => {
+    client.destroy();
+    release();
+  });
+  client.on("error", () => {
+    upstream.destroy();
+  });
+  upstream.once("close", release);
+  client.once("close", () => {
+    if (!upstream.destroyed) upstream.destroy();
+    release();
+  });
+  client.pipe(upstream);
+  upstream.pipe(client);
+});
+server.listen(listenPort, "127.0.0.1");
+process.on("SIGTERM", () => server.close(() => process.exit(0)));
+' "$HTTP_PORT" "$WORKER_PORTS_CSV" >"$TMP/http-dispatch.log" 2>&1 &
+DISPATCH_PID=$!
+HTTP_PIDS+=("$DISPATCH_PID")
 HTTP_READY=0
-for _ in $(seq 1 120); do
-  if ! kill -0 "$HTTP_PID" 2>/dev/null; then
-    echo "✗ the PHP HTTP sidecar exited early; log:" >&2
-    tail -40 "$TMP/http.log" >&2
+for _ in $(seq 1 80); do
+  if ! kill -0 "$DISPATCH_PID" 2>/dev/null; then
+    echo "✗ the PHP HTTP TCP dispatcher exited early; log:" >&2
+    tail -40 "$TMP/http-dispatch.log" >&2
     exit 1
   fi
   if "$PHP" -r 'exit(@file_get_contents("http://127.0.0.1:" . $argv[1] . "/__oumv/health") === false ? 1 : 0);' "$HTTP_PORT" 2>/dev/null; then
     HTTP_READY=1
     break
   fi
-  sleep 0.25
+  sleep 0.1
 done
-[ "$HTTP_READY" -eq 1 ] || { echo "✗ the PHP HTTP sidecar did not answer /__oumv/health; log:" >&2; tail -40 "$TMP/http.log" >&2; exit 1; }
-# Workers are forked on the first accepted connection, which the readiness probe
-# just made; give the fork a moment, then count the server's children.
-sleep 0.5
-HTTP_WORKERS="$(pgrep -P "$HTTP_PID" 2>/dev/null | wc -l | tr -d ' ')"
-echo "▸ php worker support: pcntl_fork=$PCNTL_FORK · PHP_CLI_SERVER_WORKERS=4 · forked workers=$HTTP_WORKERS"
-if [ "$HTTP_WORKERS" -lt 2 ]; then
-  echo "✗ a single-process 'php -S' cannot answer oumv/cancel while a build is in flight;" >&2
-  echo "  the cancel case needs PHP_CLI_SERVER_WORKERS>=2 and a pcntl-enabled CLI binary." >&2
-  echo "  install the pcntl extension for the CLI SAPI on this image (setup-php: extensions: pcntl)." >&2
-  exit 1
-fi
+[ "$HTTP_READY" -eq 1 ] || { echo "✗ the PHP HTTP TCP dispatcher did not answer /__oumv/health; log:" >&2; tail -40 "$TMP/http-dispatch.log" >&2; exit 1; }
+echo "▸ php HTTP worker pool: 4 independent php -S workers behind raw TCP dispatcher (pcntl_fork=$PCNTL_FORK)"
 # The certifier reports only `cancelled=false` when this case fails, and that is
 # ambiguous: the cancel found the build already finished, or it never saw it at
 # all. The adapter distinguishes the two (`finished` vs `not_running`) and no one
@@ -312,8 +382,13 @@ set +e
   --report "$TRANSPORT_DIR/php-laravel-http-wire.json" --min-level 1
 http_exit=$?
 set -e
-kill "$HTTP_PID" 2>/dev/null || true
-wait "$HTTP_PID" 2>/dev/null || true
+for pid in "${HTTP_PIDS[@]:-}"; do
+  kill "$pid" 2>/dev/null || true
+done
+for pid in "${HTTP_PIDS[@]:-}"; do
+  wait "$pid" 2>/dev/null || true
+done
+HTTP_PIDS=()
 "$NODE" -e '
 const r = require(process.argv[1]);
 const bad = r.cases.filter((c) => c.status !== "passed");
