@@ -7,11 +7,19 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  id-token: write   # GitHub OIDC token for NuGet Trusted Publishing
+  contents: read
 
 jobs:
+  ci-gate:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   release:
+    needs: [ci-gate]
+    permissions:
+      contents: write
+      id-token: write   # GitHub OIDC token for NuGet Trusted Publishing
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
