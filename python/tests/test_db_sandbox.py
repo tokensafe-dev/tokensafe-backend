@@ -230,6 +230,16 @@ async def test_query_blocks_mutating_ctes_pragmas_and_comment_bypass():
         "IMPORT tbl",
         "SELECT /* unclosed comment",
         "SELECT 'unclosed string",
+        "SELECT 1 /*!50000 INTO OUTFILE '/tmp/x' */",
+        "SELECT /* /* */ ' */ ; DROP TABLE items; -- '",
+        "WITH a AS (SELECT $$'$$), b AS (DELETE FROM items RETURNING *) SELECT * FROM b",
+        "SELECT $tag$hello$tag$",
+        "SELECT 1 # ' \n DROP TABLE items -- '",
+        "SELECT 'x\\' ' DROP TABLE items -- '",
+        "PRAGMA optimize",
+        "SELECT pg_read_file('/etc/passwd')",
+        "SELECT dblink('host=evil', 'SELECT 1')",
+        "SELECT set_config('search_path', 'public', false)",
     ):
         with pytest.raises(OumvError) as excinfo:
             await runtime.handle_oumv_query(sql=bad_sql)
@@ -261,3 +271,26 @@ async def test_query_truncated_false_when_row_count_equals_limit():
     more = await runtime.handle_oumv_query(sql="SELECT id, name FROM items ORDER BY id", limit=1)
     assert more["rowCount"] == 1
     assert more["truncated"] is True
+
+
+async def test_sqlite_query_does_not_poison_pooled_connection():
+    from sqlalchemy.pool import StaticPool
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)"))
+        conn.execute(text("INSERT INTO items (id, name) VALUES (1, 'a')"))
+    runtime = OUMVRuntime(db_engine=engine)
+    ok = await runtime.handle_oumv_query(sql="SELECT id, name FROM items")
+    assert ok["rowCount"] == 1
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO items (id, name) VALUES (2, 'b')"))
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM items")).scalar() == 2
+
+
+def test_http_binding_package_version_matches_package():
+    from tokensafe_python.adapters import _http_binding
+    from tokensafe_python.version import __version__
+
+    assert _http_binding.PACKAGE_VERSION == __version__

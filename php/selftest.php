@@ -412,6 +412,15 @@ if (extension_loaded('pdo_sqlite')) {
             'EXECUTE sp' => 'EXECUTE',
             'LOAD DATA' => 'LOAD',
             'IMPORT x' => 'IMPORT',
+            "SELECT 1 /*!50000 INTO OUTFILE '/tmp/x' */" => 'MySQL conditional comment',
+            "SELECT /* /* */ ' */ ; DROP TABLE items; -- '" => 'nested block comment',
+            "WITH a AS (SELECT $$'$$), b AS (DELETE FROM items RETURNING *) SELECT * FROM b" => 'PG dollar quote',
+            "SELECT \$tag\$hello\$tag\$" => 'PG tagged dollar quote',
+            "SELECT 1 # ' \n DROP TABLE items -- '" => 'MySQL hash comment',
+            "SELECT 'x\\' ' DROP TABLE items -- '" => 'MySQL backslash quote',
+            "SELECT pg_read_file('/etc/passwd')" => 'pg_read_file',
+            "SELECT dblink('host=evil', 'SELECT 1')" => 'dblink',
+            "SELECT set_config('search_path', 'public', false)" => 'set_config',
         ] as $badSql => $label) {
             $res = $qRpc('oumv/query', ['sessionId' => $qSid, 'sql' => $badSql]);
             check("query refuses {$label} with -32003", errorCode($res) === -32003);

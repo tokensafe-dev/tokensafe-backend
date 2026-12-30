@@ -789,12 +789,38 @@ describe('OumvRuntime core', () => {
         'IMPORT tbl',
         'SELECT /* unclosed comment',
         "SELECT 'unclosed string",
+        "SELECT 1 /*!50000 INTO OUTFILE '/tmp/x' */",
+        "SELECT /* /* */ ' */ ; DROP TABLE items; -- '",
+        "WITH a AS (SELECT $$'$$), b AS (DELETE FROM items RETURNING *) SELECT * FROM b",
+        "SELECT $tag$hello$tag$",
+        "SELECT 1 # ' \n DROP TABLE items -- '",
+        "SELECT 'x\\' ' DROP TABLE items -- '",
+        'PRAGMA optimize',
+        "SELECT pg_read_file('/etc/passwd')",
+        "SELECT dblink('host=evil', 'SELECT 1')",
+        "SELECT set_config('search_path', 'public', false)",
       ]) {
         await expect(runtime.query({ sql: badSql })).rejects.toMatchObject({ code: -32003 });
       }
       expect(executed).toEqual([]);
       const ok: any = await runtime.query({ sql: 'SELECT 1' });
       expect(ok.rows).toEqual([[1]]);
+    });
+
+    it('blocks symlink named .env pointing to a safe file', async () => {
+      const workspace = createWorkspace();
+      cleanup = workspace.cleanup;
+      const safeFile = path.join(workspace.dir, 'safe.ts');
+      fs.writeFileSync(safeFile, 'export const ok = true;\n');
+      fs.symlinkSync(safeFile, path.join(workspace.dir, '.env'));
+      const runtime = new OumvRuntime({ workspaceDir: workspace.dir });
+      try {
+        runtime.getSource({ path: '.env' });
+        expect.unreachable('expected SECURITY_VIOLATION');
+      } catch (err: any) {
+        expect(err.code).toBe(-32003);
+        expect(String(err.message)).toMatch(/SECURITY_VIOLATION/);
+      }
     });
   });
 

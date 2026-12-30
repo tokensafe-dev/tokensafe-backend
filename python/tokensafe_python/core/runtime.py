@@ -1235,13 +1235,17 @@ class OUMVRuntime:
             # §14.2: the read runs inside a transaction that is always rolled back, so a
             # statement with side effects (a data-modifying CTE, a writing function)
             # cannot persist even when it slips past the prefix allow-list.
+            dialect = getattr(getattr(target, "dialect", None), "name", "")
+            if dialect in ("mysql", "mariadb"):
+                conn.execute(sa_text("SET TRANSACTION READ ONLY"))
             transaction = conn.begin()
+            sqlite_ro_set = False
             try:
-                dialect = getattr(getattr(target, "dialect", None), "name", "")
                 if dialect == "postgresql":
                     conn.execute(sa_text("SET TRANSACTION READ ONLY"))
                 elif dialect == "sqlite":
                     conn.execute(sa_text("PRAGMA query_only = 1"))
+                    sqlite_ro_set = True
                 if params:
                     result = conn.execute(sa_text(statement), tuple(params))
                 else:
@@ -1249,7 +1253,16 @@ class OUMVRuntime:
                 columns = [str(c) for c in (result.keys() or [])]
                 fetched = [list(r) for r in result.fetchmany(cap + 1)]
             finally:
-                transaction.rollback()
+                try:
+                    transaction.rollback()
+                finally:
+                    if sqlite_ro_set:
+                        try:
+                            # SQLite PRAGMA query_only is connection-scoped; reset
+                            # before returning the connection to the host app pool.
+                            conn.execute(sa_text("PRAGMA query_only = 0"))
+                        except Exception:
+                            conn.invalidate()
         truncated = len(fetched) > cap
         rows = fetched[:cap]
         return {
@@ -1274,18 +1287,42 @@ class OUMVRuntime:
                 out.append(" ")
                 i = nl + 1
                 continue
+            if ch == "#":
+                return None
+            if ch == "$":
+                if nxt == "$":
+                    return None
+                if nxt and (nxt.isalpha() or nxt == "_"):
+                    j = i + 2
+                    while j < n and (sql[j].isalnum() or sql[j] == "_"):
+                        j += 1
+                    if j < n and sql[j] == "$":
+                        return None
             if ch == "/" and nxt == "*":
-                end = sql.find("*/", i + 2)
-                if end == -1:
+                if i + 2 < n and sql[i + 2] == "!":
+                    return None
+                j = i + 2
+                closed = False
+                while j + 1 < n:
+                    if sql[j] == "/" and sql[j + 1] == "*":
+                        return None
+                    if sql[j] == "*" and sql[j + 1] == "/":
+                        j += 2
+                        closed = True
+                        break
+                    j += 1
+                if not closed:
                     return None
                 out.append(" ")
-                i = end + 2
+                i = j
                 continue
             if ch in ("'", '"', "`"):
                 quote = ch
                 i += 1
                 closed = False
                 while i < n:
+                    if quote == "'" and sql[i] == "\\" and i + 1 < n and sql[i + 1] == "'":
+                        return None
                     if sql[i] == quote:
                         if i + 1 < n and sql[i + 1] == quote:
                             i += 2
@@ -1318,13 +1355,22 @@ class OUMVRuntime:
         first = first_match.group(1).upper()
         if first not in ("SELECT", "EXPLAIN", "PRAGMA", "WITH"):
             return False
-        if first == "PRAGMA" and ("=" in single or "(" in single or re.search(r"\bWRITABLE_SCHEMA\b", single, re.I)):
+        mutating_pragma = (
+            r"^PRAGMA\s+(?:[A-Z0-9_]+\.)?(WRITABLE_SCHEMA|JOURNAL_MODE|SYNCHRONOUS|"
+            r"FOREIGN_KEYS|TEMP_STORE|LOCKING_MODE|AUTO_VACUUM|USER_VERSION|APPLICATION_ID|"
+            r"QUERY_ONLY|WAL_CHECKPOINT|BUSY_TIMEOUT|CACHE_SIZE|MMAP_SIZE|OPTIMIZE|"
+            r"INCREMENTAL_VACUUM|SHRINK_MEMORY|RECURSIVE_TRIGGERS|IGNORE_CHECK_CONSTRAINTS|"
+            r"TRUSTED_SCHEMA)\b"
+        )
+        if first == "PRAGMA" and ("=" in single or "(" in single or re.search(mutating_pragma, single, re.I)):
             return False
         forbidden = (
             r"\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|"
             r"ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|GRANT|REVOKE|LOCK|SET|"
             r"COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|EXEC|EXECUTE|LOAD|IMPORT|"
-            r"LOAD_FILE|LO_EXPORT|LO_IMPORT)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b"
+            r"LOAD_FILE|LO_EXPORT|LO_IMPORT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|"
+            r"PG_STAT_FILE|PG_WRITE_FILE|DBLINK|DBLINK_EXEC|PG_TERMINATE_BACKEND|"
+            r"PG_CANCEL_BACKEND|SET_CONFIG|WRITABLE_SCHEMA)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b"
         )
         return re.search(forbidden, single, re.I) is None
 

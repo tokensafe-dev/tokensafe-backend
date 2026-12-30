@@ -141,4 +141,39 @@ describe('transport auth', () => {
     expect(res.statusCode).toBe(413);
     expect(destroyed).toBe(true);
   });
+
+  it('returns 413 for oversized pre-parsed req.body even with small Content-Length (compressed request)', async () => {
+    const runtime = new OumvRuntime({ workspaceDir: process.cwd() });
+    const handler = createHttpHandler({ runtime, maxBodyBytes: 32 });
+    let destroyed = false;
+    let finishCb: (() => void) | undefined;
+    const req = {
+      method: 'POST',
+      url: '/__oumv/rpc',
+      body: { jsonrpc: '2.0', id: 1, method: 'oumv/observe', params: { pad: 'x'.repeat(200) } },
+      headers: {
+        host: '127.0.0.1:3000',
+        'content-type': 'application/json',
+        'content-encoding': 'gzip',
+        'content-length': '20',
+      },
+      socket: { remoteAddress: '127.0.0.1' },
+      destroy() {
+        destroyed = true;
+      },
+    } as any;
+    const res = {
+      statusCode: 0,
+      setHeader() {},
+      on(event: string, cb: () => void) {
+        if (event === 'finish') finishCb = cb;
+      },
+      end() {
+        finishCb?.();
+      },
+    } as any;
+    await handler(req, res);
+    expect(res.statusCode).toBe(413);
+    expect(destroyed).toBe(true);
+  });
 });

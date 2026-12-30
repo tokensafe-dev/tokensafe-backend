@@ -1337,6 +1337,8 @@ func (r *Runtime) ApplyEdit(ctx context.Context, params *protocol.ApplyEditParam
 		key := idempotencyKey(params.SessionID, params.IdempotencyKey)
 		paramsHash := canonicalApplyEditParams(params)
 		cache := r.idempotencyStore()
+		unlock := cache.lockKey(key)
+		defer unlock()
 		if cached, ok := cache.get(key); ok {
 			if cached.paramsHash != paramsHash {
 				return nil, protocol.NewConflictError(

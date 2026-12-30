@@ -269,7 +269,7 @@ export interface StreamEvent {
 /** Bounded replay log behind `Last-Event-ID`; a mutation never blocks on it. */
 const MAX_STREAM_EVENTS = 256;
 
-/** Strips SQL comments and string literals without treating backslash as an escape inside quotes. */
+/** Strips SQL comments and string literals, failing closed on dialect-ambiguous constructs. */
 function stripSqlCommentsAndStrings(sql: string): string | null {
   let out = '';
   const n = sql.length;
@@ -284,11 +284,33 @@ function stripSqlCommentsAndStrings(sql: string): string | null {
       i = nl + 1;
       continue;
     }
+    if (ch === '#') {
+      return null;
+    }
+    if (ch === '$') {
+      if (next === '$') return null;
+      if (/^[A-Za-z_]/.test(next)) {
+        let j = i + 2;
+        while (j < n && /[A-Za-z0-9_]/.test(sql[j])) j += 1;
+        if (j < n && sql[j] === '$') return null;
+      }
+    }
     if (ch === '/' && next === '*') {
-      const end = sql.indexOf('*/', i + 2);
-      if (end === -1) return null;
+      if (i + 2 < n && sql[i + 2] === '!') return null;
+      let j = i + 2;
+      let closed = false;
+      while (j + 1 < n) {
+        if (sql[j] === '/' && sql[j + 1] === '*') return null;
+        if (sql[j] === '*' && sql[j + 1] === '/') {
+          j += 2;
+          closed = true;
+          break;
+        }
+        j += 1;
+      }
+      if (!closed) return null;
       out += ' ';
-      i = end + 2;
+      i = j;
       continue;
     }
     if (ch === "'" || ch === '"' || ch === '`') {
@@ -296,6 +318,9 @@ function stripSqlCommentsAndStrings(sql: string): string | null {
       i += 1;
       let closed = false;
       while (i < n) {
+        if (quote === "'" && sql[i] === '\\' && i + 1 < n && sql[i + 1] === "'") {
+          return null;
+        }
         if (sql[i] === quote) {
           if (i + 1 < n && sql[i + 1] === quote) {
             i += 2;
@@ -318,7 +343,10 @@ function stripSqlCommentsAndStrings(sql: string): string | null {
 }
 
 const FORBIDDEN_READ_QUERY_RE =
-  /\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|GRANT|REVOKE|LOCK|SET|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|EXEC|EXECUTE|LOAD|IMPORT|LOAD_FILE|LO_EXPORT|LO_IMPORT)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b/i;
+  /\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|GRANT|REVOKE|LOCK|SET|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|EXEC|EXECUTE|LOAD|IMPORT|LOAD_FILE|LO_EXPORT|LO_IMPORT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|PG_STAT_FILE|PG_WRITE_FILE|DBLINK|DBLINK_EXEC|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|SET_CONFIG|WRITABLE_SCHEMA)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b/i;
+
+const MUTATING_PRAGMA_RE =
+  /^PRAGMA\s+(?:[A-Z0-9_]+\.)?(WRITABLE_SCHEMA|JOURNAL_MODE|SYNCHRONOUS|FOREIGN_KEYS|TEMP_STORE|LOCKING_MODE|AUTO_VACUUM|USER_VERSION|APPLICATION_ID|QUERY_ONLY|WAL_CHECKPOINT|BUSY_TIMEOUT|CACHE_SIZE|MMAP_SIZE|OPTIMIZE|INCREMENTAL_VACUUM|SHRINK_MEMORY|RECURSIVE_TRIGGERS|IGNORE_CHECK_CONSTRAINTS|TRUSTED_SCHEMA)\b/i;
 
 function isReadOnlySql(sql: string): boolean {
   const stripped = stripSqlCommentsAndStrings(sql);
@@ -330,7 +358,7 @@ function isReadOnlySql(sql: string): boolean {
   if (!firstMatch) return false;
   const first = firstMatch[1].toUpperCase();
   if (!['SELECT', 'EXPLAIN', 'PRAGMA', 'WITH'].includes(first)) return false;
-  if (first === 'PRAGMA' && (single.includes('=') || single.includes('(') || /\bWRITABLE_SCHEMA\b/i.test(single))) {
+  if (first === 'PRAGMA' && (single.includes('=') || single.includes('(') || MUTATING_PRAGMA_RE.test(single))) {
     return false;
   }
   return !FORBIDDEN_READ_QUERY_RE.test(single);
@@ -375,7 +403,7 @@ export class OumvRuntime {
 
   constructor(options: OumvRuntimeOptions = {}) {
     this.name = options.name || 'tokensafe-node';
-    this.version = options.version || '0.17.10';
+    this.version = options.version || '0.18.4';
     // Canonical root: `resolveWorkspacePath` realpaths the target, so a symlinked
     // root (macOS /var → /private/var) would otherwise leak `../../..` into every
     // reported `path`/`backupPath`.
@@ -1837,7 +1865,7 @@ export class OumvRuntime {
       }
       const target = resolveWorkspacePath(renameTo, this.workspaceDir);
       const expectedVersion = String(params.expectedVersion ?? '').trim();
-      await withFileLock(this.workspaceDir, resolved, async () => {
+      await withFileLocks(this.workspaceDir, [resolved, target], async () => {
         if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
           throw resourceNotFound(`RESOURCE_NOT_FOUND: ${requestedPath}`);
         }

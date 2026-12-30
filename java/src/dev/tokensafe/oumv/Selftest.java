@@ -92,6 +92,22 @@ public final class Selftest {
                 -32003, "SAVEPOINT is -32003");
         expectError(client.call("oumv/query", OumvSpring.map("sql", "RELEASE s1")),
                 -32003, "RELEASE is -32003");
+        for (String badSql : List.of(
+                "SELECT 1 /*!50000 INTO OUTFILE '/tmp/x' */",
+                "SELECT /* /* */ ' */ ; DROP TABLE oumv_selftest; -- '",
+                "WITH a AS (SELECT $$'$$), b AS (DELETE FROM oumv_selftest RETURNING *) SELECT * FROM b",
+                "SELECT $tag$hello$tag$",
+                "SELECT 1 # ' \n DROP TABLE oumv_selftest -- '",
+                "SELECT 'x\\' ' DROP TABLE oumv_selftest -- '",
+                "SET search_path TO public",
+                "SELECT LOAD_FILE('/etc/passwd')",
+                "SELECT LO_EXPORT(1, '/tmp/x')",
+                "SELECT pg_read_file('/etc/passwd')",
+                "SELECT dblink('host=evil', 'SELECT 1')",
+                "SELECT set_config('search_path', 'public', false)")) {
+            expectError(client.call("oumv/query", OumvSpring.map("sql", badSql)),
+                    -32003, "adversarial SQL rejected: " + badSql);
+        }
         Map<String, Object> second = result(client.call("oumv/query",
                 OumvSpring.map("sql", "SELECT COUNT(*) FROM oumv_selftest")), "query reuse cached connection");
         checkEquals(((List<?>) second.get("rows")).get(0), List.of(1L),

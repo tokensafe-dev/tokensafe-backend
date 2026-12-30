@@ -56,7 +56,8 @@ type ReadQueryResult struct {
 var allowedQueryPrefixes = map[string]bool{
 	"SELECT": true, "EXPLAIN": true, "PRAGMA": true, "WITH": true,
 }
-var forbiddenReadQueryKeywords = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|GRANT|REVOKE|LOCK|SET|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|EXEC|EXECUTE|LOAD|IMPORT|LOAD_FILE|LO_EXPORT|LO_IMPORT)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b`)
+var forbiddenReadQueryKeywords = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|GRANT|REVOKE|LOCK|SET|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|EXEC|EXECUTE|LOAD|IMPORT|LOAD_FILE|LO_EXPORT|LO_IMPORT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|PG_STAT_FILE|PG_WRITE_FILE|DBLINK|DBLINK_EXEC|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|SET_CONFIG|WRITABLE_SCHEMA)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b`)
+var mutatingPragmaPattern = regexp.MustCompile(`(?i)^PRAGMA\s+(?:[A-Z0-9_]+\.)?(WRITABLE_SCHEMA|JOURNAL_MODE|SYNCHRONOUS|FOREIGN_KEYS|TEMP_STORE|LOCKING_MODE|AUTO_VACUUM|USER_VERSION|APPLICATION_ID|QUERY_ONLY|WAL_CHECKPOINT|BUSY_TIMEOUT|CACHE_SIZE|MMAP_SIZE|OPTIMIZE|INCREMENTAL_VACUUM|SHRINK_MEMORY|RECURSIVE_TRIGGERS|IGNORE_CHECK_CONSTRAINTS|TRUSTED_SCHEMA)\b`)
 
 // stripSQLCommentsAndStrings removes comments and string literals so validation
 // rejects stacked statements and mutating DML/DDL keywords outside quotes.
@@ -79,13 +80,49 @@ func stripSQLCommentsAndStrings(sql string) (string, bool) {
 			i += nl + 1
 			continue
 		}
+		if ch == '#' {
+			// MySQL line comments desync quote parsing across dialects; fail closed.
+			return "", false
+		}
+		if ch == '$' {
+			// Reject PostgreSQL dollar-quoting ($$ or $tag$) while allowing $1 positional params.
+			if next == '$' {
+				return "", false
+			}
+			if (next >= 'A' && next <= 'Z') || (next >= 'a' && next <= 'z') || next == '_' {
+				j := i + 2
+				for j < n && ((sql[j] >= 'A' && sql[j] <= 'Z') || (sql[j] >= 'a' && sql[j] <= 'z') || (sql[j] >= '0' && sql[j] <= '9') || sql[j] == '_') {
+					j++
+				}
+				if j < n && sql[j] == '$' {
+					return "", false
+				}
+			}
+		}
 		if ch == '/' && next == '*' {
-			end := strings.Index(sql[i+2:], "*/")
-			if end < 0 {
+			if i+2 < n && sql[i+2] == '!' {
+				// MySQL conditional executable comment (/*!50000 ... */).
+				return "", false
+			}
+			j := i + 2
+			closed := false
+			for j+1 < n {
+				if sql[j] == '/' && sql[j+1] == '*' {
+					// Nested block comment desyncs PG vs MySQL/SQLite; fail closed.
+					return "", false
+				}
+				if sql[j] == '*' && sql[j+1] == '/' {
+					j += 2
+					closed = true
+					break
+				}
+				j++
+			}
+			if !closed {
 				return "", false
 			}
 			b.WriteByte(' ')
-			i += 2 + end + 2
+			i = j
 			continue
 		}
 		if ch == '\'' || ch == '"' || ch == '`' {
@@ -93,6 +130,10 @@ func stripSQLCommentsAndStrings(sql string) (string, bool) {
 			i++
 			closed := false
 			for i < n {
+				if quote == '\'' && sql[i] == '\\' && i+1 < n && sql[i+1] == '\'' {
+					// Ambiguous \' escape between MySQL and PG/SQLite; fail closed.
+					return "", false
+				}
 				if sql[i] == quote {
 					if i+1 < n && sql[i+1] == quote {
 						i += 2
@@ -145,7 +186,7 @@ func (s *Sandbox) ReadQuery(ctx context.Context, statement string, args []interf
 	if !allowedQueryPrefixes[first] {
 		return nil, fmt.Errorf("only SELECT/EXPLAIN/PRAGMA/WITH statements are accepted")
 	}
-	if first == "PRAGMA" && (strings.Contains(strippedTrimmed, "=") || strings.Contains(strippedTrimmed, "(") || strings.Contains(strings.ToUpper(strippedTrimmed), "WRITABLE_SCHEMA")) {
+	if first == "PRAGMA" && (strings.Contains(strippedTrimmed, "=") || strings.Contains(strippedTrimmed, "(") || mutatingPragmaPattern.MatchString(strippedTrimmed)) {
 		return nil, fmt.Errorf("mutating PRAGMA statements are forbidden")
 	}
 	if forbiddenReadQueryKeywords.MatchString(strippedTrimmed) {

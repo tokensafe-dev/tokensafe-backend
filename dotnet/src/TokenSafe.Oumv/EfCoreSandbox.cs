@@ -210,9 +210,36 @@ public sealed class EfCoreSandbox : IOumvDbSandbox
             connection.Open();
             openedHere = true;
         }
+        var connType = connection.GetType().Name.ToLowerInvariant();
+        var isSqlite = connType.Contains("sqlite");
+        var isPostgres = connType.Contains("npgsql");
+        var isMysql = connType.Contains("mysql");
+        var sqliteRoSet = false;
+        var closeForSafety = false;
         try
         {
+            if (isMysql)
+            {
+                using var ro = connection.CreateCommand();
+                ro.CommandText = "SET TRANSACTION READ ONLY";
+                ro.ExecuteNonQuery();
+            }
             using var transaction = (DbTransaction)connection.BeginTransaction();
+            if (isPostgres)
+            {
+                using var ro = connection.CreateCommand();
+                ro.Transaction = transaction;
+                ro.CommandText = "SET TRANSACTION READ ONLY";
+                ro.ExecuteNonQuery();
+            }
+            else if (isSqlite)
+            {
+                using var ro = connection.CreateCommand();
+                ro.Transaction = transaction;
+                ro.CommandText = "PRAGMA query_only = 1";
+                ro.ExecuteNonQuery();
+                sqliteRoSet = true;
+            }
             if (connection.CreateCommand() is not DbCommand command)
             {
                 throw new InvalidOperationException("provider command is not a DbCommand");
@@ -245,7 +272,20 @@ public sealed class EfCoreSandbox : IOumvDbSandbox
         }
         finally
         {
-            if (openedHere) connection.Close();
+            if (sqliteRoSet)
+            {
+                try
+                {
+                    using var reset = connection.CreateCommand();
+                    reset.CommandText = "PRAGMA query_only = 0";
+                    reset.ExecuteNonQuery();
+                }
+                catch
+                {
+                    closeForSafety = true;
+                }
+            }
+            if (openedHere || closeForSafety) connection.Close();
         }
     }
 

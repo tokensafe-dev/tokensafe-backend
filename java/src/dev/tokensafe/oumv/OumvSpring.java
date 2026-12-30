@@ -4078,7 +4078,7 @@ public final class OumvSpring {
 
         private static final java.util.regex.Pattern FORBIDDEN_READ_SQL_KEYWORDS =
                 java.util.regex.Pattern.compile(
-                        "\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|MERGE|UPSERT|CALL|EXEC|EXECUTE|ATTACH|DETACH|VACUUM|REINDEX|GRANT|REVOKE|COPY|LOAD|IMPORT|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|WRITABLE_SCHEMA)\\b");
+                        "\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|MERGE|UPSERT|CALL|DO|SET|LOCK|EXEC|EXECUTE|ATTACH|DETACH|VACUUM|REINDEX|GRANT|REVOKE|COPY|LOAD|IMPORT|LOAD_FILE|LO_EXPORT|LO_IMPORT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|PG_STAT_FILE|PG_WRITE_FILE|DBLINK|DBLINK_EXEC|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|SET_CONFIG|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|WRITABLE_SCHEMA)\\b");
 
         private static final java.util.regex.Pattern INTO_OUTFILE_PATTERN =
                 java.util.regex.Pattern.compile("\\bINTO\\s+(OUTFILE|DUMPFILE)\\b");
@@ -4104,10 +4104,33 @@ public final class OumvSpring {
                     out.append(' ');
                     continue;
                 }
+                if (ch == '#') {
+                    return null;
+                }
+                if (ch == '$') {
+                    if (next == '$') {
+                        return null;
+                    }
+                    if (Character.isLetter(next) || next == '_') {
+                        int j = i + 2;
+                        while (j < n && (Character.isLetterOrDigit(sql.charAt(j)) || sql.charAt(j) == '_')) {
+                            j++;
+                        }
+                        if (j < n && sql.charAt(j) == '$') {
+                            return null;
+                        }
+                    }
+                }
                 if (ch == '/' && next == '*') {
+                    if (i + 2 < n && sql.charAt(i + 2) == '!') {
+                        return null;
+                    }
                     i += 2;
                     boolean closed = false;
                     while (i + 1 < n) {
+                        if (sql.charAt(i) == '/' && sql.charAt(i + 1) == '*') {
+                            return null;
+                        }
                         if (sql.charAt(i) == '*' && sql.charAt(i + 1) == '/') {
                             i += 2;
                             closed = true;
@@ -4127,6 +4150,9 @@ public final class OumvSpring {
                     boolean closed = false;
                     while (i < n) {
                         char cur = sql.charAt(i);
+                        if (quote == '\'' && cur == '\\' && i + 1 < n && sql.charAt(i + 1) == '\'') {
+                            return null;
+                        }
                         if (cur == quote) {
                             if (i + 1 < n && sql.charAt(i + 1) == quote) {
                                 i += 2;
@@ -4242,84 +4268,128 @@ public final class OumvSpring {
                     + sha256(password.getBytes(StandardCharsets.UTF_8));
             String urlLower = opts.dbUrl.toLowerCase(Locale.ROOT);
             synchronized (queryLock) {
-                Connection connection = null;
-                boolean connectionBroken = false;
-                try {
-                    connection = acquireReadOnlyConnection(dbKey, props, urlLower);
-                    boolean previousAutoCommit = true;
-                    boolean txStarted = false;
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    Connection connection = null;
+                    boolean fromCache = false;
+                    boolean connectionBroken = false;
+                    columns.clear();
+                    rows.clear();
+                    truncated = false;
                     try {
-                        previousAutoCommit = connection.getAutoCommit();
-                        if (previousAutoCommit) {
-                            connection.setAutoCommit(false);
-                            txStarted = true;
-                        }
-                    } catch (SQLException ignored) {
-                        // Drivers without transaction support fall back to autocommit read.
-                    }
-                    if (urlLower.startsWith("jdbc:postgresql:")
-                            || urlLower.startsWith("jdbc:mysql:")
-                            || urlLower.startsWith("jdbc:mariadb:")) {
-                        try (java.sql.Statement ro = connection.createStatement()) {
-                            ro.execute("SET TRANSACTION READ ONLY");
+                        boolean hadValidCache = cachedDbConnection != null
+                                && dbKey.equals(cachedDbKey)
+                                && !isConnectionInvalid(cachedDbConnection);
+                        connection = acquireReadOnlyConnection(dbKey, props, urlLower);
+                        fromCache = hadValidCache;
+                        boolean previousAutoCommit = true;
+                        boolean txStarted = false;
+                        boolean supportsTx = true;
+                        try {
+                            previousAutoCommit = connection.getAutoCommit();
                         } catch (SQLException ignored) {
-                            // Driver/DB dialect did not accept session read-only hint; tx rollback still rolls back writes.
+                            supportsTx = false;
                         }
-                    }
-                    try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                        statement.setMaxRows(limit + 1);
-                        for (int index = 0; index < sqlParams.size(); index++) {
-                            statement.setObject(index + 1, sqlParams.get(index));
-                        }
-                        boolean hasResultSet = statement.execute();
-                        if (!hasResultSet) {
-                            throw RpcException.security("query_forbidden",
-                                    "the statement produced no result set; only reads are accepted");
-                        }
-                        try (ResultSet resultSet = statement.getResultSet()) {
-                            ResultSetMetaData meta = resultSet.getMetaData();
-                            int columnCount = meta.getColumnCount();
-                            for (int column = 1; column <= columnCount; column++) {
-                                columns.add(meta.getColumnLabel(column));
-                            }
-                            while (resultSet.next()) {
-                                if (rows.size() >= limit) {
-                                    truncated = true;
-                                    break;
+                        if (supportsTx && (urlLower.startsWith("jdbc:mysql:") || urlLower.startsWith("jdbc:mariadb:"))) {
+                            if (!previousAutoCommit) {
+                                try {
+                                    connection.rollback();
+                                } catch (SQLException ignored) {
+                                    connectionBroken = true;
                                 }
-                                List<Object> row = new ArrayList<>(columnCount);
+                            }
+                            try (java.sql.Statement ro = connection.createStatement()) {
+                                ro.execute("SET TRANSACTION READ ONLY");
+                            } catch (SQLException ignored) {
+                                // Driver/DB dialect rejected hint; rollback below still guards writes.
+                            }
+                        }
+                        if (supportsTx && previousAutoCommit) {
+                            try {
+                                connection.setAutoCommit(false);
+                                txStarted = true;
+                            } catch (SQLException ignored) {
+                                supportsTx = false;
+                            }
+                        }
+                        if (supportsTx && urlLower.startsWith("jdbc:postgresql:")) {
+                            try (java.sql.Statement ro = connection.createStatement()) {
+                                ro.execute("SET TRANSACTION READ ONLY");
+                            } catch (SQLException roErr) {
+                                // Do not leave PostgreSQL stuck in an aborted transaction.
+                                try {
+                                    connection.rollback();
+                                } catch (SQLException rbErr) {
+                                    connectionBroken = true;
+                                }
+                                if (isTransientSqlError(roErr)) {
+                                    throw roErr;
+                                }
+                            }
+                        }
+                        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                            statement.setMaxRows(limit + 1);
+                            for (int index = 0; index < sqlParams.size(); index++) {
+                                statement.setObject(index + 1, sqlParams.get(index));
+                            }
+                            boolean hasResultSet = statement.execute();
+                            if (!hasResultSet) {
+                                throw RpcException.security("query_forbidden",
+                                        "the statement produced no result set; only reads are accepted");
+                            }
+                            try (ResultSet resultSet = statement.getResultSet()) {
+                                ResultSetMetaData meta = resultSet.getMetaData();
+                                int columnCount = meta.getColumnCount();
                                 for (int column = 1; column <= columnCount; column++) {
-                                    Object value = resultSet.getObject(column);
-                                    // JSON-safe: a driver may hand back a binary/blob object.
-                                    row.add(value == null || value instanceof Number || value instanceof Boolean
-                                            || value instanceof String ? value : String.valueOf(value));
+                                    columns.add(meta.getColumnLabel(column));
                                 }
-                                rows.add(row);
+                                while (resultSet.next()) {
+                                    if (rows.size() >= limit) {
+                                        truncated = true;
+                                        break;
+                                    }
+                                    List<Object> row = new ArrayList<>(columnCount);
+                                    for (int column = 1; column <= columnCount; column++) {
+                                        Object value = resultSet.getObject(column);
+                                        // JSON-safe: a driver may hand back a binary/blob object.
+                                        row.add(value == null || value instanceof Number || value instanceof Boolean
+                                                || value instanceof String ? value : String.valueOf(value));
+                                    }
+                                    rows.add(row);
+                                }
+                            }
+                        } finally {
+                            // Always roll back manual transactions (even when previousAutoCommit was false)
+                            // so a failed query cannot leave a cached PostgreSQL connection aborted.
+                            if (supportsTx && (txStarted || !previousAutoCommit)) {
+                                try {
+                                    connection.rollback();
+                                } catch (SQLException ignored) {
+                                    connectionBroken = true;
+                                }
+                            }
+                            if (txStarted && previousAutoCommit) {
+                                try {
+                                    connection.setAutoCommit(true);
+                                } catch (SQLException ignored) {
+                                    connectionBroken = true;
+                                }
                             }
                         }
+                        break;
+                    } catch (SQLException error) {
+                        boolean transientErr = isTransientSqlError(error);
+                        if (connection == null || transientErr || isConnectionInvalid(connection)) {
+                            connectionBroken = true;
+                        }
+                        if (fromCache && attempt == 0 && transientErr) {
+                            continue;
+                        }
+                        throw new RpcException(-32603, "INTERNAL_ERROR: query failed: " + error.getMessage(),
+                                map("reason", "query_failed", "driver", error.getClass().getSimpleName()));
                     } finally {
-                        if (txStarted) {
-                            try {
-                                connection.rollback();
-                            } catch (SQLException ignored) {
-                                connectionBroken = true;
-                            }
-                            try {
-                                connection.setAutoCommit(previousAutoCommit);
-                            } catch (SQLException ignored) {
-                                connectionBroken = true;
-                            }
+                        if (connectionBroken) {
+                            closeDbConnectionLocked();
                         }
-                    }
-                } catch (SQLException error) {
-                    if (connection == null || isConnectionInvalid(connection)) {
-                        connectionBroken = true;
-                    }
-                    throw new RpcException(-32603, "INTERNAL_ERROR: query failed: " + error.getMessage(),
-                            map("reason", "query_failed", "driver", error.getClass().getSimpleName()));
-                } finally {
-                    if (connectionBroken) {
-                        closeDbConnectionLocked();
                     }
                 }
             }
@@ -4356,6 +4426,22 @@ public final class OumvSpring {
             cachedDbConnection = conn;
             cachedDbKey = dbKey;
             return conn;
+        }
+
+        private static boolean isTransientSqlError(SQLException err) {
+            String state = err.getSQLState();
+            if (state != null) {
+                if (state.startsWith("08") || state.equals("57P01") || state.equals("57P02") || state.equals("57P03")) {
+                    return true;
+                }
+            }
+            int code = err.getErrorCode();
+            if (code == 2006 || code == 2013) {
+                return true;
+            }
+            String msg = err.getMessage() == null ? "" : err.getMessage().toLowerCase(Locale.ROOT);
+            return msg.contains("connection reset") || msg.contains("broken pipe")
+                    || msg.contains("server has gone away") || msg.contains("lost connection");
         }
 
         private static boolean isConnectionInvalid(Connection conn) {

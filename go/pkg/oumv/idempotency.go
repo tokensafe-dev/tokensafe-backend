@@ -27,19 +27,50 @@ type idempotencyEntry struct {
 // idempotencyCache is a bounded, expiring store: at most idempotencyCapacity
 // entries and nothing older than idempotencyTTL. Without a bound the map grew
 // with every distinct key a session ever sent.
-type idempotencyCache struct {
+type idempotencyFlight struct {
 	mu   sync.Mutex
-	max  int
-	ttl  time.Duration
-	keys []string // insertion order, oldest first
-	data map[string]idempotencyEntry
+	refs int
+}
+
+type idempotencyCache struct {
+	mu       sync.Mutex
+	max      int
+	ttl      time.Duration
+	keys     []string // insertion order, oldest first
+	data     map[string]idempotencyEntry
+	inflight map[string]*idempotencyFlight
 }
 
 func newIdempotencyCache() *idempotencyCache {
 	return &idempotencyCache{
-		max:  idempotencyCapacity,
-		ttl:  idempotencyTTL,
-		data: make(map[string]idempotencyEntry),
+		max:      idempotencyCapacity,
+		ttl:      idempotencyTTL,
+		data:     make(map[string]idempotencyEntry),
+		inflight: make(map[string]*idempotencyFlight),
+	}
+}
+
+// lockKey serializes concurrent calls sharing the same sessionID:idempotencyKey
+// without holding the cache mutex during file I/O. Distinct keys remain parallel.
+func (c *idempotencyCache) lockKey(key string) func() {
+	c.mu.Lock()
+	flight := c.inflight[key]
+	if flight == nil {
+		flight = &idempotencyFlight{}
+		c.inflight[key] = flight
+	}
+	flight.refs++
+	c.mu.Unlock()
+
+	flight.mu.Lock()
+	return func() {
+		flight.mu.Unlock()
+		c.mu.Lock()
+		flight.refs--
+		if flight.refs == 0 && c.inflight[key] == flight {
+			delete(c.inflight, key)
+		}
+		c.mu.Unlock()
 	}
 }
 

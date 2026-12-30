@@ -1189,7 +1189,7 @@ public sealed class OumvRuntime
 
         var sessionId = OumvJson.Str(parameters["sessionId"]);
         var staged = new List<StagedEdit>(edits.Count);
-        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        var seen = new Dictionary<string, int>(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
         for (var index = 0; index < edits.Count; index++)
         {
@@ -2190,12 +2190,28 @@ public sealed class OumvRuntime
                 sb.Append(' ');
                 continue;
             }
+            if (ch == '#')
+            {
+                return null;
+            }
+            if (ch == '$')
+            {
+                if (next == '$') return null;
+                if (char.IsLetter(next) || next == '_')
+                {
+                    var j = i + 2;
+                    while (j < n && (char.IsLetterOrDigit(sql[j]) || sql[j] == '_')) j++;
+                    if (j < n && sql[j] == '$') return null;
+                }
+            }
             if (ch == '/' && next == '*')
             {
+                if (i + 2 < n && sql[i + 2] == '!') return null;
                 i += 2;
                 var closed = false;
                 while (i + 1 < n)
                 {
+                    if (sql[i] == '/' && sql[i + 1] == '*') return null;
                     if (sql[i] == '*' && sql[i + 1] == '/')
                     {
                         i += 2;
@@ -2216,6 +2232,10 @@ public sealed class OumvRuntime
                 while (i < n)
                 {
                     var cur = sql[i];
+                    if (quote == '\'' && cur == '\\' && i + 1 < n && sql[i + 1] == '\'')
+                    {
+                        return null;
+                    }
                     if (cur == quote)
                     {
                         if (i + 1 < n && sql[i + 1] == quote)
@@ -2256,7 +2276,7 @@ public sealed class OumvRuntime
 
         if (System.Text.RegularExpressions.Regex.IsMatch(
                 stripped,
-                "\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|MERGE|UPSERT|CALL|EXEC|EXECUTE|ATTACH|DETACH|VACUUM|REINDEX|GRANT|REVOKE|COPY|LOAD|IMPORT|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|WRITABLE_SCHEMA)\\b")
+                "\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|MERGE|UPSERT|CALL|DO|SET|LOCK|EXEC|EXECUTE|ATTACH|DETACH|VACUUM|REINDEX|GRANT|REVOKE|COPY|LOAD|IMPORT|LOAD_FILE|LO_EXPORT|LO_IMPORT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|PG_STAT_FILE|PG_WRITE_FILE|DBLINK|DBLINK_EXEC|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|SET_CONFIG|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|WRITABLE_SCHEMA)\\b")
             || System.Text.RegularExpressions.Regex.IsMatch(stripped, "\\bINTO\\s+(OUTFILE|DUMPFILE)\\b"))
         {
             return false;

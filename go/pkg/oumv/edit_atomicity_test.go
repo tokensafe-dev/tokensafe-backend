@@ -97,3 +97,76 @@ func TestApplyEditBatchRejectsSymlinkAliasDuplicate(t *testing.T) {
 		t.Fatalf("expected data.reason=duplicate_path, got %+v", err.Data)
 	}
 }
+
+func TestApplyEditConcurrentIdempotencyKey(t *testing.T) {
+	dir := t.TempDir()
+	original := []byte("package target\n\nvar Value = 1\n")
+	if err := os.WriteFile(filepath.Join(dir, "idem.go"), original, 0644); err != nil {
+		t.Fatal(err)
+	}
+	rt := newTestRuntime(t, nil)
+	rt.workspaceDir = dir
+	ver := hashVersion(original)
+
+	// (a) Same key + same params -> both succeed with identical APPLIED result.
+	var wg sync.WaitGroup
+	results := make([]*protocol.ApplyEditResult, 2)
+	errs := make([]*protocol.OumvError, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+				SessionID:       "s1",
+				IdempotencyKey:  "k-same",
+				Path:            "idem.go",
+				Mode:            "replace",
+				ExpectedVersion: ver,
+				Replacement:     "package target\n\nvar Value = 2\n",
+			})
+		}(i)
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatalf("expected both identical retries to succeed, got errs=%+v", errs)
+	}
+	if results[0].NewVersion != results[1].NewVersion {
+		t.Fatalf("expected identical replay versions, got %s vs %s", results[0].NewVersion, results[1].NewVersion)
+	}
+
+	// (b) Same key + different params -> exactly one succeeds and one gets idempotency_key_reused.
+	ver2 := results[0].NewVersion
+	okCount, reusedCount := 0, 0
+	var mu sync.Mutex
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			val := "3"
+			if idx == 1 {
+				val = "4"
+			}
+			_, err := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+				SessionID:       "s1",
+				IdempotencyKey:  "k-diff",
+				Path:            "idem.go",
+				Mode:            "replace",
+				ExpectedVersion: ver2,
+				Replacement:     "package target\n\nvar Value = " + val + "\n",
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				okCount++
+			} else if data, _ := err.Data.(map[string]interface{}); data["reason"] == "idempotency_key_reused" {
+				reusedCount++
+			} else {
+				t.Errorf("unexpected error: %+v", err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if okCount != 1 || reusedCount != 1 {
+		t.Fatalf("expected 1 success and 1 idempotency_key_reused, got ok=%d reused=%d", okCount, reusedCount)
+	}
+}

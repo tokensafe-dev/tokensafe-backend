@@ -4779,8 +4779,9 @@ final class Adapter
     public ?string $dbPasswordEnv;
     /** §14.2 workspace policy: keep the capability, refuse every query. */
     public bool $queryDisabled;
-    /** @var array<string,PDO> cached read-only PDO connections keyed by DSN/user/password hash */
-    private array $pdoCache = [];
+    /** Cached read-only PDO connection keyed by DSN/user/password hash */
+    private ?PDO $cachedPdo = null;
+    private ?string $cachedPdoKey = null;
     /** §3 idempotency: sessionId:key -> params hash + the first final result. */
     private array $idempotency = [];
     private const IDEMPOTENCY_LIMIT = 1024;
@@ -4806,7 +4807,7 @@ final class Adapter
 
     public function __destruct()
     {
-        $this->pdoCache = [];
+        $this->evictReadOnlyPdo();
     }
 
     /** Wire 1.11.0: sha256 of the configured auth token; empty when none is set. */
@@ -5058,13 +5059,15 @@ final class Adapter
      * connection is opened, the connection itself is put in read-only mode where the
      * driver supports it, and a statement that produces no result set is refused.
      */
-    private function getReadOnlyPdo(): PDO
+    /** @return array{0: PDO, 1: bool} [connection, fromCache] */
+    private function getReadOnlyPdo(): array
     {
         $password = $this->dbPasswordEnv !== null ? (getenv($this->dbPasswordEnv) ?: null) : null;
         $cacheKey = $this->dbDsn . "\0" . $this->dbUser . "\0" . hash('sha256', (string) ($password ?? ''));
-        if (isset($this->pdoCache[$cacheKey])) {
-            return $this->pdoCache[$cacheKey];
+        if ($this->cachedPdo !== null && $this->cachedPdoKey === $cacheKey) {
+            return [$this->cachedPdo, true];
         }
+        $this->evictReadOnlyPdo();
         $pdo = new PDO(
             $this->dbDsn,
             $this->dbUser !== '' ? $this->dbUser : null,
@@ -5076,13 +5079,33 @@ final class Adapter
             // A read-only connection: a write that slips past the allow-list still fails.
             $pdo->exec('PRAGMA query_only = 1');
         }
-        $this->pdoCache[$cacheKey] = $pdo;
-        return $pdo;
+        $this->cachedPdo = $pdo;
+        $this->cachedPdoKey = $cacheKey;
+        return [$pdo, false];
     }
 
     private function evictReadOnlyPdo(): void
     {
-        $this->pdoCache = [];
+        $this->cachedPdo = null;
+        $this->cachedPdoKey = null;
+    }
+
+    private static function isTransientPdoError(\PDOException $error): bool
+    {
+        $info = is_array($error->errorInfo) ? $error->errorInfo : [];
+        $state = (string) ($info[0] ?? $error->getCode());
+        if (str_starts_with($state, '08') || in_array($state, ['57P01', '57P02', '57P03'], true)) {
+            return true;
+        }
+        $driverCode = isset($info[1]) ? (int) $info[1] : 0;
+        if ($driverCode === 2006 || $driverCode === 2013) {
+            return true;
+        }
+        $msg = strtolower($error->getMessage());
+        return str_contains($msg, 'server has gone away')
+            || str_contains($msg, 'lost connection')
+            || str_contains($msg, 'broken pipe')
+            || str_contains($msg, 'connection reset');
     }
 
     private function query(array $params): array
@@ -5108,10 +5131,10 @@ final class Adapter
         $limit = max(1, min((int) ($params['limit'] ?? 100), 1000));
         $bindings = is_array($params['params'] ?? null) ? array_values($params['params']) : [];
         $started = microtime(true);
-        $usedCached = !empty($this->pdoCache);
         for ($attempt = 0; $attempt < 2; $attempt++) {
+            $usedCached = false;
             try {
-                $pdo = $this->getReadOnlyPdo();
+                [$pdo, $usedCached] = $this->getReadOnlyPdo();
                 $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
                 if ($driver === 'mysql') {
                     $pdo->exec('SET TRANSACTION READ ONLY');
@@ -5163,10 +5186,11 @@ final class Adapter
             } catch (OumvError $error) {
                 throw $error;
             } catch (\PDOException $error) {
-                $this->evictReadOnlyPdo();
-                if ($usedCached && $attempt === 0) {
-                    $usedCached = false;
-                    continue;
+                if (self::isTransientPdoError($error)) {
+                    $this->evictReadOnlyPdo();
+                    if ($usedCached && $attempt === 0) {
+                        continue;
+                    }
                 }
                 throw new OumvError(-32603, 'INTERNAL_ERROR: query failed: ' . $error->getMessage(),
                     ['reason' => 'query_failed']);
@@ -5203,7 +5227,7 @@ final class Adapter
             || preg_match('/^PRAGMA\s+(?:[A-Z0-9_]+\.)?(WRITABLE_SCHEMA|JOURNAL_MODE|SYNCHRONOUS|FOREIGN_KEYS|TEMP_STORE|LOCKING_MODE|AUTO_VACUUM|USER_VERSION|APPLICATION_ID|QUERY_ONLY|WAL_CHECKPOINT|BUSY_TIMEOUT|CACHE_SIZE|MMAP_SIZE|OPTIMIZE|INCREMENTAL_VACUUM|SHRINK_MEMORY|RECURSIVE_TRIGGERS|IGNORE_CHECK_CONSTRAINTS|TRUSTED_SCHEMA)\b/i', $single))) {
             return false;
         }
-        $forbidden = '/\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|EXEC|EXECUTE|LOAD|IMPORT|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|GRANT|REVOKE|LOCK|SET|LOAD_FILE|LO_EXPORT|LO_IMPORT|WRITABLE_SCHEMA)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b/i';
+        $forbidden = '/\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|EXEC|EXECUTE|LOAD|IMPORT|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|GRANT|REVOKE|LOCK|SET|LOAD_FILE|LO_EXPORT|LO_IMPORT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|PG_STAT_FILE|PG_WRITE_FILE|DBLINK|DBLINK_EXEC|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|SET_CONFIG|WRITABLE_SCHEMA)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b/i';
         return preg_match($forbidden, $single) !== 1;
     }
 
@@ -5224,19 +5248,54 @@ final class Adapter
                 $i = $nl + 1;
                 continue;
             }
+            if ($ch === '#') {
+                return null;
+            }
+            if ($ch === '$') {
+                if ($next === '$') {
+                    return null;
+                }
+                if ($next !== '' && (ctype_alpha($next) || $next === '_')) {
+                    $j = $i + 2;
+                    while ($j < $len && (ctype_alnum($sql[$j]) || $sql[$j] === '_')) {
+                        $j++;
+                    }
+                    if ($j < $len && $sql[$j] === '$') {
+                        return null;
+                    }
+                }
+            }
             if ($ch === '/' && $next === '*') {
-                $end = strpos($sql, '*/', $i + 2);
-                if ($end === false) {
+                if ($i + 2 < $len && $sql[$i + 2] === '!') {
+                    return null;
+                }
+                $j = $i + 2;
+                $closed = false;
+                while ($j + 1 < $len) {
+                    if ($sql[$j] === '/' && $sql[$j + 1] === '*') {
+                        return null;
+                    }
+                    if ($sql[$j] === '*' && $sql[$j + 1] === '/') {
+                        $j += 2;
+                        $closed = true;
+                        break;
+                    }
+                    $j++;
+                }
+                if (!$closed) {
                     return null;
                 }
                 $out .= ' ';
-                $i = $end + 2;
+                $i = $j;
                 continue;
             }
             if ($ch === "'" || $ch === '"' || $ch === '`') {
                 $quote = $ch;
                 $i++;
                 while ($i < $len) {
+                    if ($quote === "'" && $sql[$i] === '\\' && $i + 1 < $len && $sql[$i + 1] === "'") {
+                        return null;
+                    }
                     if ($sql[$i] === $quote) {
                         if ($i + 1 < $len && $sql[$i + 1] === $quote) {
                             $i += 2;
@@ -5773,7 +5832,8 @@ function oumv_serve_http(Adapter $adapter, array $options): void
     }
 
     $contentType = (string) ($_SERVER['CONTENT_TYPE'] ?? $_SERVER['HTTP_CONTENT_TYPE'] ?? '');
-    if (stripos($contentType, 'application/json') !== 0) {
+    $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+    if ($mediaType !== 'application/json') {
         oumv_http_respond(415, oumv_error_envelope(null, new OumvError(-32600, 'INVALID_REQUEST: Content-Type must be application/json')));
         return;
     }

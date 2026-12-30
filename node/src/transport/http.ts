@@ -62,7 +62,12 @@ export function guardOrigin(policy: OriginPolicy, req: IncomingMessage, res: Ser
     return false;
   }
   if (fetchSite === 'cross-site' && rawOrigin) {
-    const normalized = rawOrigin.replace(/\/+$/, '').toLowerCase();
+    let normalized = rawOrigin.replace(/\/+$/, '').toLowerCase();
+    try {
+      normalized = new URL(rawOrigin).origin.toLowerCase();
+    } catch {
+      // Keep raw fallback so malformed origins are rejected below.
+    }
     if (!policy.allowedOrigins.has(normalized)) {
       res.statusCode = 403;
       res.setHeader('Content-Type', 'application/json');
@@ -205,9 +210,9 @@ export function createHttpHandler(options: HttpHandlerOptions) {
     if (rawBody !== undefined && rawBody.length > maxBodyBytes) {
       return replyTooLarge();
     }
-    if (preParsed !== undefined && typeof preParsed === 'object' && !rawBody && !hasDeclaredLength) {
-      // Without a Content-Length header, fall back to measuring the serialized form
-      // so a pre-parsed body cannot bypass §2.2.
+    if (preParsed !== undefined && typeof preParsed === 'object' && !rawBody) {
+      // Always measure pre-parsed bodies: compressed Content-Encoding payloads can
+      // carry a small Content-Length while expanding past maxBodyBytes (§2.2).
       if (Buffer.byteLength(JSON.stringify(preParsed), 'utf-8') > maxBodyBytes) {
         return replyTooLarge();
       }

@@ -32,7 +32,7 @@ MAX_BODY_BYTES = 8 * 1024 * 1024
 
 # Keep in step with python/pyproject.toml [project].version. The discovery
 # descriptor advertises it to the workspace registry.
-PACKAGE_VERSION = "0.12.0"
+from tokensafe_python.version import __version__ as PACKAGE_VERSION
 
 
 def discover_db_engine(app, *, include_dependency_overrides: bool = False) -> Optional[Any]:

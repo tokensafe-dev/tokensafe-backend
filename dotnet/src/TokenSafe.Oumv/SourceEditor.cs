@@ -69,7 +69,7 @@ public sealed class SourceEditor
             ? Path.GetFullPath(path)
             : Path.GetFullPath(Path.Combine(Root, path));
 
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var realRoot = RealPath(Root, 0);
         var realCandidate = RealPath(candidate, 0);
         if (!realCandidate.Equals(realRoot, comparison) && !realCandidate.StartsWith(realRoot + Path.DirectorySeparatorChar, comparison))

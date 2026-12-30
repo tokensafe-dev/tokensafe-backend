@@ -102,6 +102,16 @@ func TestReadQueryRejectsAdversarialSQL(t *testing.T) {
 		`IMPORT table_x`,
 		`SELECT /* unclosed comment`,
 		`SELECT 'unclosed string`,
+		`SELECT 1 /*!50000 INTO OUTFILE '/tmp/x' */`,
+		`SELECT /* /* */ ' */ ; DROP TABLE users; -- '`,
+		`WITH a AS (SELECT $$'$$), b AS (DELETE FROM users RETURNING *) SELECT * FROM b`,
+		`SELECT $tag$hello$tag$`,
+		`SELECT 1 # ' \n DROP TABLE users -- '`,
+		`SELECT 'x\' ' DROP TABLE users -- '`,
+		`PRAGMA optimize`,
+		`SELECT pg_read_file('/etc/passwd')`,
+		`SELECT dblink('host=evil', 'SELECT 1')`,
+		`SELECT set_config('search_path', 'public', false)`,
 	}
 	for _, stmt := range cases {
 		if _, err := sandbox.ReadQuery(context.Background(), stmt, nil, 10); err == nil {

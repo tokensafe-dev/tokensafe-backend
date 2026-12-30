@@ -800,6 +800,18 @@ public sealed class RuntimeTests : IDisposable
             "ROLLBACK",
             "SAVEPOINT s1",
             "RELEASE s1",
+            "SELECT 1 /*!50000 INTO OUTFILE '/tmp/x' */",
+            "SELECT /* /* */ ' */ ; DROP TABLE fixture; -- '",
+            "WITH a AS (SELECT $$'$$), b AS (DELETE FROM fixture RETURNING *) SELECT * FROM b",
+            "SELECT $tag$hello$tag$",
+            "SELECT 1 # ' \n DROP TABLE fixture -- '",
+            "SELECT 'x\\' ' DROP TABLE fixture -- '",
+            "SET search_path TO public",
+            "SELECT LOAD_FILE('/etc/passwd')",
+            "SELECT LO_EXPORT(1, '/tmp/x')",
+            "SELECT pg_read_file('/etc/passwd')",
+            "SELECT dblink('host=evil', 'SELECT 1')",
+            "SELECT set_config('search_path', 'public', false)",
         })
         {
             var refused = await Call("oumv/query", new JsonObject { ["sql"] = sql });
