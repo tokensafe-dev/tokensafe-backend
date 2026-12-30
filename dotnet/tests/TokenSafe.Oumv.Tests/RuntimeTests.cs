@@ -666,6 +666,8 @@ public sealed class RuntimeTests : IDisposable
 
         Assert.Null(response!["error"]);
         Assert.Equal(2, response["result"]!["edits"]!.AsArray().Count);
+        Assert.Equal("batch_a.cs", response["result"]!["edits"]![0]!["path"]!.GetValue<string>());
+        Assert.Equal("batch_b.cs", response["result"]!["edits"]![1]!["path"]!.GetValue<string>());
         Assert.Equal("APPLIED", response["result"]!["status"]!.GetValue<string>());
         Assert.True(File.Exists(Path.Combine(_workspace, "batch_a.cs")));
         Assert.True(File.Exists(Path.Combine(_workspace, "batch_b.cs")));

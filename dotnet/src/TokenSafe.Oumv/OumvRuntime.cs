@@ -1244,7 +1244,7 @@ public sealed class OumvRuntime
                         new Dictionary<string, object?> { ["reason"] = "file_exists" }));
                 var syntax = _editor.Check(absolute, replacement);
                 if (syntax.Status == "failed") throw fail(SyntaxError(syntax));
-                staged.Add(new StagedEdit(absolute, key, replacement, null, true, 0, false));
+                staged.Add(new StagedEdit(absolute, _editor.Relative(absolute), replacement, null, true, 0, false));
                 continue;
             }
 
@@ -1290,7 +1290,7 @@ public sealed class OumvRuntime
                     new Dictionary<string, object?> { ["reason"] = "version_mismatch", ["expected"] = expectedVersion, ["current"] = currentVersion, ["changedLines"] = diff.ChangedLines, ["compactDiff"] = diff.CompactDiff }));
             }
 
-            staged.Add(new StagedEdit(absolute, key, stagedContent, rawBytes, false, hunksApplied, hasUtf8Bom));
+            staged.Add(new StagedEdit(absolute, _editor.Relative(absolute), stagedContent, rawBytes, false, hunksApplied, hasUtf8Bom));
         }
 
         var written = new List<StagedEdit>(staged.Count);
