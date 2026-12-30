@@ -3,6 +3,8 @@ import express from 'express';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { OumvRuntime, mountTokensafe } from '../src/index.js';
+import { createHttpHandler } from '../src/transport/http.js';
+import { Readable } from 'node:stream';
 
 /**
  * Spec §12 transport auth: a configured token is never optional (no fail-open),
@@ -75,5 +77,68 @@ describe('transport auth', () => {
   it('requireAuth without a token refuses everything (no credential to compare)', async () => {
     const live = await start({ requireAuth: true });
     expect((await observe({}, live.rpcUrl)).status).toBe(401);
+  });
+
+  it('falls through blank X-OUMV-Auth-Token to a valid Bearer token', async () => {
+    const live = await start({ authToken: 'secret-token' });
+    const res = await observe(
+      { 'X-OUMV-Auth-Token': '   ', Authorization: 'Bearer secret-token' },
+      live.rpcUrl
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it('returns data.reason token_required_non_loopback for remote peer without token', async () => {
+    const runtime = new OumvRuntime({ workspaceDir: process.cwd() });
+    const handler = createHttpHandler({ runtime });
+    const req = Object.assign(Readable.from(['{}']), {
+      method: 'POST',
+      url: '/__oumv/rpc',
+      headers: { host: '127.0.0.1:3000', 'content-type': 'application/json' },
+      socket: { remoteAddress: '10.0.0.5' },
+    }) as any;
+    let body = '';
+    const res = {
+      statusCode: 0,
+      setHeader() {},
+      on() {},
+      end(chunk?: string) {
+        body = String(chunk ?? '');
+      },
+    } as any;
+    await handler(req, res);
+    expect(res.statusCode).toBe(403);
+    const parsed = JSON.parse(body);
+    expect(parsed.error.code).toBe(-32007);
+    expect(parsed.error.data.reason).toBe('token_required_non_loopback');
+  });
+
+  it('returns 413 and destroys request stream when body exceeds maxBodyBytes', async () => {
+    const runtime = new OumvRuntime({ workspaceDir: process.cwd() });
+    const handler = createHttpHandler({ runtime, maxBodyBytes: 16 });
+    let destroyed = false;
+    let finishCb: (() => void) | undefined;
+    const req = Object.assign(Readable.from([Buffer.alloc(64, 'a')]), {
+      method: 'POST',
+      url: '/__oumv/rpc',
+      headers: { host: '127.0.0.1:3000', 'content-type': 'application/json', 'content-length': '64' },
+      socket: { remoteAddress: '127.0.0.1' },
+      destroy() {
+        destroyed = true;
+      },
+    }) as any;
+    const res = {
+      statusCode: 0,
+      setHeader() {},
+      on(event: string, cb: () => void) {
+        if (event === 'finish') finishCb = cb;
+      },
+      end() {
+        finishCb?.();
+      },
+    } as any;
+    await handler(req, res);
+    expect(res.statusCode).toBe(413);
+    expect(destroyed).toBe(true);
   });
 });

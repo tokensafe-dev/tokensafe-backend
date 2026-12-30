@@ -62,12 +62,8 @@ export function guardOrigin(policy: OriginPolicy, req: IncomingMessage, res: Ser
     return false;
   }
   if (fetchSite === 'cross-site' && rawOrigin) {
-    const allowedList = String(process.env.OUMV_ALLOWED_ORIGINS ?? '')
-      .split(',')
-      .map((s) => s.trim().replace(/\/+$/, '').toLowerCase())
-      .filter((s) => s && s !== '*');
     const normalized = rawOrigin.replace(/\/+$/, '').toLowerCase();
-    if (!allowedList.includes(normalized)) {
+    if (!policy.allowedOrigins.has(normalized)) {
       res.statusCode = 403;
       res.setHeader('Content-Type', 'application/json');
       res.end(
@@ -98,17 +94,17 @@ export function isLoopbackAddress(address: string): boolean {
 /** True when the request carries the expected auth token (`X-OUMV-Auth-Token`,
  * the legacy `X-OUMV-Session-Token`, or Bearer). */
 export function isAuthorized(req: IncomingMessage, token: string, requireAuth: boolean): boolean {
-  const provided = String(
-    req.headers['x-oumv-auth-token'] ??
-      req.headers['x-oumv-session-token'] ??
-      (typeof req.headers.authorization === 'string' && req.headers.authorization.toLowerCase().startsWith('bearer ')
-        ? req.headers.authorization.slice(7).trim()
-        : '') ??
-      ''
-  );
+  const headerToken = (value: string | string[] | undefined): string =>
+    typeof value === 'string' ? value.trim() : Array.isArray(value) ? String(value[0] ?? '').trim() : '';
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+  const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const provided =
+    headerToken(req.headers['x-oumv-auth-token']) ||
+    headerToken(req.headers['x-oumv-session-token']) ||
+    bearerToken;
   // A configured token is always required (spec §12): accepting an empty
   // credential because `requireAuth` was not passed is the classic fail-open.
-  if (token) return Boolean(provided) && tokensEqual(provided as string, token);
+  if (token) return Boolean(provided) && tokensEqual(provided, token);
   return !requireAuth;
 }
 
@@ -170,7 +166,9 @@ export function createHttpHandler(options: HttpHandlerOptions) {
       res.setHeader('Content-Type', 'application/json');
       res.end(
         JSON.stringify(
-          failure(null, ERROR_CODES.PERMISSION_DENIED, 'PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token')
+          failure(null, ERROR_CODES.PERMISSION_DENIED, 'PERMISSION_DENIED: a non-loopback peer requires an OUMV auth token', {
+            reason: 'token_required_non_loopback',
+          })
         )
       );
       return true;
@@ -190,20 +188,28 @@ export function createHttpHandler(options: HttpHandlerOptions) {
     // Fastify's raw parser hands us the buffered bytes verbatim.
     const preParsed = (req as any).body;
     const rawBody = Buffer.isBuffer(preParsed) ? preParsed : undefined;
-    if (rawBody !== undefined && rawBody.length > maxBodyBytes) {
+    const replyTooLarge = (): true => {
       res.statusCode = 413;
       res.setHeader('Content-Type', 'application/json');
+      res.on('finish', () => req.destroy());
       res.end(JSON.stringify(failure(null, ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: body too large')));
       return true;
+    };
+    const rawContentLength = req.headers['content-length'];
+    const declaredLength =
+      rawContentLength !== undefined && String(rawContentLength).trim() !== '' ? Number(rawContentLength) : NaN;
+    const hasDeclaredLength = Number.isFinite(declaredLength) && declaredLength >= 0;
+    if (hasDeclaredLength && declaredLength > maxBodyBytes) {
+      return replyTooLarge();
     }
-    if (preParsed !== undefined && typeof preParsed === 'object' && !rawBody) {
-      // The parser already buffered it, so the limit is checked on the serialized
-      // form — a pre-parsed body must not become a hole in §2.2.
+    if (rawBody !== undefined && rawBody.length > maxBodyBytes) {
+      return replyTooLarge();
+    }
+    if (preParsed !== undefined && typeof preParsed === 'object' && !rawBody && !hasDeclaredLength) {
+      // Without a Content-Length header, fall back to measuring the serialized form
+      // so a pre-parsed body cannot bypass §2.2.
       if (Buffer.byteLength(JSON.stringify(preParsed), 'utf-8') > maxBodyBytes) {
-        res.statusCode = 413;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify(failure(null, ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: body too large')));
-        return true;
+        return replyTooLarge();
       }
     }
     const chunks: Buffer[] = [];
@@ -213,10 +219,7 @@ export function createHttpHandler(options: HttpHandlerOptions) {
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         size += buffer.length;
         if (size > maxBodyBytes) {
-          res.statusCode = 413;
-          res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify(failure(null, ERROR_CODES.INVALID_REQUEST, 'INVALID_REQUEST: body too large')));
-          return true;
+          return replyTooLarge();
         }
         chunks.push(buffer);
       }

@@ -18,7 +18,19 @@ command -v java >/dev/null 2>&1 || { echo "java (JDK 17+) is required" >&2; exit
 command -v javac >/dev/null 2>&1 || { echo "javac (JDK 17+) is required" >&2; exit 2; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/oumv-java-selftest.XXXXXX")"
+kill_tree() {
+  local pid="$1"
+  local child
+  for child in $(pgrep -P "$pid" 2>/dev/null || true); do
+    kill_tree "$child"
+  done
+  kill "$pid" 2>/dev/null || true
+}
 cleanup() {
+  local child
+  for child in $(pgrep -P "$$" 2>/dev/null || true); do
+    kill_tree "$child"
+  done
   rm -rf "$WORK"
 }
 trap cleanup EXIT

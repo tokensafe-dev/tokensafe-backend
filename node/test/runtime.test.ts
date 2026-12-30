@@ -755,6 +755,47 @@ describe('OumvRuntime core', () => {
       });
       expect(built.status).toBe('passed');
     });
+
+    it('blocks adversarial SQL in oumv/query', async () => {
+      const workspace = createWorkspace();
+      cleanup = workspace.cleanup;
+      const executed: string[] = [];
+      const runtime = new OumvRuntime({
+        workspaceDir: workspace.dir,
+        sandbox: {
+          db: {
+            query: async (sql) => {
+              executed.push(sql);
+              return { columns: ['ok'], rows: [[1]] };
+            },
+          },
+        },
+      });
+      for (const badSql of [
+        "SELECT 'a\\'; COMMIT; DROP TABLE users; --'",
+        'PRAGMA query_only(0)',
+        'PRAGMA journal_mode(WAL)',
+        'PRAGMA writable_schema = 1',
+        'WITH d AS (DELETE FROM items RETURNING id) SELECT * FROM d',
+        'SELECT /* ; */ 1; DROP TABLE items',
+        'COMMIT',
+        'ROLLBACK',
+        'BEGIN',
+        'RELEASE sp1',
+        'SAVEPOINT sp1',
+        'EXEC sp_help',
+        'EXECUTE stmt',
+        'LOAD ext',
+        'IMPORT tbl',
+        'SELECT /* unclosed comment',
+        "SELECT 'unclosed string",
+      ]) {
+        await expect(runtime.query({ sql: badSql })).rejects.toMatchObject({ code: -32003 });
+      }
+      expect(executed).toEqual([]);
+      const ok: any = await runtime.query({ sql: 'SELECT 1' });
+      expect(ok.rows).toEqual([[1]]);
+    });
   });
 
 });

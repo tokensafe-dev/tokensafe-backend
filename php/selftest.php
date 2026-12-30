@@ -359,6 +359,70 @@ check('getSource traversal is -32003', errorCode(rpc('oumv/getSource', ['path' =
 check('applyEdit missing file is -32009', errorCode(rpc('oumv/applyEdit', ['path' => 'conformance/missing.php', 'replacement' => "<?php\n", 'expectedVersion' => occ('')])) === -32009);
 check('applyEdit traversal is -32003', errorCode(rpc('oumv/applyEdit', ['path' => '../outside.php', 'replacement' => "<?php\n"])) === -32003);
 check('applyEdit .env is -32003', errorCode(rpc('oumv/applyEdit', ['path' => '.env', 'replacement' => 'x'])) === -32003);
+$envSymlink = $root . '/.env';
+if (is_link($envSymlink) || file_exists($envSymlink)) {
+    @unlink($envSymlink);
+}
+if (@symlink($root . '/routes/web.php', $envSymlink)) {
+    check('getSource symlink named .env is -32003', errorCode(rpc('oumv/getSource', ['path' => '.env'])) === -32003);
+    check('applyEdit symlink named .env is -32003', errorCode(rpc('oumv/applyEdit', ['path' => '.env', 'replacement' => 'x'])) === -32003);
+    @unlink($envSymlink);
+}
+
+// --- oumv/query: adversarial SQL + cached PDO reuse ------------------------
+if (extension_loaded('pdo_sqlite')) {
+    $qdb = $root . '/../oumv-php-query-selftest.sqlite';
+    @unlink($qdb);
+    $setup = new PDO('sqlite:' . $qdb);
+    $setup->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $setup->exec('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)');
+    $setup->exec("INSERT INTO items (id, name) VALUES (1, 'ok')");
+    $setup = null;
+    $qProc = proc_open([$phpBinary, $adapter, '--root', $root, '--stdio', '--db', 'sqlite:' . $qdb], $descriptors, $qPipes, null, getenv());
+    check('query child starts', is_resource($qProc));
+    if (is_resource($qProc)) {
+        $qId = 0;
+        $qRpc = static function (string $method, array $params) use ($qPipes, &$qId): array {
+            $qId++;
+            fwrite($qPipes[0], json_encode(['jsonrpc' => '2.0', 'id' => $qId, 'method' => $method, 'params' => $params], JSON_UNESCAPED_SLASHES) . "\n");
+            fflush($qPipes[0]);
+            $line = fgets($qPipes[1]);
+            $decoded = is_string($line) ? json_decode(trim($line), true) : null;
+            return is_array($decoded) ? $decoded : [];
+        };
+        $qHs = $qRpc('oumv/handshake', ['protocolVersion' => '1.11.0']);
+        $qSid = (string) ($qHs['result']['sessionId'] ?? '');
+        $q1 = $qRpc('oumv/query', ['sessionId' => $qSid, 'sql' => 'SELECT id, name FROM items']);
+        check('query SELECT returns row', ($q1['result']['rowCount'] ?? 0) === 1);
+        $q2 = $qRpc('oumv/query', ['sessionId' => $qSid, 'sql' => 'SELECT COUNT(*) FROM items']);
+        check('query cached PDO second SELECT succeeds', ($q2['result']['rows'][0][0] ?? 0) == 1);
+        foreach ([
+            "SELECT '\\'; DROP TABLE items; --'" => 'backslash-quote escape',
+            'PRAGMA query_only(0)' => 'functional PRAGMA query_only(0)',
+            'PRAGMA journal_mode(WAL)' => 'functional PRAGMA journal_mode(WAL)',
+            'PRAGMA cache_size = 10' => 'PRAGMA cache_size =',
+            'SELECT 1 /* unclosed' => 'unclosed block comment',
+            "SELECT 'unclosed" => 'unclosed string literal',
+            'BEGIN' => 'BEGIN',
+            'COMMIT' => 'COMMIT',
+            'ROLLBACK' => 'ROLLBACK',
+            'SAVEPOINT s1' => 'SAVEPOINT',
+            'RELEASE s1' => 'RELEASE',
+            'EXEC sp' => 'EXEC',
+            'EXECUTE sp' => 'EXECUTE',
+            'LOAD DATA' => 'LOAD',
+            'IMPORT x' => 'IMPORT',
+        ] as $badSql => $label) {
+            $res = $qRpc('oumv/query', ['sessionId' => $qSid, 'sql' => $badSql]);
+            check("query refuses {$label} with -32003", errorCode($res) === -32003);
+        }
+        fclose($qPipes[0]);
+        fclose($qPipes[1]);
+        fclose($qPipes[2]);
+        proc_close($qProc);
+    }
+    @unlink($qdb);
+}
 check('applyEdit without expectedVersion is -32011', errorCode(rpc('oumv/applyEdit', ['path' => $probePath, 'replacement' => "<?php\n\n\$value = 1;\n"])) === -32011);
 check('applyEdit stale version is -32001', errorCode(rpc('oumv/applyEdit', ['path' => $probePath, 'replacement' => "<?php\n\n\$value = 1;\n", 'expectedVersion' => 'sha256:' . str_repeat('0', 64)])) === -32001);
 check('applyEdit broken code is -32002', errorCode(rpc('oumv/applyEdit', ['path' => $probePath, 'replacement' => "<?php\n\nfunction broken( {\n", 'expectedVersion' => occ($probeOriginal)])) === -32002);

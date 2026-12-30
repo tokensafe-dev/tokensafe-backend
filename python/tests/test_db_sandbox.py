@@ -216,10 +216,36 @@ async def test_query_blocks_mutating_ctes_pragmas_and_comment_bypass():
         "WITH d AS (DELETE FROM items RETURNING id) SELECT * FROM d",
         "SELECT /* ; */ 1; DROP TABLE items",
         "PRAGMA writable_schema = 1",
+        "SELECT 'a\\'; COMMIT; DROP TABLE items; --'",
+        "PRAGMA query_only(0)",
+        "PRAGMA journal_mode(WAL)",
+        "COMMIT",
+        "ROLLBACK",
+        "BEGIN",
+        "RELEASE sp1",
+        "SAVEPOINT sp1",
+        "EXEC sp_help",
+        "EXECUTE stmt",
+        "LOAD ext",
+        "IMPORT tbl",
+        "SELECT /* unclosed comment",
+        "SELECT 'unclosed string",
     ):
         with pytest.raises(OumvError) as excinfo:
             await runtime.handle_oumv_query(sql=bad_sql)
         assert excinfo.value.code == -32003, f"{bad_sql!r} should be blocked"
+
+
+def test_discovery_reports_canonical_protocol_version(tmp_path):
+    import json
+    from tokensafe_python.core.discovery import DiscoveryManager
+    from tokensafe_python.protocol import PROTOCOL_VERSION
+
+    (tmp_path / ".tokensafe").mkdir()
+    mgr = DiscoveryManager(project_root=str(tmp_path))
+    mgr.register_runtime(framework="fastapi", port=8000)
+    data = json.loads((tmp_path / ".tokensafe" / "runtime.json").read_text(encoding="utf-8"))
+    assert data["protocol_version"] == PROTOCOL_VERSION == "1.11.0"
 
 
 async def test_query_truncated_false_when_row_count_equals_limit():

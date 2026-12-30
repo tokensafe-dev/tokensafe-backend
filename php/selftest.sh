@@ -44,10 +44,23 @@ done < <(find "$HERE/testdata" -name '*.php' -print0)
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/oumv-php-selftest.XXXXXX")"
 SERVER_PIDS=()
+kill_tree() {
+  local pid="$1"
+  local child
+  for child in $(pgrep -P "$pid" 2>/dev/null || true); do
+    kill_tree "$child"
+  done
+  kill "$pid" 2>/dev/null || true
+}
 cleanup() {
   for pid in "${SERVER_PIDS[@]:-}"; do
-    kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
+    if [ -n "$pid" ]; then
+      kill_tree "$pid"
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
+  for child in $(pgrep -P "$$" 2>/dev/null || true); do
+    kill_tree "$child"
   done
   rm -rf "$TMP"
 }

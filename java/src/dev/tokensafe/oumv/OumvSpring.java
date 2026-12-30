@@ -18,7 +18,7 @@ package dev.tokensafe.oumv;
  *   - verify runs the real configured command (default `javac {file}`) and reports
  *     its real exit status; it never claims an HTTP dispatch it did not perform.
  *
- * Wire contract: OUMV wire 1.7.0, backend profile, including the §4.1 result
+ * Wire contract: OUMV wire 1.11.0, backend profile, including the §4.1 result
  * versioning, §3 correlation/cancel, the §4.3 batch/preview/index/build
  * extensions, the §4.3 `applyEdit.verify` inline verification and the actionable
  * `-32009` patch-hunk hints (occurrences/nearest + suggestedWindow), and — when
@@ -1092,7 +1092,7 @@ public final class OumvSpring {
                 throw RpcException.security("path_traversal",
                         "path traversal blocked: " + userPath + " escapes the workspace boundary");
             }
-            if (sensitive(real)) {
+            if (sensitive(candidate) || sensitive(real)) {
                 throw RpcException.security("sensitive_path",
                         "access to a credential or VCS-internal path is refused: " + userPath);
             }
@@ -2559,6 +2559,9 @@ public final class OumvSpring {
         final Deque<Long> internalErrors = new ArrayDeque<>();
         final Object mutateLock = new Object();
         final Object indexLock = new Object();
+        final Object queryLock = new Object();
+        Connection cachedDbConnection;
+        String cachedDbKey;
         // §3 idempotency (wire 1.6.0): sessionId:key -> params hash + the first
         // final result, bounded by size and TTL.
         static final int IDEMPOTENCY_LIMIT = 1024;
@@ -2896,6 +2899,8 @@ public final class OumvSpring {
             long requestedTtl = Sessions.clampTtl(intParam(params, "sessionTtlSeconds", 0));
             long requestedRateLimit = intParam(params, "rateLimitRequests", 0);
             String sessionId = sessions.create(requestedTtl, requestedRateLimit, Sessions.fingerprint(opts.token));
+            Map<String, Object> sessionsCap = map("ttlSeconds", true, "cancel", true,
+                    "idempotency", !opts.readOnly ? true : null, "rateLimit", true);
             Map<String, Object> capabilities = map(
                     "observe", map("levels", levels, "formats", list("json")),
                     // Causality is advertised only when a real dispatch can be observed:
@@ -2907,14 +2912,13 @@ public final class OumvSpring {
                     // (--no-query) keeps it advertised and refuses every call instead.
                     "observeQuery", map("readOnly", !blank(opts.dbUrl)),
                     // Wire 1.8.0: the per-session request budget is negotiated at handshake.
-                    "sessions", map("ttlSeconds", true, "cancel", true,
-                            "idempotency", !opts.readOnly ? true : null, "rateLimit", true),
+                    "sessions", sessionsCap,
                     "transports", list(opts.stdio ? "stdio" : "http"));
             if (opts.readOnly) {
                 // §8.5: no writing pillar is advertised because none is registered, and
                 // `sessions.idempotency` describes applyEdit/previewEdit replay — it goes too.
                 capabilities.put("readOnly", true);
-                ((Map<String, Object>) capabilities.get("sessions")).remove("idempotency");
+                sessionsCap.remove("idempotency");
             } else {
                 capabilities.put("mutate", map("occ", true, "syntaxGuard", true, "multiFile", true,
                         "preview", true, "inlineVerify", true));
@@ -4074,16 +4078,19 @@ public final class OumvSpring {
 
         private static final java.util.regex.Pattern FORBIDDEN_READ_SQL_KEYWORDS =
                 java.util.regex.Pattern.compile(
-                        "\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|MERGE|UPSERT|CALL|EXEC|EXECUTE|ATTACH|DETACH|VACUUM|REINDEX|GRANT|REVOKE|COPY|LOAD|IMPORT|WRITABLE_SCHEMA)\\b");
+                        "\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|MERGE|UPSERT|CALL|EXEC|EXECUTE|ATTACH|DETACH|VACUUM|REINDEX|GRANT|REVOKE|COPY|LOAD|IMPORT|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|WRITABLE_SCHEMA)\\b");
 
         private static final java.util.regex.Pattern INTO_OUTFILE_PATTERN =
                 java.util.regex.Pattern.compile("\\bINTO\\s+(OUTFILE|DUMPFILE)\\b");
 
         private static final java.util.regex.Pattern MUTATING_PRAGMA_PATTERN =
                 java.util.regex.Pattern.compile(
-                        "^PRAGMA\\s+(?:[A-Z0-9_]+\\.)?(WRITABLE_SCHEMA|JOURNAL_MODE|SYNCHRONOUS|FOREIGN_KEYS|TEMP_STORE|LOCKING_MODE|AUTO_VACUUM|USER_VERSION|APPLICATION_ID)\\b");
+                        "^PRAGMA\\s+(?:[A-Z0-9_]+\\.)?(WRITABLE_SCHEMA|JOURNAL_MODE|SYNCHRONOUS|FOREIGN_KEYS|TEMP_STORE|LOCKING_MODE|AUTO_VACUUM|USER_VERSION|APPLICATION_ID|QUERY_ONLY|WAL_CHECKPOINT|BUSY_TIMEOUT|CACHE_SIZE|MMAP_SIZE|OPTIMIZE|INCREMENTAL_VACUUM|SHRINK_MEMORY|RECURSIVE_TRIGGERS|IGNORE_CHECK_CONSTRAINTS|TRUSTED_SCHEMA)\\b");
 
-        /** Strip SQL line/block comments and quoted literals so checks inspect syntax only. */
+        /**
+         * Strip SQL line/block comments and quoted literals so checks inspect syntax only.
+         * Returns {@code null} on an unclosed comment or quoted literal (fail closed).
+         */
         static String stripSqlCommentsAndStrings(String sql) {
             StringBuilder out = new StringBuilder(sql.length());
             int n = sql.length();
@@ -4099,29 +4106,40 @@ public final class OumvSpring {
                 }
                 if (ch == '/' && next == '*') {
                     i += 2;
-                    while (i + 1 < n && !(sql.charAt(i) == '*' && sql.charAt(i + 1) == '/')) i++;
-                    i = Math.min(n, i + 2);
+                    boolean closed = false;
+                    while (i + 1 < n) {
+                        if (sql.charAt(i) == '*' && sql.charAt(i + 1) == '/') {
+                            i += 2;
+                            closed = true;
+                            break;
+                        }
+                        i++;
+                    }
+                    if (!closed) {
+                        return null;
+                    }
                     out.append(' ');
                     continue;
                 }
                 if (ch == '\'' || ch == '"' || ch == '`') {
                     char quote = ch;
                     i++;
+                    boolean closed = false;
                     while (i < n) {
                         char cur = sql.charAt(i);
-                        if (cur == '\\' && quote != '"' && i + 1 < n) {
-                            i += 2;
-                            continue;
-                        }
                         if (cur == quote) {
                             if (i + 1 < n && sql.charAt(i + 1) == quote) {
                                 i += 2;
                                 continue;
                             }
                             i++;
+                            closed = true;
                             break;
                         }
                         i++;
+                    }
+                    if (!closed) {
+                        return null;
                     }
                     out.append(quote == '\'' ? " ' ' " : " ident ");
                     continue;
@@ -4133,7 +4151,11 @@ public final class OumvSpring {
         }
 
         static String validateReadOnlySql(String sql) {
-            String stripped = stripSqlCommentsAndStrings(sql).replaceAll("\\s+", " ").trim().toUpperCase(Locale.ROOT);
+            String rawStripped = stripSqlCommentsAndStrings(sql);
+            if (rawStripped == null) {
+                return "unclosed_literal_or_comment";
+            }
+            String stripped = rawStripped.replaceAll("\\s+", " ").trim().toUpperCase(Locale.ROOT);
             while (stripped.endsWith(";")) {
                 stripped = stripped.substring(0, stripped.length() - 1).trim();
             }
@@ -4158,7 +4180,8 @@ public final class OumvSpring {
                 return "mutating_keyword";
             }
             if (stripped.startsWith("PRAGMA ")) {
-                if (stripped.contains("=") || MUTATING_PRAGMA_PATTERN.matcher(stripped).find()) {
+                if (stripped.contains("=") || stripped.contains("(")
+                        || MUTATING_PRAGMA_PATTERN.matcher(stripped).find()) {
                     return "mutating_pragma";
                 }
             }
@@ -4214,82 +4237,91 @@ public final class OumvSpring {
             List<String> columns = new ArrayList<>();
             List<List<Object>> rows = new ArrayList<>();
             boolean truncated = false;
-            try (Connection connection = DriverManager.getConnection(opts.dbUrl, props)) {
-                // Downstream callers cannot promote this connection to a writer.
+            String password = props.getProperty("password", "");
+            String dbKey = opts.dbUrl + "\0" + (opts.dbUser == null ? "" : opts.dbUser) + "\0"
+                    + sha256(password.getBytes(StandardCharsets.UTF_8));
+            String urlLower = opts.dbUrl.toLowerCase(Locale.ROOT);
+            synchronized (queryLock) {
+                Connection connection = null;
+                boolean connectionBroken = false;
                 try {
-                    connection.setReadOnly(true);
-                } catch (SQLException ignored) {
-                    // Some drivers refuse the hint; read-only tx + rollback below still hold.
-                }
-                boolean previousAutoCommit = true;
-                boolean txStarted = false;
-                try {
-                    previousAutoCommit = connection.getAutoCommit();
-                    if (previousAutoCommit) {
-                        connection.setAutoCommit(false);
-                        txStarted = true;
+                    connection = acquireReadOnlyConnection(dbKey, props, urlLower);
+                    boolean previousAutoCommit = true;
+                    boolean txStarted = false;
+                    try {
+                        previousAutoCommit = connection.getAutoCommit();
+                        if (previousAutoCommit) {
+                            connection.setAutoCommit(false);
+                            txStarted = true;
+                        }
+                    } catch (SQLException ignored) {
+                        // Drivers without transaction support fall back to autocommit read.
                     }
-                } catch (SQLException ignored) {
-                    // Drivers without transaction support fall back to autocommit read.
-                }
-                String urlLower = opts.dbUrl.toLowerCase(Locale.ROOT);
-                try (java.sql.Statement ro = connection.createStatement()) {
-                    if (urlLower.startsWith("jdbc:sqlite:")) {
-                        ro.execute("PRAGMA query_only = 1");
-                    } else if (urlLower.startsWith("jdbc:postgresql:")
+                    if (urlLower.startsWith("jdbc:postgresql:")
                             || urlLower.startsWith("jdbc:mysql:")
                             || urlLower.startsWith("jdbc:mariadb:")) {
-                        ro.execute("SET TRANSACTION READ ONLY");
-                    }
-                } catch (SQLException ignored) {
-                    // Driver/DB dialect did not accept session read-only pragma; tx rollback still rolls back writes.
-                }
-                try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                    statement.setMaxRows(limit + 1);
-                    for (int index = 0; index < sqlParams.size(); index++) {
-                        statement.setObject(index + 1, sqlParams.get(index));
-                    }
-                    boolean hasResultSet = statement.execute();
-                    if (!hasResultSet) {
-                        throw RpcException.security("query_forbidden",
-                                "the statement produced no result set; only reads are accepted");
-                    }
-                    try (ResultSet resultSet = statement.getResultSet()) {
-                        ResultSetMetaData meta = resultSet.getMetaData();
-                        int columnCount = meta.getColumnCount();
-                        for (int column = 1; column <= columnCount; column++) {
-                            columns.add(meta.getColumnLabel(column));
+                        try (java.sql.Statement ro = connection.createStatement()) {
+                            ro.execute("SET TRANSACTION READ ONLY");
+                        } catch (SQLException ignored) {
+                            // Driver/DB dialect did not accept session read-only hint; tx rollback still rolls back writes.
                         }
-                        while (resultSet.next()) {
-                            if (rows.size() >= limit) {
-                                truncated = true;
-                                break;
-                            }
-                            List<Object> row = new ArrayList<>(columnCount);
+                    }
+                    try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                        statement.setMaxRows(limit + 1);
+                        for (int index = 0; index < sqlParams.size(); index++) {
+                            statement.setObject(index + 1, sqlParams.get(index));
+                        }
+                        boolean hasResultSet = statement.execute();
+                        if (!hasResultSet) {
+                            throw RpcException.security("query_forbidden",
+                                    "the statement produced no result set; only reads are accepted");
+                        }
+                        try (ResultSet resultSet = statement.getResultSet()) {
+                            ResultSetMetaData meta = resultSet.getMetaData();
+                            int columnCount = meta.getColumnCount();
                             for (int column = 1; column <= columnCount; column++) {
-                                Object value = resultSet.getObject(column);
-                                // JSON-safe: a driver may hand back a binary/blob object.
-                                row.add(value == null || value instanceof Number || value instanceof Boolean
-                                        || value instanceof String ? value : String.valueOf(value));
+                                columns.add(meta.getColumnLabel(column));
                             }
-                            rows.add(row);
+                            while (resultSet.next()) {
+                                if (rows.size() >= limit) {
+                                    truncated = true;
+                                    break;
+                                }
+                                List<Object> row = new ArrayList<>(columnCount);
+                                for (int column = 1; column <= columnCount; column++) {
+                                    Object value = resultSet.getObject(column);
+                                    // JSON-safe: a driver may hand back a binary/blob object.
+                                    row.add(value == null || value instanceof Number || value instanceof Boolean
+                                            || value instanceof String ? value : String.valueOf(value));
+                                }
+                                rows.add(row);
+                            }
+                        }
+                    } finally {
+                        if (txStarted) {
+                            try {
+                                connection.rollback();
+                            } catch (SQLException ignored) {
+                                connectionBroken = true;
+                            }
+                            try {
+                                connection.setAutoCommit(previousAutoCommit);
+                            } catch (SQLException ignored) {
+                                connectionBroken = true;
+                            }
                         }
                     }
+                } catch (SQLException error) {
+                    if (connection == null || isConnectionInvalid(connection)) {
+                        connectionBroken = true;
+                    }
+                    throw new RpcException(-32603, "INTERNAL_ERROR: query failed: " + error.getMessage(),
+                            map("reason", "query_failed", "driver", error.getClass().getSimpleName()));
                 } finally {
-                    if (txStarted) {
-                        try {
-                            connection.rollback();
-                        } catch (SQLException ignored) {
-                        }
-                        try {
-                            connection.setAutoCommit(previousAutoCommit);
-                        } catch (SQLException ignored) {
-                        }
+                    if (connectionBroken) {
+                        closeDbConnectionLocked();
                     }
                 }
-            } catch (SQLException error) {
-                throw new RpcException(-32603, "INTERNAL_ERROR: query failed: " + error.getMessage(),
-                        map("reason", "query_failed", "driver", error.getClass().getSimpleName()));
             }
             return map(
                     "columns", columns,
@@ -4299,6 +4331,64 @@ public final class OumvSpring {
                     "driver", "jdbc",
                     "durationMs", (System.nanoTime() - started) / 1_000_000L,
                     "limit", limit);
+        }
+
+        private Connection acquireReadOnlyConnection(String dbKey, Properties props, String urlLower)
+                throws SQLException {
+            if (cachedDbConnection != null && dbKey.equals(cachedDbKey) && !isConnectionInvalid(cachedDbConnection)) {
+                return cachedDbConnection;
+            }
+            closeDbConnectionLocked();
+            Connection conn = DriverManager.getConnection(opts.dbUrl, props);
+            // Downstream callers cannot promote this connection to a writer.
+            try {
+                conn.setReadOnly(true);
+            } catch (SQLException ignored) {
+                // Some drivers refuse the hint; read-only tx + rollback below still hold.
+            }
+            if (urlLower.startsWith("jdbc:sqlite:")) {
+                try (java.sql.Statement ro = conn.createStatement()) {
+                    ro.execute("PRAGMA query_only = 1");
+                } catch (SQLException ignored) {
+                    // Driver did not accept session read-only pragma; tx rollback still rolls back writes.
+                }
+            }
+            cachedDbConnection = conn;
+            cachedDbKey = dbKey;
+            return conn;
+        }
+
+        private static boolean isConnectionInvalid(Connection conn) {
+            try {
+                if (conn.isClosed()) {
+                    return true;
+                }
+                return !conn.isValid(2);
+            } catch (Throwable ignored) {
+                try {
+                    return conn.isClosed();
+                } catch (SQLException err) {
+                    return true;
+                }
+            }
+        }
+
+        private void closeDbConnectionLocked() {
+            Connection conn = cachedDbConnection;
+            cachedDbConnection = null;
+            cachedDbKey = null;
+            if (conn != null) {
+                try {
+                    conn.close();
+                } catch (SQLException ignored) {
+                }
+            }
+        }
+
+        void closeDbConnection() {
+            synchronized (queryLock) {
+                closeDbConnectionLocked();
+            }
         }
 
         // ---- build (wire 1.6.0, §14.3): run a command, return structured diagnostics
@@ -5726,49 +5816,46 @@ public final class OumvSpring {
                 builder.directory(ws.root.toFile());
                 builder.redirectErrorStream(true);
                 process = builder.start();
-                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-                InputStream stream = process.getInputStream();
-                byte[] chunk = new byte[8192];
-                long deadline = System.currentTimeMillis() + Math.max(1000L, opts.verifyTimeoutMs);
-                boolean timedOut = false;
-                while (true) {
-                    while (stream.available() > 0) {
-                        int read = stream.read(chunk);
-                        if (read < 0) {
-                            break;
-                        }
-                        if (buffer.size() < 200_000) {
-                            buffer.write(chunk, 0, read);
-                        }
-                    }
-                    if (process.isAlive()) {
-                        if (System.currentTimeMillis() > deadline) {
-                            timedOut = true;
-                            process.destroyForcibly();
-                            break;
-                        }
-                        Thread.sleep(10);
-                    } else {
-                        while (stream.available() > 0) {
-                            int read = stream.read(chunk);
-                            if (read < 0) {
-                                break;
-                            }
-                            if (buffer.size() < 200_000) {
-                                buffer.write(chunk, 0, read);
+                final int maxCaptureBytes = 200_000;
+                final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                final InputStream stream = process.getInputStream();
+                Thread drainer = new Thread(() -> {
+                    byte[] chunk = new byte[8192];
+                    try {
+                        int read;
+                        while ((read = stream.read(chunk)) >= 0) {
+                            synchronized (buffer) {
+                                int remaining = maxCaptureBytes - buffer.size();
+                                if (remaining > 0) {
+                                    buffer.write(chunk, 0, Math.min(read, remaining));
+                                }
                             }
                         }
-                        break;
+                    } catch (IOException ignored) {
+                        // Stream closed when process exits or is forcibly destroyed.
                     }
+                }, NAME + "-verify-drain");
+                drainer.setDaemon(true);
+                drainer.start();
+                long timeoutMs = Math.max(1000L, opts.verifyTimeoutMs);
+                boolean finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+                if (!finished) {
+                    process.destroyForcibly();
+                    process.waitFor(500, TimeUnit.MILLISECONDS);
                 }
-                if (timedOut) {
+                drainer.join(500);
+                if (!finished) {
                     run.passed = false;
                     run.exitCode = -1;
                     run.output = "verification timed out after " + opts.verifyTimeoutMs + " ms";
                 } else {
                     run.exitCode = process.exitValue();
                     run.passed = run.exitCode == 0;
-                    run.output = truncate(buffer.toString(StandardCharsets.UTF_8), 4000);
+                    String captured;
+                    synchronized (buffer) {
+                        captured = buffer.toString(StandardCharsets.UTF_8);
+                    }
+                    run.output = truncate(captured, 4000);
                 }
             } catch (IOException err) {
                 throw RpcException.runtimeUnavailable("verify_command_failed",
@@ -6107,6 +6194,7 @@ public final class OumvSpring {
                     serial.shutdownNow();
                 }
                 concurrent.shutdownNow();
+                closeDbConnection();
                 out.flush();
             }
         }
@@ -6162,6 +6250,7 @@ public final class OumvSpring {
             }
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 server.stop(0);
+                closeDbConnection();
                 deleteDescriptor();
             }, NAME + "-shutdown"));
         }
@@ -6197,26 +6286,35 @@ public final class OumvSpring {
                             .getBytes(StandardCharsets.UTF_8));
                     return;
                 }
-                String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
-                if (contentType == null || !contentType.toLowerCase(Locale.ROOT).contains("application/json")) {
-                    send(exchange, 415, Json.stringify(errorResponse(null, -32600,
-                            "INVALID_REQUEST: Content-Type must be application/json",
-                            map("reason", "unsupported_content_type"))).getBytes(StandardCharsets.UTF_8));
-                    return;
-                }
-                if (opts.token != null && !authorized(exchange)) {
-                    send(exchange, 401, Json.stringify(errorResponse(null, -32007,
-                            "PERMISSION_DENIED: missing or invalid session token",
-                            map("reason", "unauthorized"))).getBytes(StandardCharsets.UTF_8));
-                    return;
-                }
-                if ((opts.token == null || opts.token.isEmpty()) && !isLoopbackPeer(exchange)) {
+                // §12: authenticate / enforce loopback peer BEFORE inspecting Content-Type
+                // so unauthenticated non-JSON probes get 401/403, not 415.
+                if (!blank(opts.token)) {
+                    if (!authorized(exchange)) {
+                        send(exchange, 401, Json.stringify(errorResponse(null, -32007,
+                                "PERMISSION_DENIED: missing or invalid session token",
+                                map("reason", "unauthorized"))).getBytes(StandardCharsets.UTF_8));
+                        return;
+                    }
+                } else if (!isLoopbackPeer(exchange)) {
                     // §12: a token authenticates a remote peer; without one the TCP
                     // peer itself must be loopback. Host is spoofable behind a proxy,
                     // the socket peer is not.
                     send(exchange, 403, Json.stringify(errorResponse(null, -32007,
                             "PERMISSION_DENIED: a non-loopback peer requires --token",
                             map("reason", "token_required_non_loopback"))).getBytes(StandardCharsets.UTF_8));
+                    return;
+                }
+                String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+                String mediaType = "";
+                if (contentType != null) {
+                    int semi = contentType.indexOf(';');
+                    mediaType = (semi >= 0 ? contentType.substring(0, semi) : contentType)
+                            .trim().toLowerCase(Locale.ROOT);
+                }
+                if (!"application/json".equals(mediaType)) {
+                    send(exchange, 415, Json.stringify(errorResponse(null, -32600,
+                            "INVALID_REQUEST: Content-Type must be application/json",
+                            map("reason", "unsupported_content_type"))).getBytes(StandardCharsets.UTF_8));
                     return;
                 }
                 byte[] body = readLimited(exchange.getRequestBody(), MAX_BODY_BYTES);

@@ -115,6 +115,16 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. Process JSON-RPC Request body (§2.2 maxBodyBytes -> 413)
+	if r.Body == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(protocol.NewErrorResponse(nil, &protocol.OumvError{
+			Code:    protocol.ErrInvalidRequest,
+			Message: "INVALID_REQUEST: empty request body",
+		}))
+		return
+	}
+	defer r.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBodyBytes+1))
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -125,7 +135,6 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}))
 		return
 	}
-	defer r.Body.Close()
 	if len(body) > MaxBodyBytes {
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
 		return
@@ -155,12 +164,17 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		responses := make([]*protocol.OumvResponse, 0, len(items))
 		for _, item := range items {
-			var probe struct {
-				ID *json.RawMessage `json:"id"`
+			var req protocol.OumvRequest
+			if err := json.Unmarshal(item, &req); err != nil {
+				responses = append(responses, protocol.NewErrorResponse(nil, &protocol.OumvError{
+					Code:    protocol.ErrParseError,
+					Message: "Parse error: " + err.Error(),
+				}))
+				continue
 			}
-			_ = json.Unmarshal(item, &probe)
-			resp := h.dispatcher.Handle(r.Context(), item)
-			if probe.ID == nil {
+			isNotification := req.ID == nil
+			resp := h.dispatcher.handleParsed(r.Context(), &req)
+			if isNotification {
 				// §2.2: a notification (no id) gets no response entry, even when
 				// the method itself answers an error.
 				continue

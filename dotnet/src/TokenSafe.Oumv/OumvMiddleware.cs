@@ -205,7 +205,7 @@ public sealed class OumvMiddleware
                 context.Response.Headers.Allow = isRpc ? "POST, OPTIONS" : "GET, OPTIONS";
                 context.Response.Headers["Access-Control-Allow-Methods"] = isRpc ? "POST, OPTIONS" : "GET, OPTIONS";
                 context.Response.Headers["Access-Control-Allow-Headers"] =
-                    "Content-Type, X-OUMV-Session-Token, Authorization, Last-Event-ID";
+                    "Content-Type, X-OUMV-Auth-Token, X-OUMV-Session-Token, Authorization, Last-Event-ID";
                 context.Response.StatusCode = StatusCodes.Status204NoContent;
                 return;
             }

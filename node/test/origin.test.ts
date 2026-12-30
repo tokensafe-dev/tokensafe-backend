@@ -180,6 +180,20 @@ describe('Express binding cross-site guard', () => {
     expect(await upgrade(live.wsUrl, { Origin: 'https://ide.example' })).toBe(101);
   });
 
+  it('allows Sec-Fetch-Site: cross-site for programmatic allowedOrigins', async () => {
+    const live = await start({ allowedOrigins: ['https://ide.example'] });
+    const allowed = await post(live.rpcUrl, {
+      Origin: 'https://ide.example',
+      'Sec-Fetch-Site': 'cross-site',
+    });
+    expect(allowed.status).toBe(200);
+    const blocked = await post(live.rpcUrl, {
+      Origin: 'https://evil.example',
+      'Sec-Fetch-Site': 'cross-site',
+    });
+    expect(blocked.status).toBe(403);
+  });
+
   it('accepts an allowlisted origin from OUMV_ALLOWED_ORIGINS', async () => {
     process.env.OUMV_ALLOWED_ORIGINS = 'https://env.example, https://other.example';
     try {

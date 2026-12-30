@@ -781,6 +781,47 @@ public sealed class RuntimeTests : IDisposable
 
         var pragmaWrite = await Call("oumv/query", new JsonObject { ["sql"] = "PRAGMA writable_schema = 1" });
         Assert.Equal(OumvErrorCode.SecurityViolation, ErrorCode(pragmaWrite));
+
+        foreach (var sql in new[]
+        {
+            "PRAGMA query_only(0)",
+            "PRAGMA journal_mode(WAL)",
+            "PRAGMA cache_size = 10",
+            "SELECT '\\'; DROP TABLE fixture; --'",
+            "SELECT 1 /* unclosed",
+            "SELECT 'unclosed",
+            "VALUES (1)",
+            "SHOW TABLES",
+            "DESCRIBE fixture",
+            "BEGIN",
+            "COMMIT",
+            "ROLLBACK",
+            "SAVEPOINT s1",
+            "RELEASE s1",
+        })
+        {
+            var refused = await Call("oumv/query", new JsonObject { ["sql"] = sql });
+            Assert.Equal(OumvErrorCode.SecurityViolation, ErrorCode(refused));
+        }
+    }
+
+    [Fact]
+    public async Task ApplyEdit_batch_treats_symlink_alias_as_duplicate_path()
+    {
+        var realPath = Write("real.cs", "public class Real { }\n");
+        var aliasPath = Path.Combine(_workspace, "alias.cs");
+        File.CreateSymbolicLink(aliasPath, realPath);
+        var version = SourceEditor.Version(File.ReadAllBytes(realPath));
+        var response = await Call("oumv/applyEdit", new JsonObject
+        {
+            ["edits"] = new JsonArray
+            {
+                new JsonObject { ["path"] = "real.cs", ["replacement"] = "public class Real { int X; }\n", ["expectedVersion"] = version },
+                new JsonObject { ["path"] = "alias.cs", ["replacement"] = "public class Real { int Y; }\n", ["expectedVersion"] = version },
+            },
+        });
+        Assert.Equal(OumvErrorCode.ValidationFailed, ErrorCode(response));
+        Assert.Equal("duplicate_path", response?["error"]?["data"]?["reason"]?.GetValue<string>());
     }
 
     [Fact]

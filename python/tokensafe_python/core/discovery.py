@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from tokensafe_python.core.session import acquire_lockfile, is_pid_alive
+from tokensafe_python.protocol import PROTOCOL_VERSION
 
 
 class DiscoveryManager:
@@ -47,7 +48,7 @@ class DiscoveryManager:
             "port": port,
             "url": f"http://{host}:{port}{endpoint_path}",
             "rpc_endpoint": f"http://{host}:{port}{endpoint_path}",
-            "protocol_version": "1.0.0",
+            "protocol_version": PROTOCOL_VERSION,
             "session_token": session_token,
             "pid": os.getpid(),
             "started_at": datetime.now(timezone.utc).isoformat(),

@@ -1207,7 +1207,7 @@ public sealed class OumvRuntime
                     new Dictionary<string, object?> { ["reason"] = "path_required" }));
 
             var absolute = _editor.Resolve(path);
-            var key = _editor.Relative(absolute);
+            var key = _editor.CanonicalKey(absolute);
             if (seen.TryGetValue(key, out var previousIndex))
                 throw fail(OumvException.Validation(
                     $"VALIDATION_FAILED: duplicate path in batch (also item {previousIndex})",
@@ -2174,7 +2174,7 @@ public sealed class OumvRuntime
             ("truncated", outcome.Truncated), ("driver", _sandbox.Driver));
     }
 
-    private static string StripSqlCommentsAndStrings(string sql)
+    private static string? StripSqlCommentsAndStrings(string sql)
     {
         var sb = new System.Text.StringBuilder(sql.Length);
         var n = sql.Length;
@@ -2193,8 +2193,18 @@ public sealed class OumvRuntime
             if (ch == '/' && next == '*')
             {
                 i += 2;
-                while (i + 1 < n && !(sql[i] == '*' && sql[i + 1] == '/')) i++;
-                i = Math.Min(n, i + 2);
+                var closed = false;
+                while (i + 1 < n)
+                {
+                    if (sql[i] == '*' && sql[i + 1] == '/')
+                    {
+                        i += 2;
+                        closed = true;
+                        break;
+                    }
+                    i++;
+                }
+                if (!closed) return null;
                 sb.Append(' ');
                 continue;
             }
@@ -2202,14 +2212,10 @@ public sealed class OumvRuntime
             {
                 var quote = ch;
                 i++;
+                var closed = false;
                 while (i < n)
                 {
                     var cur = sql[i];
-                    if (cur == '\\' && quote != '"' && i + 1 < n)
-                    {
-                        i += 2;
-                        continue;
-                    }
                     if (cur == quote)
                     {
                         if (i + 1 < n && sql[i + 1] == quote)
@@ -2218,10 +2224,12 @@ public sealed class OumvRuntime
                             continue;
                         }
                         i++;
+                        closed = true;
                         break;
                     }
                     i++;
                 }
+                if (!closed) return null;
                 sb.Append(quote == '\'' ? " ' ' " : " ident ");
                 continue;
             }
@@ -2233,7 +2241,9 @@ public sealed class OumvRuntime
 
     private static bool IsReadOnlySql(string sql)
     {
-        var stripped = System.Text.RegularExpressions.Regex.Replace(StripSqlCommentsAndStrings(sql), "\\s+", " ").Trim().ToUpperInvariant();
+        var rawStripped = StripSqlCommentsAndStrings(sql);
+        if (rawStripped is null) return false;
+        var stripped = System.Text.RegularExpressions.Regex.Replace(rawStripped, "\\s+", " ").Trim().ToUpperInvariant();
         while (stripped.EndsWith(';')) stripped = stripped[..^1].TrimEnd();
         if (string.IsNullOrEmpty(stripped)) return false;
         if (stripped.Contains(';')) return false;
@@ -2241,21 +2251,21 @@ public sealed class OumvRuntime
         var match = System.Text.RegularExpressions.Regex.Match(stripped, "^[A-Z]+");
         if (!match.Success) return false;
         var keyword = match.Value;
-        if (keyword is not ("SELECT" or "EXPLAIN" or "PRAGMA" or "WITH" or "VALUES" or "SHOW" or "DESCRIBE"))
+        if (keyword is not ("SELECT" or "EXPLAIN" or "PRAGMA" or "WITH"))
             return false;
 
         if (System.Text.RegularExpressions.Regex.IsMatch(
                 stripped,
-                "\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|MERGE|UPSERT|CALL|EXEC|EXECUTE|ATTACH|DETACH|VACUUM|REINDEX|GRANT|REVOKE|COPY|LOAD|IMPORT|WRITABLE_SCHEMA)\\b")
+                "\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|MERGE|UPSERT|CALL|EXEC|EXECUTE|ATTACH|DETACH|VACUUM|REINDEX|GRANT|REVOKE|COPY|LOAD|IMPORT|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|WRITABLE_SCHEMA)\\b")
             || System.Text.RegularExpressions.Regex.IsMatch(stripped, "\\bINTO\\s+(OUTFILE|DUMPFILE)\\b"))
         {
             return false;
         }
 
-        if (keyword == "PRAGMA" && (stripped.Contains('=')
+        if (keyword == "PRAGMA" && (stripped.Contains('=') || stripped.Contains('(')
             || System.Text.RegularExpressions.Regex.IsMatch(
                 stripped,
-                "^PRAGMA\\s+(?:[A-Z0-9_]+\\.)?(WRITABLE_SCHEMA|JOURNAL_MODE|SYNCHRONOUS|FOREIGN_KEYS|TEMP_STORE|LOCKING_MODE|AUTO_VACUUM|USER_VERSION|APPLICATION_ID)\\b")))
+                "^PRAGMA\\s+(?:[A-Z0-9_]+\\.)?(WRITABLE_SCHEMA|JOURNAL_MODE|SYNCHRONOUS|FOREIGN_KEYS|TEMP_STORE|LOCKING_MODE|AUTO_VACUUM|USER_VERSION|APPLICATION_ID|QUERY_ONLY|WAL_CHECKPOINT|BUSY_TIMEOUT|CACHE_SIZE|MMAP_SIZE|OPTIMIZE|INCREMENTAL_VACUUM|SHRINK_MEMORY|RECURSIVE_TRIGGERS|IGNORE_CHECK_CONSTRAINTS|TRUSTED_SCHEMA)\\b")))
         {
             return false;
         }

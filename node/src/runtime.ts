@@ -269,6 +269,73 @@ export interface StreamEvent {
 /** Bounded replay log behind `Last-Event-ID`; a mutation never blocks on it. */
 const MAX_STREAM_EVENTS = 256;
 
+/** Strips SQL comments and string literals without treating backslash as an escape inside quotes. */
+function stripSqlCommentsAndStrings(sql: string): string | null {
+  let out = '';
+  const n = sql.length;
+  let i = 0;
+  while (i < n) {
+    const ch = sql[i];
+    const next = i + 1 < n ? sql[i + 1] : '';
+    if (ch === '-' && next === '-') {
+      const nl = sql.indexOf('\n', i);
+      if (nl === -1) return out;
+      out += ' ';
+      i = nl + 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = sql.indexOf('*/', i + 2);
+      if (end === -1) return null;
+      out += ' ';
+      i = end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      i += 1;
+      let closed = false;
+      while (i < n) {
+        if (sql[i] === quote) {
+          if (i + 1 < n && sql[i + 1] === quote) {
+            i += 2;
+            continue;
+          }
+          closed = true;
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      if (!closed) return null;
+      out += ' _LIT_ ';
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+const FORBIDDEN_READ_QUERY_RE =
+  /\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|GRANT|REVOKE|LOCK|SET|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|EXEC|EXECUTE|LOAD|IMPORT|LOAD_FILE|LO_EXPORT|LO_IMPORT)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b/i;
+
+function isReadOnlySql(sql: string): boolean {
+  const stripped = stripSqlCommentsAndStrings(sql);
+  if (stripped === null) return false;
+  let single = stripped.trim();
+  if (single.endsWith(';')) single = single.slice(0, -1).trim();
+  if (!single || single.includes(';')) return false;
+  const firstMatch = single.match(/^([A-Za-z]+)\b/);
+  if (!firstMatch) return false;
+  const first = firstMatch[1].toUpperCase();
+  if (!['SELECT', 'EXPLAIN', 'PRAGMA', 'WITH'].includes(first)) return false;
+  if (first === 'PRAGMA' && (single.includes('=') || single.includes('(') || /\bWRITABLE_SCHEMA\b/i.test(single))) {
+    return false;
+  }
+  return !FORBIDDEN_READ_QUERY_RE.test(single);
+}
+
 export class OumvRuntime {
   readonly name: string;
   readonly version: string;
@@ -1185,9 +1252,8 @@ export class OumvRuntime {
       throw unsupported('UNSUPPORTED_CAPABILITY: no read-only database query hook is configured');
     }
     const statement = String(params.sql ?? '').trim().replace(/;\s*$/, '');
-    const first = (statement.split(/[\s(]+/)[0] ?? '').toUpperCase();
-    if (!['SELECT', 'EXPLAIN', 'PRAGMA', 'WITH'].includes(first)) {
-      throw new OumvError(ERROR_CODES.SECURITY_VIOLATION, 'SECURITY_VIOLATION: only SELECT/EXPLAIN/PRAGMA statements are accepted', {
+    if (!isReadOnlySql(statement)) {
+      throw new OumvError(ERROR_CODES.SECURITY_VIOLATION, 'SECURITY_VIOLATION: only single read-only SELECT/EXPLAIN/PRAGMA/WITH statements are accepted', {
         reason: 'query_forbidden',
       });
     }
@@ -1728,32 +1794,25 @@ export class OumvRuntime {
           reason: 'replacement_forbidden',
         });
       }
-      if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
-        throw resourceNotFound(`RESOURCE_NOT_FOUND: ${requestedPath}`);
-      }
       const expectedVersion = String(params.expectedVersion ?? '').trim();
-      if (!expectedVersion) {
-        throw validationFailed('VALIDATION_FAILED: expectedVersion is required to delete a file', {
-          reason: 'expected_version_required',
-          path: requestedPath,
-        });
-      }
-      const currentVersion = sha256(fs.readFileSync(resolved, 'utf-8'));
-      if (expectedVersion !== currentVersion) {
-        throw conflict('CONFLICT_DETECTED: version mismatch on delete', {
-          expected: expectedVersion,
-          current: currentVersion,
-        });
-      }
-      await withFileLock(this.workspaceDir, resolved, () => {
-        const fresh = sha256(fs.readFileSync(resolved, 'utf-8'));
+      await withFileLock(this.workspaceDir, resolved, async () => {
+        if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+          throw resourceNotFound(`RESOURCE_NOT_FOUND: ${requestedPath}`);
+        }
+        if (!expectedVersion) {
+          throw validationFailed('VALIDATION_FAILED: expectedVersion is required to delete a file', {
+            reason: 'expected_version_required',
+            path: requestedPath,
+          });
+        }
+        const fresh = sha256(await fs.promises.readFile(resolved, 'utf-8'));
         if (fresh !== expectedVersion) {
           throw conflict('CONFLICT_DETECTED: version mismatch on delete', {
             expected: expectedVersion,
             current: fresh,
           });
         }
-        fs.unlinkSync(resolved);
+        await fs.promises.unlink(resolved);
       });
       return {
         status: 'APPLIED',
@@ -1777,33 +1836,10 @@ export class OumvRuntime {
         });
       }
       const target = resolveWorkspacePath(renameTo, this.workspaceDir);
-      if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
-        throw resourceNotFound(`RESOURCE_NOT_FOUND: ${requestedPath}`);
-      }
-      if (fs.existsSync(target)) {
-        throw conflict('CONFLICT_DETECTED: rename target already exists', { reason: 'target_exists', renameTo });
-      }
       const expectedVersion = String(params.expectedVersion ?? '').trim();
-      if (!expectedVersion) {
-        throw validationFailed('VALIDATION_FAILED: expectedVersion is required to rename a file', {
-          reason: 'expected_version_required',
-          path: requestedPath,
-        });
-      }
-      const currentVersion = sha256(fs.readFileSync(resolved, 'utf-8'));
-      if (expectedVersion !== currentVersion) {
-        throw conflict('CONFLICT_DETECTED: version mismatch on rename', {
-          expected: expectedVersion,
-          current: currentVersion,
-        });
-      }
-      await withFileLock(this.workspaceDir, resolved, () => {
-        const fresh = sha256(fs.readFileSync(resolved, 'utf-8'));
-        if (fresh !== expectedVersion) {
-          throw conflict('CONFLICT_DETECTED: version mismatch on rename', {
-            expected: expectedVersion,
-            current: fresh,
-          });
+      await withFileLock(this.workspaceDir, resolved, async () => {
+        if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+          throw resourceNotFound(`RESOURCE_NOT_FOUND: ${requestedPath}`);
         }
         if (fs.existsSync(target)) {
           throw conflict('CONFLICT_DETECTED: rename target already exists', {
@@ -1811,8 +1847,21 @@ export class OumvRuntime {
             renameTo,
           });
         }
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.renameSync(resolved, target);
+        if (!expectedVersion) {
+          throw validationFailed('VALIDATION_FAILED: expectedVersion is required to rename a file', {
+            reason: 'expected_version_required',
+            path: requestedPath,
+          });
+        }
+        const fresh = sha256(await fs.promises.readFile(resolved, 'utf-8'));
+        if (fresh !== expectedVersion) {
+          throw conflict('CONFLICT_DETECTED: version mismatch on rename', {
+            expected: expectedVersion,
+            current: fresh,
+          });
+        }
+        await fs.promises.mkdir(path.dirname(target), { recursive: true });
+        await fs.promises.rename(resolved, target);
       });
       return {
         status: 'APPLIED',

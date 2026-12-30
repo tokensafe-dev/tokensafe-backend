@@ -1,6 +1,8 @@
 package db_test
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -8,10 +10,10 @@ import (
 )
 
 type SampleOrder struct {
-	ID        string  `db:"order_id" json:"id" gorm:"primaryKey"`
-	UserID    string  `db:"user_id" json:"userId"`
-	Amount    float64 `db:"amount" json:"amount"`
-	Notes     *string `db:"notes" json:"notes"` // Nullable
+	ID     string  `db:"order_id" json:"id" gorm:"primaryKey"`
+	UserID string  `db:"user_id" json:"userId"`
+	Amount float64 `db:"amount" json:"amount"`
+	Notes  *string `db:"notes" json:"notes"` // Nullable
 }
 
 func (SampleOrder) TableName() string {
@@ -76,10 +78,34 @@ func TestDiagnoseSQLError(t *testing.T) {
 	if diagNN.Column != "amount" {
 		t.Errorf("expected column amount, got %s", diagNN.Column)
 	}
-
 	// 4. Causality result conversion
 	causality := diag.AsCausalityResult("POST /api/v1/orders")
 	if causality.StatusCode != 500 || causality.Target != "POST /api/v1/orders" {
 		t.Errorf("unexpected causality result: %+v", causality)
+	}
+}
+
+func TestReadQueryRejectsAdversarialSQL(t *testing.T) {
+	sandbox := db.NewSandbox(&sql.DB{})
+	cases := []string{
+		`SELECT 'a\'; COMMIT; DROP TABLE users; --'`,
+		`PRAGMA query_only(0)`,
+		`PRAGMA journal_mode(WAL)`,
+		`COMMIT`,
+		`ROLLBACK`,
+		`BEGIN`,
+		`RELEASE sp1`,
+		`SAVEPOINT sp1`,
+		`EXEC sp_help`,
+		`EXECUTE immediate 'x'`,
+		`LOAD data`,
+		`IMPORT table_x`,
+		`SELECT /* unclosed comment`,
+		`SELECT 'unclosed string`,
+	}
+	for _, stmt := range cases {
+		if _, err := sandbox.ReadQuery(context.Background(), stmt, nil, 10); err == nil {
+			t.Errorf("expected adversarial SQL to be rejected: %q", stmt)
+		}
 	}
 }

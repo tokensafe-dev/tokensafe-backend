@@ -117,6 +117,7 @@ public sealed class CrossSiteTests : IDisposable
         var preflight = await Send("OPTIONS", origin: origin);
         Assert.Equal(204, preflight.Response.StatusCode);
         Assert.Equal(origin, Acao(preflight));
+        Assert.Contains("X-OUMV-Auth-Token", preflight.Response.Headers["Access-Control-Allow-Headers"].ToString());
     }
 
     [Fact]

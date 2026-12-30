@@ -70,6 +70,32 @@ public final class Selftest {
                 -32003, "a data-modifying CTE is -32003");
         expectError(client.call("oumv/query", OumvSpring.map("sql", "PRAGMA writable_schema = 1")),
                 -32003, "a mutating PRAGMA is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "PRAGMA query_only(0)")),
+                -32003, "functional PRAGMA query_only(0) is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "PRAGMA journal_mode(WAL)")),
+                -32003, "functional PRAGMA journal_mode(WAL) is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "PRAGMA cache_size = 10")),
+                -32003, "PRAGMA cache_size assignment is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "SELECT '\\'; DROP TABLE oumv_selftest; --'")),
+                -32003, "backslash-quote escape in single-quoted string is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "SELECT 1 /* unclosed")),
+                -32003, "unclosed block comment is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "SELECT 'unclosed")),
+                -32003, "unclosed single-quoted literal is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "BEGIN")),
+                -32003, "BEGIN is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "COMMIT")),
+                -32003, "COMMIT is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "ROLLBACK")),
+                -32003, "ROLLBACK is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "SAVEPOINT s1")),
+                -32003, "SAVEPOINT is -32003");
+        expectError(client.call("oumv/query", OumvSpring.map("sql", "RELEASE s1")),
+                -32003, "RELEASE is -32003");
+        Map<String, Object> second = result(client.call("oumv/query",
+                OumvSpring.map("sql", "SELECT COUNT(*) FROM oumv_selftest")), "query reuse cached connection");
+        checkEquals(((List<?>) second.get("rows")).get(0), List.of(1L),
+                "reused read-only DB connection still returns exact row count");
     }
 
     static void runQueryPolicy(Client client) throws Exception {
@@ -179,6 +205,11 @@ public final class Selftest {
      */
     static HttpReply rawHttp(int port, String method, String path, String host, String origin,
                              String token, String body) throws IOException {
+        return rawHttp(port, method, path, host, origin, token, body, null);
+    }
+
+    static HttpReply rawHttp(int port, String method, String path, String host, String origin,
+                             String token, String body, String contentType) throws IOException {
         try (java.net.Socket socket = new java.net.Socket("127.0.0.1", port)) {
             socket.setSoTimeout(30_000);
             byte[] payload = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
@@ -196,7 +227,7 @@ public final class Selftest {
                 request.append("Access-Control-Request-Headers: content-type\r\n");
             }
             if (body != null) {
-                request.append("Content-Type: application/json\r\n");
+                request.append("Content-Type: ").append(contentType == null ? "application/json" : contentType).append("\r\n");
             }
             request.append("Content-Length: ").append(payload.length).append("\r\n");
             request.append("Connection: close\r\n\r\n");
@@ -336,6 +367,15 @@ public final class Selftest {
             HttpReply missingToken = rawHttp(tokenPort, "POST", "/__oumv/rpc", "evil.example", null,
                     null, HANDSHAKE_BODY);
             checkEquals(missingToken.status(), 401, "token sidecar still answers 401 without the token");
+            HttpReply unauthPlain = rawHttp(tokenPort, "POST", "/__oumv/rpc", "127.0.0.1:" + tokenPort, null,
+                    null, "{}", "text/plain");
+            checkEquals(unauthPlain.status(), 401, "unauthenticated non-JSON POST is 401, not 415");
+            HttpReply authSubstringCt = rawHttp(tokenPort, "POST", "/__oumv/rpc", "127.0.0.1:" + tokenPort, null,
+                    SELFTEST_TOKEN, HANDSHAKE_BODY, "text/plain; application/json");
+            checkEquals(authSubstringCt.status(), 415, "substring application/json Content-Type is 415");
+            HttpReply authCharsetCt = rawHttp(tokenPort, "POST", "/__oumv/rpc", "127.0.0.1:" + tokenPort, null,
+                    SELFTEST_TOKEN, HANDSHAKE_BODY, "application/json; charset=utf-8");
+            checkEquals(authCharsetCt.status(), 200, "application/json; charset=utf-8 is 200");
             HttpReply foreignWithToken = rawHttp(tokenPort, "POST", "/__oumv/rpc", "127.0.0.1:" + tokenPort,
                     "https://evil.example", SELFTEST_TOKEN, HANDSHAKE_BODY);
             checkEquals(foreignWithToken.status(), 403, "foreign Origin is 403 even with a token");
@@ -467,6 +507,14 @@ public final class Selftest {
                 "getSource unknown symbol is -32009");
         expectError(client.call("oumv/getSource", OumvSpring.map("path", "../../etc/passwd")), -32003,
                 "getSource path traversal is -32003");
+        Path envLink = root.resolve(".env");
+        Files.deleteIfExists(envLink);
+        Files.createSymbolicLink(envLink, root.resolve("sandbox/SymbolTarget.java"));
+        expectError(client.call("oumv/getSource", OumvSpring.map("path", ".env")), -32003,
+                "getSource symlink named .env is -32003");
+        expectError(client.call("oumv/applyEdit", OumvSpring.map("path", ".env", "replacement", "x")), -32003,
+                "applyEdit symlink named .env is -32003");
+        Files.deleteIfExists(envLink);
         expectError(client.call("oumv/getSource", OumvSpring.map("path", "sandbox/Missing.java")), -32009,
                 "getSource missing file is -32009");
 

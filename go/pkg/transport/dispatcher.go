@@ -72,6 +72,22 @@ func (d *Dispatcher) HandleStarted(ctx context.Context, reqBytes []byte, started
 	return d.dispatch(ctx, &req, fire)
 }
 
+// handleParsed dispatches an already-unmarshaled JSON-RPC request without
+// re-parsing the raw bytes (used by HTTP batch handling).
+func (d *Dispatcher) handleParsed(ctx context.Context, req *protocol.OumvRequest) *protocol.OumvResponse {
+	if err := req.Validate(); err != nil {
+		code := protocol.ErrInvalidRequest
+		if errors.Is(err, protocol.ErrParamsNotObject) {
+			code = protocol.ErrInvalidParams
+		}
+		return protocol.NewErrorResponse(req.ID, &protocol.OumvError{
+			Code:    code,
+			Message: "Invalid Request: " + err.Error(),
+		})
+	}
+	return d.dispatch(ctx, req, func() {})
+}
+
 // requestTracker is implemented by runtimes that track cancellable requests.
 // The dispatcher registers before dispatch so oumv/cancel can reach a request
 // while it is executing (spec §3).

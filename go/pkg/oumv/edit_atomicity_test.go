@@ -64,3 +64,36 @@ func TestConcurrentEditsWithOneVersionDoNotLoseAnUpdate(t *testing.T) {
 		t.Fatalf("unexpected final bytes: %q", after)
 	}
 }
+
+func TestApplyEditBatchRejectsSymlinkAliasDuplicate(t *testing.T) {
+	dir := t.TempDir()
+	original := []byte("package target\n\nvar Value = 1\n")
+	realPath := filepath.Join(dir, "a.go")
+	if err := os.WriteFile(realPath, original, 0644); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(dir, "link_to_a.go")
+	if err := os.Symlink(realPath, linkPath); err != nil {
+		t.Fatalf("symlink failed: %v", err)
+	}
+
+	rt := newTestRuntime(t, nil)
+	rt.workspaceDir = dir
+	ver := hashVersion(original)
+	_, err := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{
+		Edits: []protocol.ApplyEditBatchItem{
+			{Path: "a.go", Mode: "replace", ExpectedVersion: ver, Replacement: "package target\n\nvar Value = 2\n"},
+			{Path: "link_to_a.go", Mode: "replace", ExpectedVersion: ver, Replacement: "package target\n\nvar Value = 3\n"},
+		},
+	})
+	if err == nil {
+		t.Fatalf("expected duplicate_path error for symlink alias in batch")
+	}
+	if err.Code != protocol.ErrValidationFailed {
+		t.Fatalf("expected ErrValidationFailed, got %+v", err)
+	}
+	data, _ := err.Data.(map[string]interface{})
+	if data["reason"] != "duplicate_path" {
+		t.Fatalf("expected data.reason=duplicate_path, got %+v", err.Data)
+	}
+}

@@ -78,9 +78,11 @@ public sealed class SourceEditor
         if (IsSensitivePath(realCandidate) || IsSensitivePath(candidate))
             throw OumvException.Security($"SECURITY_VIOLATION: access to a credential file is blocked: {path}",
                 new Dictionary<string, object?> { ["reason"] = "sensitive_path" });
-
         return candidate;
     }
+
+    /// <summary>Canonical real path key for lock and duplicate-path checks across symlink aliases.</summary>
+    public string CanonicalKey(string path) => RealPath(path, 0);
 
     /// <summary>
     /// Resolves symlinks for the jail comparison, ancestor by ancestor, including a

@@ -21,6 +21,7 @@ from tokensafe_python.adapters._http_binding import (
     credential_from_headers,
     discover_db_engine,
     expected_auth_token,
+    install_lifespan_hooks,
     is_authorized,
     make_asgi_action_executor,
     register_declared_operations,
@@ -201,9 +202,8 @@ class TokenSafeFastAPI:
             return self._binding.health_response(request, "fastapi")
 
     def _register_lifecycle_events(self):
-        """Hooks into startup and shutdown events for runtime.json registration."""
+        """Wraps the app's lifespan for discovery registration without deprecated on_event."""
 
-        @self.app.on_event("startup")
         async def on_startup():
             # Spec §9.2: the discovery descriptor lives outside the repository.
             try:
@@ -221,10 +221,9 @@ class TokenSafeFastAPI:
                     "title": getattr(self.app, "title", "FastAPI App"),
                     "version": getattr(self.app, "version", "0.1.0"),
                     "routes_count": len(self.runtime._routes),
-                }
+                },
             )
 
-        @self.app.on_event("shutdown")
         async def on_shutdown():
             try:
                 from tokensafe_python.core.session import delete_descriptor
@@ -232,6 +231,8 @@ class TokenSafeFastAPI:
             except Exception:
                 pass
             self.runtime.discovery.unregister_runtime()
+
+        install_lifespan_hooks(self.app, on_startup, on_shutdown)
 
 
 def _is_fastapi_app(app: Any) -> bool:

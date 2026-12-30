@@ -42,29 +42,28 @@ type Config struct {
 
 // Runtime implements protocol.OumvRuntimeAdapter.
 type Runtime struct {
-	name         string
-	version      string
-	workspaceDir string
-	startTime    time.Time
-	routes       []protocol.RouteInfo
-	routeSources map[string]routeSource
-	handler      http.Handler
-	errCount1m   int64
-	patcher      *mutate.Patcher
-	config       RuntimeConfig
-	traces       []requestTrace
-	traceIdx     int
-	sessions     *SessionRegistry
-	transports   []string
+	name             string
+	version          string
+	workspaceDir     string
+	startTime        time.Time
+	routes           []protocol.RouteInfo
+	routeSources     map[string]routeSource
+	handler          http.Handler
+	errCount1m       int64
+	patcher          *mutate.Patcher
+	config           RuntimeConfig
+	traces           []requestTrace
+	traceIdx         int
+	sessions         *SessionRegistry
+	transports       []string
 	dbSandbox        *db.Sandbox
 	ephemeralSandbox db.EphemeralRunner
-	events       []protocol.StreamEvent
-	eventSeq     uint64
-	subs         map[chan protocol.StreamEvent]struct{}
-	mu           sync.RWMutex
-	// editMu serialises every mutation: the OCC read-check-write pair used to
-	// race, so two concurrent edits with one expectedVersion both passed and
-	// one update silently disappeared.
+	events           []protocol.StreamEvent
+	eventSeq         uint64
+	subs             map[chan protocol.StreamEvent]struct{}
+	mu               sync.RWMutex
+	// editMu guards lazy initialisation of the idempotency cache; per-file
+	// OCC atomicity is enforced by sorted cross-language AcquireFileLock locks.
 	editMu sync.Mutex
 	// §3 (wire 1.6.0) cooperative cancellation: (session,requestId) -> in-flight
 	// entry. Cancel marks it and kills the build subprocess it is waiting on.
@@ -204,7 +203,7 @@ func NewRuntime(cfg Config) *Runtime {
 		if cfg.Runtime != nil && cfg.Runtime.Version != "" {
 			cfg.Version = cfg.Runtime.Version
 		} else {
-			cfg.Version = "0.10.0"
+			cfg.Version = protocol.CurrentProtocolVersion
 		}
 	}
 	if cfg.WorkspaceDir == "" {
@@ -1308,19 +1307,32 @@ func idempotencyKey(sessionID, key string) string {
 	return sessionID + ":" + key
 }
 
-// idempotencyStore lazily installs the bounded replay cache. ApplyEdit is the
-// only caller and holds editMu, so the lazy init cannot race.
+// idempotencyStore lazily installs the bounded replay cache under editMu so
+// unrelated files can mutate concurrently without a global edit lock.
 func (r *Runtime) idempotencyStore() *idempotencyCache {
+	r.editMu.Lock()
+	defer r.editMu.Unlock()
 	if r.idempotency == nil {
 		r.idempotency = newIdempotencyCache()
 	}
 	return r.idempotency
 }
 
+// canonicalLockKey returns the symlink-resolved path used to deduplicate and
+// sort cross-language file locks so symlink aliases share one lock key.
+func canonicalLockKey(cleanPath string) string {
+	abs, err := filepath.Abs(cleanPath)
+	if err != nil {
+		return filepath.Clean(cleanPath)
+	}
+	if real, err := resolveRealPath(abs); err == nil {
+		return filepath.Clean(real)
+	}
+	return filepath.Clean(abs)
+}
+
 // ApplyEdit applies an OCC edit — with §3 idempotency replay when a key is given.
 func (r *Runtime) ApplyEdit(ctx context.Context, params *protocol.ApplyEditParams) (*protocol.ApplyEditResult, *protocol.OumvError) {
-	r.editMu.Lock()
-	defer r.editMu.Unlock()
 	if params != nil && strings.TrimSpace(params.IdempotencyKey) != "" {
 		key := idempotencyKey(params.SessionID, params.IdempotencyKey)
 		paramsHash := canonicalApplyEditParams(params)
@@ -1424,7 +1436,7 @@ func (r *Runtime) applyEditBatch(ctx context.Context, params *protocol.ApplyEdit
 		if pathErr != nil {
 			return nil, annotateEditError(pathErr, index, item.Path)
 		}
-		key := filepath.Clean(cleanPath)
+		key := canonicalLockKey(cleanPath)
 		if !lockSeen[key] {
 			lockSeen[key] = true
 			lockPaths = append(lockPaths, key)
@@ -1455,7 +1467,7 @@ func (r *Runtime) applyEditBatch(ctx context.Context, params *protocol.ApplyEdit
 		if pathErr != nil {
 			return nil, annotate(pathErr)
 		}
-		key := filepath.Clean(cleanPath)
+		key := canonicalLockKey(cleanPath)
 		if previous, duplicate := seen[key]; duplicate {
 			return nil, annotate(protocol.NewValidationFailedError(
 				"VALIDATION_FAILED: duplicate path in batch (also item "+strconv.Itoa(previous)+")",
@@ -1755,10 +1767,13 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 	}
 
 	// Acquire canonical cross-language lock before reading/validating/mutating target file.
-	lockTargets := []string{cleanPath}
+	lockKey := canonicalLockKey(cleanPath)
+	lockTargets := []string{lockKey}
 	if mode == "rename" && strings.TrimSpace(params.RenameTo) != "" {
-		if targetPath, tErr := validateWorkspacePath(r.workspaceDir, params.RenameTo); tErr == nil && targetPath != cleanPath {
-			lockTargets = append(lockTargets, targetPath)
+		if targetPath, tErr := validateWorkspacePath(r.workspaceDir, params.RenameTo); tErr == nil {
+			if targetKey := canonicalLockKey(targetPath); targetKey != lockKey {
+				lockTargets = append(lockTargets, targetKey)
+			}
 		}
 	}
 	sort.Strings(lockTargets)

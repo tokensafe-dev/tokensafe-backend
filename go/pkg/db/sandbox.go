@@ -56,8 +56,7 @@ type ReadQueryResult struct {
 var allowedQueryPrefixes = map[string]bool{
 	"SELECT": true, "EXPLAIN": true, "PRAGMA": true, "WITH": true,
 }
-
-var forbiddenReadQueryKeywords = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|GRANT|REVOKE|LOCK|SET|LOAD_FILE|LO_EXPORT|LO_IMPORT)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b`)
+var forbiddenReadQueryKeywords = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|GRANT|REVOKE|LOCK|SET|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|EXEC|EXECUTE|LOAD|IMPORT|LOAD_FILE|LO_EXPORT|LO_IMPORT)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b`)
 
 // stripSQLCommentsAndStrings removes comments and string literals so validation
 // rejects stacked statements and mutating DML/DDL keywords outside quotes.
@@ -103,10 +102,6 @@ func stripSQLCommentsAndStrings(sql string) (string, bool) {
 					i++
 					break
 				}
-				if sql[i] == '\\' && quote != '"' {
-					i += 2
-					continue
-				}
 				i++
 			}
 			if !closed {
@@ -150,7 +145,7 @@ func (s *Sandbox) ReadQuery(ctx context.Context, statement string, args []interf
 	if !allowedQueryPrefixes[first] {
 		return nil, fmt.Errorf("only SELECT/EXPLAIN/PRAGMA/WITH statements are accepted")
 	}
-	if first == "PRAGMA" && (strings.Contains(strippedTrimmed, "=") || strings.Contains(strings.ToUpper(strippedTrimmed), "WRITABLE_SCHEMA")) {
+	if first == "PRAGMA" && (strings.Contains(strippedTrimmed, "=") || strings.Contains(strippedTrimmed, "(") || strings.Contains(strings.ToUpper(strippedTrimmed), "WRITABLE_SCHEMA")) {
 		return nil, fmt.Errorf("mutating PRAGMA statements are forbidden")
 	}
 	if forbiddenReadQueryKeywords.MatchString(strippedTrimmed) {
@@ -205,8 +200,8 @@ type DryRunReport struct {
 	// The runtime derives rollbackStatus from this field rather than from
 	// "we never committed": a driver that ignores Rollback (or a handler that
 	// ended the transaction itself) must read as unverified.
-	RollbackVerified bool                   `json:"rollbackVerified"`
-	RollbackErr      string                 `json:"rollbackError,omitempty"`
+	RollbackVerified    bool                   `json:"rollbackVerified"`
+	RollbackErr         string                 `json:"rollbackError,omitempty"`
 	StateDiff           map[string]interface{} `json:"stateDiff"`
 	ErrorMessage        string                 `json:"errorMessage,omitempty"`
 	DeferredChecked     *bool                  `json:"deferredChecked,omitempty"`

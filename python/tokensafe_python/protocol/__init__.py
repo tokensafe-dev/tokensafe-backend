@@ -34,4 +34,7 @@ __all__ = [
     "AssertionRule",
     "VerificationAssertResult",
     "JSONRPCHandler",
+    "PROTOCOL_VERSION",
 ]
+
+PROTOCOL_VERSION = "1.11.0"

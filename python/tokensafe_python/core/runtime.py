@@ -1293,9 +1293,6 @@ class OUMVRuntime:
                         closed = True
                         i += 1
                         break
-                    if sql[i] == "\\" and quote != '"':
-                        i += 2
-                        continue
                     i += 1
                 if not closed:
                     return None
@@ -1321,11 +1318,12 @@ class OUMVRuntime:
         first = first_match.group(1).upper()
         if first not in ("SELECT", "EXPLAIN", "PRAGMA", "WITH"):
             return False
-        if first == "PRAGMA" and ("=" in single or re.search(r"\bWRITABLE_SCHEMA\b", single, re.I)):
+        if first == "PRAGMA" and ("=" in single or "(" in single or re.search(r"\bWRITABLE_SCHEMA\b", single, re.I)):
             return False
         forbidden = (
             r"\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|"
             r"ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|GRANT|REVOKE|LOCK|SET|"
+            r"COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|EXEC|EXECUTE|LOAD|IMPORT|"
             r"LOAD_FILE|LO_EXPORT|LO_IMPORT)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b"
         )
         return re.search(forbidden, single, re.I) is None
