@@ -81,6 +81,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -2567,6 +2568,8 @@ public final class OumvSpring {
         static final int IDEMPOTENCY_LIMIT = 1024;
         static final long IDEMPOTENCY_TTL_MILLIS = 3_600_000L;
         final Map<String, IdempotencyEntry> idempotency = new ConcurrentHashMap<>();
+        /** Keyed requests still running: a concurrent retry waits for the first result. */
+        final Map<String, CompletableFuture<Void>> keyedRequests = new ConcurrentHashMap<>();
 
         static final class IdempotencyEntry {
             final String paramsHash;
@@ -3587,7 +3590,21 @@ public final class OumvSpring {
                 return apply ? applyEdit(params) : previewEdit(params);
             }
             String cacheKey = firstNonBlank(str(params, "sessionId", "default"), "default") + ":" + key;
-            String paramsHash = canonicalParamsHash(params);
+            String paramsHash = canonicalParamsHash(apply ? "oumv/applyEdit" : "oumv/previewEdit", params);
+            CompletableFuture<Void> done = new CompletableFuture<>();
+            for (CompletableFuture<Void> running; (running = keyedRequests.putIfAbsent(cacheKey, done)) != null; ) {
+                running.join();
+            }
+            try {
+                return replayOrRun(cacheKey, key, paramsHash, params, apply);
+            } finally {
+                keyedRequests.remove(cacheKey, done);
+                done.complete(null);
+            }
+        }
+
+        private Map<String, Object> replayOrRun(String cacheKey, String key, String paramsHash,
+                Map<String, Object> params, boolean apply) throws RpcException {
             IdempotencyEntry cached = idempotency.get(cacheKey);
             if (cached != null) {
                 if (System.currentTimeMillis() - cached.storedAtMillis > IDEMPOTENCY_TTL_MILLIS) {
@@ -3596,7 +3613,7 @@ public final class OumvSpring {
                     // A reused key with different params is -32001, never a replay.
                     if (!cached.paramsHash.equals(paramsHash)) {
                         throw RpcException.conflict("idempotency_key_reused",
-                                "idempotencyKey " + key + " was already used with different params",
+                                "idempotencyKey " + key + " was already used for a different request",
                                 Collections.emptyMap());
                     }
                     return new LinkedHashMap<>(cached.result);
@@ -3626,14 +3643,14 @@ public final class OumvSpring {
             }
         }
 
-        /** SHA-256 of the canonical params, minus retry-variable envelope fields. */
-        static String canonicalParamsHash(Map<String, Object> params) {
+        /** §3: SHA-256 of method plus canonical params, minus retry-variable envelope fields. */
+        static String canonicalParamsHash(String method, Map<String, Object> params) {
             Map<String, Object> canonical = new LinkedHashMap<>(params);
             canonical.remove("sessionId");
             canonical.remove("requestId");
             canonical.remove("timeoutMs");
             canonical.remove("idempotencyKey");
-            return sha256(canonicalJson(canonical).getBytes(StandardCharsets.UTF_8));
+            return sha256((method + "\n" + canonicalJson(canonical)).getBytes(StandardCharsets.UTF_8));
         }
 
         /** Stable JSON: object keys sorted, so a retry with reordered fields hashes equally. */
@@ -3978,7 +3995,10 @@ public final class OumvSpring {
                     throw RpcException.validation("replacement_required",
                             "replacement is required for mode=" + mode, map("reason", "replacement_required"));
                 }
-                content = replacement;
+                content = mode.equals("symbol")
+                        ? spliceSymbol(path, file, new String(readBytes(file, path), StandardCharsets.UTF_8),
+                                str(item, "symbol"), replacement)
+                        : replacement;
             } else {
                 throw RpcException.unsupported("unknown_mode", "unknown previewEdit mode " + mode);
             }
@@ -4083,24 +4103,43 @@ public final class OumvSpring {
         private static final java.util.regex.Pattern INTO_OUTFILE_PATTERN =
                 java.util.regex.Pattern.compile("\\bINTO\\s+(OUTFILE|DUMPFILE)\\b");
 
+        /** A call through a quoted name ("pg_read_file"(...)), invisible to the keyword deny-list. */
+        private static final java.util.regex.Pattern QUOTED_CALL_PATTERN =
+                java.util.regex.Pattern.compile("_QID_\\s*\\(");
+
         private static final java.util.regex.Pattern MUTATING_PRAGMA_PATTERN =
                 java.util.regex.Pattern.compile(
                         "^PRAGMA\\s+(?:[A-Z0-9_]+\\.)?(WRITABLE_SCHEMA|JOURNAL_MODE|SYNCHRONOUS|FOREIGN_KEYS|TEMP_STORE|LOCKING_MODE|AUTO_VACUUM|USER_VERSION|APPLICATION_ID|QUERY_ONLY|WAL_CHECKPOINT|BUSY_TIMEOUT|CACHE_SIZE|MMAP_SIZE|OPTIMIZE|INCREMENTAL_VACUUM|SHRINK_MEMORY|RECURSIVE_TRIGGERS|IGNORE_CHECK_CONSTRAINTS|TRUSTED_SCHEMA)\\b");
 
         /**
          * Strip SQL line/block comments and quoted literals so checks inspect syntax only.
-         * Returns {@code null} on an unclosed comment or quoted literal (fail closed).
+         * Returns {@code null} on an unclosed comment or quoted literal, and on text that
+         * PostgreSQL, MySQL, SQLite and SQL Server would tokenize differently (fail closed).
          */
         static String stripSqlCommentsAndStrings(String sql) {
             StringBuilder out = new StringBuilder(sql.length());
             int n = sql.length();
             int i = 0;
+            // Inside [...] SQLite and SQL Server read an identifier where PostgreSQL reads
+            // a subscript. Both agree again at `]`, unless a literal or comment hides it.
+            boolean inBracket = false;
             while (i < n) {
                 char ch = sql.charAt(i);
                 char next = i + 1 < n ? sql.charAt(i + 1) : '\0';
+                int start = i;
                 if (ch == '-' && next == '-') {
+                    // MySQL needs whitespace after `--`; otherwise it is arithmetic.
+                    if (i + 2 < n && " \t\r\n\u000b\f".indexOf(sql.charAt(i + 2)) < 0) {
+                        return null;
+                    }
                     i += 2;
                     while (i < n && sql.charAt(i) != '\n') i++;
+                    int end = sql.charAt(i - 1) == '\r' ? i - 1 : i;
+                    String comment = sql.substring(start, end);
+                    // PostgreSQL also ends the comment at a bare CR.
+                    if (comment.indexOf('\r') >= 0 || (inBracket && comment.indexOf(']') >= 0)) {
+                        return null;
+                    }
                     out.append(' ');
                     continue;
                 }
@@ -4111,9 +4150,10 @@ public final class OumvSpring {
                     if (next == '$') {
                         return null;
                     }
-                    if (Character.isLetter(next) || next == '_') {
+                    if (Character.isLetter(next) || next == '_' || next >= 0x80) {
                         int j = i + 2;
-                        while (j < n && (Character.isLetterOrDigit(sql.charAt(j)) || sql.charAt(j) == '_')) {
+                        while (j < n && (Character.isLetterOrDigit(sql.charAt(j)) || sql.charAt(j) == '_'
+                                || sql.charAt(j) >= 0x80)) {
                             j++;
                         }
                         if (j < n && sql.charAt(j) == '$') {
@@ -4122,7 +4162,8 @@ public final class OumvSpring {
                     }
                 }
                 if (ch == '/' && next == '*') {
-                    if (i + 2 < n && sql.charAt(i + 2) == '!') {
+                    // MySQL / MariaDB executable comment.
+                    if (sql.startsWith("!", i + 2) || sql.startsWith("M!", i + 2)) {
                         return null;
                     }
                     i += 2;
@@ -4138,7 +4179,7 @@ public final class OumvSpring {
                         }
                         i++;
                     }
-                    if (!closed) {
+                    if (!closed || (inBracket && sql.substring(start, i).indexOf(']') >= 0)) {
                         return null;
                     }
                     out.append(' ');
@@ -4150,7 +4191,7 @@ public final class OumvSpring {
                     boolean closed = false;
                     while (i < n) {
                         char cur = sql.charAt(i);
-                        if (quote == '\'' && cur == '\\' && i + 1 < n && sql.charAt(i + 1) == '\'') {
+                        if (quote != '`' && cur == '\\' && i + 1 < n && sql.charAt(i + 1) == quote) {
                             return null;
                         }
                         if (cur == quote) {
@@ -4164,11 +4205,20 @@ public final class OumvSpring {
                         }
                         i++;
                     }
-                    if (!closed) {
+                    if (!closed || (inBracket && sql.substring(start, i).indexOf(']') >= 0)) {
                         return null;
                     }
-                    out.append(quote == '\'' ? " ' ' " : " ident ");
+                    out.append(quote == '\'' ? " ' ' " : " _QID_ ");
                     continue;
+                }
+                if (ch == '[') {
+                    inBracket = true;
+                } else if (ch == ']') {
+                    // SQL Server escapes a bracket as ]]; elsewhere it closes two levels.
+                    if (next == ']') {
+                        return null;
+                    }
+                    inBracket = false;
                 }
                 out.append(ch);
                 i++;
@@ -4202,7 +4252,8 @@ public final class OumvSpring {
                 return "prefix_forbidden";
             }
             if (FORBIDDEN_READ_SQL_KEYWORDS.matcher(stripped).find()
-                    || INTO_OUTFILE_PATTERN.matcher(stripped).find()) {
+                    || INTO_OUTFILE_PATTERN.matcher(stripped).find()
+                    || QUOTED_CALL_PATTERN.matcher(stripped).find()) {
                 return "mutating_keyword";
             }
             if (stripped.startsWith("PRAGMA ")) {
@@ -5277,17 +5328,13 @@ public final class OumvSpring {
                     "syntaxCheck", map("status", "skipped"));
         }
 
-        Map<String, Object> symbolReplace(String requestedPath, Path file, String replacement,
-                String expectedVersion, String symbol) throws RpcException {
-            if (!Files.isRegularFile(file)) {
-                throw RpcException.resourceNotFound("file_not_found", "file does not exist: " + requestedPath);
-            }
+        /** Whole-file text a symbol edit would write; shared by applyEdit and previewEdit. */
+        String spliceSymbol(String requestedPath, Path file, String text, String symbol, String replacement)
+                throws RpcException {
             if (blank(symbol)) {
                 throw RpcException.validation("symbol_required",
                         "symbol is required for mode=symbol", map("path", requestedPath));
             }
-            byte[] currentBytes = readBytes(file, requestedPath);
-            String text = new String(currentBytes, StandardCharsets.UTF_8);
             FileModel fm = new FileModel(ws.relative(file), file, text);
             scanBody(fm, 0, text.length(), 0, null);
             Member member = resolveSymbol(fm, symbol);
@@ -5295,9 +5342,19 @@ public final class OumvSpring {
                 throw RpcException.resourceNotFound("symbol_not_found",
                         "symbol " + symbol + " does not exist in " + requestedPath);
             }
-            String spliced = text.substring(0, member.startOffset)
+            return text.substring(0, member.startOffset)
                     + (replacement == null ? "" : replacement)
                     + text.substring(member.endOffset);
+        }
+
+        Map<String, Object> symbolReplace(String requestedPath, Path file, String replacement,
+                String expectedVersion, String symbol) throws RpcException {
+            if (!Files.isRegularFile(file)) {
+                throw RpcException.resourceNotFound("file_not_found", "file does not exist: " + requestedPath);
+            }
+            byte[] currentBytes = readBytes(file, requestedPath);
+            String spliced = spliceSymbol(requestedPath, file, new String(currentBytes, StandardCharsets.UTF_8),
+                    symbol, replacement);
             SyntaxResult syntax = javaSyntaxCheck(spliced);
             if (!syntax.status.equals("passed")) {
                 throw RpcException.syntax("pre-flight syntax check failed for the symbol edit in " + requestedPath,
@@ -5685,6 +5742,8 @@ public final class OumvSpring {
                 List<Object> results = new ArrayList<>();
                 double total = 0;
                 boolean allPassed = true;
+                boolean stepAsserted = false;
+                ProbeRun last = null;
                 for (int index = 0; index < steps.size(); index++) {
                     Object raw = steps.get(index);
                     Map<?, ?> step = raw instanceof Map ? (Map<?, ?>) raw : Collections.emptyMap();
@@ -5694,28 +5753,34 @@ public final class OumvSpring {
                     if (probe != null) {
                         total += probe.durationMs;
                         allPassed = allPassed && probe.passed;
-                        results.add(map(
+                        last = probe;
+                        Map<String, Object> dispatched = map(
                                 "target", stepTarget,
                                 "action", action,
                                 "statusCode", probe.statusCode,
                                 "status", probe.passed ? "passed" : "failed",
-                                "responseBody", probe.body));
+                                "responseBody", probe.body);
+                        stepAsserted |= foldExpect(dispatched, step.get("expect"), probe).equals("failed");
+                        results.add(dispatched);
                         continue;
                     }
                     VerifyRun run = runVerify(stepTarget, action);
                     total += run.durationMs;
                     allPassed = allPassed && run.passed;
-                    results.add(map(
+                    last = null;
+                    Map<String, Object> checkedStep = map(
                             "target", stepTarget,
                             "action", action,
                             "statusCode", 0,
                             "status", run.passed ? "passed" : "failed",
-                            "responseBody", run.output));
+                            "responseBody", run.output);
+                    foldExpect(checkedStep, step.get("expect"), null);
+                    results.add(checkedStep);
                 }
                 Map<String, Object> timings = map(
                         "t_action_ms", total, "t_schema_ms", 0.0, "t_propagation_ms", 0.0,
                         "t_dom_ms", 0.0, "t_total_ms", total);
-                return map(
+                Map<String, Object> verdict = map(
                         "status", allPassed ? "passed" : "failed",
                         "target", target,
                         "statusCode", 0,
@@ -5728,6 +5793,14 @@ public final class OumvSpring {
                         "timings", timings,
                         "durationMs", total,
                         "scope", verifyScope(results.size(), opts.appUrl != null));
+                // The request-level expect describes the response the scenario ends with.
+                foldExpect(verdict, params.get("expect"), last);
+                if (stepAsserted) {
+                    verdict.put("transportStatus", allPassed ? "passed" : "failed");
+                    verdict.put("assertionStatus", "failed");
+                    verdict.put("status", "failed");
+                }
+                return verdict;
             }
             String action = str(params, "action", "");
             ProbeRun probe = dispatchProbe(target, sandboxRequested);
@@ -5742,7 +5815,7 @@ public final class OumvSpring {
                 Map<String, Object> timings = map(
                         "t_action_ms", probe.durationMs, "t_schema_ms", 0.0, "t_propagation_ms", 0.0,
                         "t_dom_ms", 0.0, "t_total_ms", probe.durationMs);
-                return map(
+                Map<String, Object> verdict = map(
                         "status", probe.passed ? "passed" : "failed",
                         "target", target,
                         "action", action,
@@ -5751,6 +5824,8 @@ public final class OumvSpring {
                         "timings", timings,
                         "durationMs", probe.durationMs,
                         "scope", verifyScope(1, true));
+                foldExpect(verdict, params.get("expect"), probe);
+                return verdict;
             }
             VerifyRun run = runVerify(target, action);
             Map<String, Object> diff = map(
@@ -5765,7 +5840,7 @@ public final class OumvSpring {
             Map<String, Object> timings = map(
                     "t_action_ms", run.durationMs, "t_schema_ms", 0.0, "t_propagation_ms", 0.0,
                     "t_dom_ms", 0.0, "t_total_ms", run.durationMs);
-            return map(
+            Map<String, Object> verdict = map(
                     "status", run.passed ? "passed" : "failed",
                     "target", target,
                     "action", action,
@@ -5774,6 +5849,147 @@ public final class OumvSpring {
                     "timings", timings,
                     "durationMs", run.durationMs,
                     "scope", verifyScope(1, false));
+            foldExpect(verdict, params.get("expect"), null);
+            return verdict;
+        }
+
+        /** A path the response does not have, as opposed to a JSON null. */
+        private static final Object ABSENT = new Object();
+
+        /**
+         * Evaluates {@code expect} against a dispatched response and folds the outcome into
+         * the verdict. Without a response ({@code probe == null}), or with assertion kinds
+         * this sidecar does not run (state, sqlInvariants), the answer is not_checked.
+         */
+        static String foldExpect(Map<String, Object> verdict, Object rawExpect, ProbeRun probe) {
+            if (!(rawExpect instanceof Map<?, ?> expect) || expect.isEmpty()) {
+                return "not_checked";
+            }
+            List<Object> mismatches = new ArrayList<>();
+            if (probe != null) {
+                Object body;
+                try {
+                    body = Json.parse(probe.fullBody);
+                } catch (Json.ParseException err) {
+                    body = probe.fullBody;
+                }
+                Object status = expect.get("statusCode");
+                if (status != null) {
+                    boolean many = status instanceof List;
+                    assertValue(mismatches, "statusCode", many ? "in" : "eq", (long) probe.statusCode, status);
+                }
+                if (expect.get("fields") instanceof Map<?, ?> fields) {
+                    for (Map.Entry<?, ?> field : fields.entrySet()) {
+                        String path = String.valueOf(field.getKey());
+                        assertValue(mismatches, path, "eq", resolveJsonPath(body, path), field.getValue());
+                    }
+                }
+                if (expect.get("predicates") instanceof List<?> predicates) {
+                    for (Object raw : predicates) {
+                        Map<?, ?> predicate = raw instanceof Map<?, ?> value ? value : Collections.emptyMap();
+                        String path = predicate.get("path") == null ? "" : String.valueOf(predicate.get("path"));
+                        String op = predicate.get("op") == null ? "eq" : String.valueOf(predicate.get("op"));
+                        assertValue(mismatches, path, op, resolveJsonPath(body, path), predicate.get("value"));
+                    }
+                }
+            }
+            boolean unchecked = probe == null || isPresent(expect.get("state")) || isPresent(expect.get("sqlInvariants"));
+            String status = !mismatches.isEmpty() ? "failed" : unchecked ? "not_checked" : "passed";
+            verdict.put("transportStatus", verdict.get("status"));
+            verdict.put("assertionStatus", status);
+            if (!mismatches.isEmpty()) {
+                verdict.put("assertionMismatches", mismatches);
+                verdict.put("status", "failed");
+            }
+            return status;
+        }
+
+        private static boolean isPresent(Object value) {
+            return value instanceof Map<?, ?> object ? !object.isEmpty()
+                    : value instanceof List<?> list ? !list.isEmpty() : value != null;
+        }
+
+        private static void assertValue(List<Object> mismatches, String path, String op, Object actual, Object expected) {
+            if (!predicateHolds(op, actual, expected)) {
+                mismatches.add(map("path", path, "op", op, "expected", expected,
+                        "received", actual == ABSENT ? null : actual,
+                        "message", "expected " + path + " " + op + " " + Json.stringify(expected)));
+            }
+        }
+
+        private static boolean predicateHolds(String op, Object actual, Object expected) {
+            if (op.equals("exists")) {
+                return (actual != ABSENT) == !Boolean.FALSE.equals(expected);
+            }
+            if (actual == ABSENT) {
+                return op.equals("neq");
+            }
+            switch (op) {
+                case "eq":
+                    return jsonEquals(actual, expected);
+                case "neq":
+                    return !jsonEquals(actual, expected);
+                case "in":
+                    return expected instanceof List<?> allowed && allowed.stream().anyMatch(item -> jsonEquals(actual, item));
+                case "contains":
+                    return actual instanceof List<?> items ? items.stream().anyMatch(item -> jsonEquals(item, expected))
+                            : actual instanceof String text && expected instanceof String part && text.contains(part);
+                case "regex":
+                    try {
+                        return java.util.regex.Pattern.compile(String.valueOf(expected))
+                                .matcher(String.valueOf(actual)).find();
+                    } catch (java.util.regex.PatternSyntaxException err) {
+                        return false;
+                    }
+                case "type":
+                    return String.valueOf(expected).equals(jsonType(actual))
+                            || "integer".equals(expected) && (actual instanceof Long || actual instanceof Integer);
+                case "gt":
+                case "gte":
+                case "lt":
+                case "lte":
+                    if (!(actual instanceof Number left) || !(expected instanceof Number right)) {
+                        return false;
+                    }
+                    int order = Double.compare(left.doubleValue(), right.doubleValue());
+                    return op.equals("gt") ? order > 0 : op.equals("gte") ? order >= 0
+                            : op.equals("lt") ? order < 0 : order <= 0;
+                default:
+                    return false;
+            }
+        }
+
+        private static boolean jsonEquals(Object left, Object right) {
+            if (left instanceof Number a && right instanceof Number b) {
+                return a.doubleValue() == b.doubleValue();
+            }
+            return canonicalJson(left).equals(canonicalJson(right));
+        }
+
+        private static String jsonType(Object value) {
+            return value == null ? "null" : value instanceof Boolean ? "boolean" : value instanceof Number ? "number"
+                    : value instanceof String ? "string" : value instanceof List ? "array" : "object";
+        }
+
+        /** {@code $.a.b[0].c} over parsed JSON; {@link #ABSENT} when a segment is missing. */
+        private static Object resolveJsonPath(Object root, String path) {
+            Object current = root;
+            String trimmed = path.trim();
+            String relative = trimmed.startsWith("$") ? trimmed.substring(1) : trimmed;
+            for (String token : relative.split("[.\\[\\]]+")) {
+                if (token.isEmpty()) {
+                    continue;
+                }
+                if (current instanceof Map<?, ?> object && object.containsKey(token)) {
+                    current = object.get(token);
+                } else if (current instanceof List<?> list && token.matches("\\d{1,9}")
+                        && Integer.parseInt(token) < list.size()) {
+                    current = list.get(Integer.parseInt(token));
+                } else {
+                    return ABSENT;
+                }
+            }
+            return current;
         }
 
         Map<String, Object> verifyScope(int steps, boolean dispatched) {
@@ -5809,6 +6025,8 @@ public final class OumvSpring {
             int statusCode;
             double durationMs;
             String body = "";
+            /** The untruncated response, which `expect` is evaluated against. */
+            String fullBody = "";
             String url = "";
             String route = "";
             String handler = "";
@@ -5865,7 +6083,8 @@ public final class OumvSpring {
                             .firstValue("X-TokenSafe-Rollback").orElse(""));
                 }
                 run.statusCode = response.statusCode();
-                run.body = truncate(response.body() == null ? "" : response.body(), 4000);
+                run.fullBody = response.body() == null ? "" : response.body();
+                run.body = truncate(run.fullBody, 4000);
                 run.passed = run.statusCode >= 200 && run.statusCode < 400;
             } catch (InterruptedException err) {
                 Thread.currentThread().interrupt();

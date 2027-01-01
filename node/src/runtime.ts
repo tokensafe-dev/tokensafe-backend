@@ -269,16 +269,28 @@ export interface StreamEvent {
 /** Bounded replay log behind `Last-Event-ID`; a mutation never blocks on it. */
 const MAX_STREAM_EVENTS = 256;
 
-/** Strips SQL comments and string literals, failing closed on dialect-ambiguous constructs. */
+/**
+ * Strips SQL comments and string literals. The engine behind the hook is unknown,
+ * so text that PostgreSQL, MySQL, SQLite and SQL Server would tokenize differently
+ * is refused (null), never guessed.
+ */
 function stripSqlCommentsAndStrings(sql: string): string | null {
   let out = '';
   const n = sql.length;
   let i = 0;
+  // Inside [...] SQLite and SQL Server read an identifier where PostgreSQL reads a
+  // subscript. Both agree again at `]`, unless a literal or comment hides it.
+  let inBracket = false;
   while (i < n) {
     const ch = sql[i];
     const next = i + 1 < n ? sql[i + 1] : '';
     if (ch === '-' && next === '-') {
+      // MySQL needs whitespace after `--`; otherwise it is arithmetic.
+      if (i + 2 < n && !/[ \t\r\n\v\f]/.test(sql[i + 2])) return null;
       const nl = sql.indexOf('\n', i);
+      const comment = sql.slice(i, nl === -1 ? n : nl).replace(/\r$/, '');
+      // PostgreSQL also ends the comment at a bare CR.
+      if (comment.includes('\r') || (inBracket && comment.includes(']'))) return null;
       if (nl === -1) return out;
       out += ' ';
       i = nl + 1;
@@ -289,14 +301,15 @@ function stripSqlCommentsAndStrings(sql: string): string | null {
     }
     if (ch === '$') {
       if (next === '$') return null;
-      if (/^[A-Za-z_]/.test(next)) {
+      if (/^[A-Za-z_\u0080-\uffff]/.test(next)) {
         let j = i + 2;
-        while (j < n && /[A-Za-z0-9_]/.test(sql[j])) j += 1;
+        while (j < n && /[A-Za-z0-9_\u0080-\uffff]/.test(sql[j])) j += 1;
         if (j < n && sql[j] === '$') return null;
       }
     }
     if (ch === '/' && next === '*') {
-      if (i + 2 < n && sql[i + 2] === '!') return null;
+      // MySQL / MariaDB executable comment.
+      if (sql.startsWith('!', i + 2) || sql.startsWith('M!', i + 2)) return null;
       let j = i + 2;
       let closed = false;
       while (j + 1 < n) {
@@ -308,17 +321,18 @@ function stripSqlCommentsAndStrings(sql: string): string | null {
         }
         j += 1;
       }
-      if (!closed) return null;
+      if (!closed || (inBracket && sql.slice(i, j).includes(']'))) return null;
       out += ' ';
       i = j;
       continue;
     }
     if (ch === "'" || ch === '"' || ch === '`') {
       const quote = ch;
+      const start = i;
       i += 1;
       let closed = false;
       while (i < n) {
-        if (quote === "'" && sql[i] === '\\' && i + 1 < n && sql[i + 1] === "'") {
+        if (quote !== '`' && sql[i] === '\\' && sql[i + 1] === quote) {
           return null;
         }
         if (sql[i] === quote) {
@@ -332,9 +346,15 @@ function stripSqlCommentsAndStrings(sql: string): string | null {
         }
         i += 1;
       }
-      if (!closed) return null;
-      out += ' _LIT_ ';
+      if (!closed || (inBracket && sql.slice(start, i).includes(']'))) return null;
+      out += quote === "'" ? ' _LIT_ ' : ' _QID_ ';
       continue;
+    }
+    if (ch === '[') inBracket = true;
+    if (ch === ']') {
+      // SQL Server escapes a bracket as ]]; elsewhere it closes two levels.
+      if (next === ']') return null;
+      inBracket = false;
     }
     out += ch;
     i += 1;
@@ -344,6 +364,9 @@ function stripSqlCommentsAndStrings(sql: string): string | null {
 
 const FORBIDDEN_READ_QUERY_RE =
   /\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|GRANT|REVOKE|LOCK|SET|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|EXEC|EXECUTE|LOAD|IMPORT|LOAD_FILE|LO_EXPORT|LO_IMPORT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|PG_STAT_FILE|PG_WRITE_FILE|DBLINK|DBLINK_EXEC|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|SET_CONFIG|WRITABLE_SCHEMA)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b/i;
+
+/** A call through a quoted name ("pg_read_file"(...)), invisible to the keyword deny-list. */
+const QUOTED_CALL_RE = /_QID_\s*\(/;
 
 const MUTATING_PRAGMA_RE =
   /^PRAGMA\s+(?:[A-Z0-9_]+\.)?(WRITABLE_SCHEMA|JOURNAL_MODE|SYNCHRONOUS|FOREIGN_KEYS|TEMP_STORE|LOCKING_MODE|AUTO_VACUUM|USER_VERSION|APPLICATION_ID|QUERY_ONLY|WAL_CHECKPOINT|BUSY_TIMEOUT|CACHE_SIZE|MMAP_SIZE|OPTIMIZE|INCREMENTAL_VACUUM|SHRINK_MEMORY|RECURSIVE_TRIGGERS|IGNORE_CHECK_CONSTRAINTS|TRUSTED_SCHEMA)\b/i;
@@ -361,7 +384,7 @@ function isReadOnlySql(sql: string): boolean {
   if (first === 'PRAGMA' && (single.includes('=') || single.includes('(') || MUTATING_PRAGMA_RE.test(single))) {
     return false;
   }
-  return !FORBIDDEN_READ_QUERY_RE.test(single);
+  return !FORBIDDEN_READ_QUERY_RE.test(single) && !QUOTED_CALL_RE.test(single);
 }
 
 export class OumvRuntime {
@@ -395,6 +418,8 @@ export class OumvRuntime {
   private readonly buildAllowlist: string[];
   /** §3 idempotency replay map (wire 1.6.0), bounded by size and TTL. */
   private readonly idempotency: Map<string, IdempotencyEntry>;
+  /** Keyed edits still running: a concurrent request with the same key waits for them. */
+  private readonly keyedEdits = new Map<string, Promise<Record<string, unknown>>>();
   private handler?: http.RequestListener;
   private dispatchServer?: http.Server;
   private dispatchPort = 0;
@@ -1033,30 +1058,49 @@ export class OumvRuntime {
     // result only while the params are identical; a different payload under the
     // same key is -32001 idempotency_key_reused, never a silent replay.
     const idemKey = this.idempotencyKey(params);
-    const paramsHash = this.canonicalEditParams(params);
-    if (idemKey) {
-      const cached = this.idempotencyGet(idemKey);
-      if (cached) {
-        if (cached.paramsHash !== paramsHash) {
-          throw conflict(
-            `CONFLICT_DETECTED: idempotencyKey ${JSON.stringify(params.idempotencyKey)} was already used with different params`,
-            { reason: 'idempotency_key_reused' }
-          );
-        }
-        return cached.result;
+    if (!idemKey) return this.applyEditUncached(params);
+    const paramsHash = this.canonicalEditParams('oumv/applyEdit', params);
+    for (;;) {
+      const replay = this.idempotentReplay(idemKey, paramsHash, params);
+      if (replay) return replay;
+      const running = this.keyedEdits.get(idemKey);
+      if (!running) break;
+      // Only a success is replayed; after a failure this request runs itself.
+      await running.catch(() => undefined);
+    }
+    const run = this.applyEditUncached(params).then((result) => {
+      if (result && result.status === 'APPLIED') {
+        this.idempotencyPut(idemKey, { paramsHash, result, storedAt: Date.now() });
       }
+      return result;
+    });
+    this.keyedEdits.set(idemKey, run);
+    try {
+      return await run;
+    } finally {
+      this.keyedEdits.delete(idemKey);
     }
-    const result = await this.applyEditUncached(params);
-    if (idemKey && result && result.status === 'APPLIED') {
-      this.idempotencyPut(idemKey, { paramsHash, result, storedAt: Date.now() });
-    }
-    return result;
   }
 
-  /** Canonical hash of the mutation params, minus retry-variable correlation fields. */
-  private canonicalEditParams(params: Record<string, any>): string {
+  private idempotentReplay(
+    key: string,
+    paramsHash: string,
+    params: Record<string, any>
+  ): Record<string, unknown> | undefined {
+    const cached = this.idempotencyGet(key);
+    if (cached && cached.paramsHash !== paramsHash) {
+      throw conflict(
+        `CONFLICT_DETECTED: idempotencyKey ${JSON.stringify(params.idempotencyKey)} was already used for a different request`,
+        { reason: 'idempotency_key_reused' }
+      );
+    }
+    return cached?.result;
+  }
+
+  /** §3: the hash covers the method too, so an apply never replays its own preview. */
+  private canonicalEditParams(method: string, params: Record<string, any>): string {
     const { sessionId, requestId, timeoutMs, idempotencyKey, ...rest } = params;
-    return crypto.createHash('sha256').update(canonicalJson(rest)).digest('hex');
+    return crypto.createHash('sha256').update(canonicalJson({ method, params: rest })).digest('hex');
   }
 
   private idempotencyGet(key: string): IdempotencyEntry | undefined {
@@ -1117,19 +1161,9 @@ export class OumvRuntime {
   previewEdit(params: Record<string, any> = {}): Record<string, unknown> {
     if (!this.enabled.mutate) throw permissionDenied('PERMISSION_DENIED: mutate capability is disabled');
     const idemKey = this.idempotencyKey(params);
-    const paramsHash = this.canonicalEditParams(params);
-    if (idemKey) {
-      const cached = this.idempotencyGet(idemKey);
-      if (cached) {
-        if (cached.paramsHash !== paramsHash) {
-          throw conflict(
-            `CONFLICT_DETECTED: idempotencyKey ${JSON.stringify(params.idempotencyKey)} was already used with different params`,
-            { reason: 'idempotency_key_reused' }
-          );
-        }
-        return cached.result;
-      }
-    }
+    const paramsHash = this.canonicalEditParams('oumv/previewEdit', params);
+    const replay = idemKey ? this.idempotentReplay(idemKey, paramsHash, params) : undefined;
+    if (replay) return replay;
     const items: Array<Record<string, any>> = Array.isArray(params.edits) && params.edits.length > 0
       ? params.edits
       : [params];
@@ -1153,7 +1187,18 @@ export class OumvRuntime {
     }
     const expectedVersion = String(item?.expectedVersion ?? '').trim();
     const exists = fs.existsSync(resolved) && fs.statSync(resolved).isFile();
+    const removes = mode === 'delete' || mode === 'rename';
+    const replacement = String(item?.replacement ?? item?.source ?? '');
+    if (removes && replacement) {
+      throw validationFailed(`VALIDATION_FAILED: replacement must be omitted for mode=${mode}`, {
+        reason: 'replacement_forbidden',
+      });
+    }
+    let currentText = '';
+    let nextText = '';
+    let syntax: ReturnType<typeof checkSyntax> | undefined;
     if (mode === 'create') {
+      if (!replacement) throw invalidParams('INVALID_PARAMS: replacement is required for mode=create');
       if (expectedVersion) {
         throw validationFailed('VALIDATION_FAILED: expectedVersion must be omitted for mode=create', {
           reason: 'create_forbids_version',
@@ -1166,10 +1211,27 @@ export class OumvRuntime {
           path: rel,
         });
       }
+      nextText = replacement;
+      syntax = checkSyntax(resolved, nextText);
     } else {
+      const renameTo = mode === 'rename' ? String(item?.renameTo ?? '').trim() : '';
+      if (mode === 'rename' && !renameTo) {
+        throw validationFailed('VALIDATION_FAILED: renameTo is required for mode=rename', {
+          reason: 'rename_to_required',
+        });
+      }
+      const renameTarget = renameTo ? resolveWorkspacePath(renameTo, this.workspaceDir) : '';
       if (!exists) throw resourceNotFound(`RESOURCE_NOT_FOUND: ${rel}`);
-      const current = fs.readFileSync(resolved, 'utf-8');
-      const currentVersion = sha256(current);
+      if (renameTarget && fs.existsSync(renameTarget)) {
+        throw conflict('CONFLICT_DETECTED: rename target already exists', { reason: 'target_exists', renameTo });
+      }
+      currentText = fs.readFileSync(resolved, 'utf-8');
+      // Guard order (§4.3): render and syntax-check before the version rules.
+      if (!removes) {
+        nextText = this.renderEdit(mode, currentText, item, rel).text;
+        syntax = checkSyntax(resolved, nextText);
+      }
+      const currentVersion = sha256(currentText);
       if (!expectedVersion) {
         throw validationFailed('VALIDATION_FAILED: expectedVersion is required to preview an edit of an existing file', {
           reason: 'expected_version_required',
@@ -1184,17 +1246,12 @@ export class OumvRuntime {
         );
       }
     }
-    const replacement = String(item?.replacement ?? item?.source ?? '');
-    // Guard order (§4.3): the syntax pre-flight runs before any would-be write.
-    const syntax = checkSyntax(resolved, replacement);
-    const currentText = exists ? fs.readFileSync(resolved, 'utf-8') : '';
-    const newVersion = sha256(replacement);
     return {
       path: rel,
       mode,
-      unchanged: currentText === replacement,
+      unchanged: !removes && exists && currentText === nextText,
       ...(exists ? { currentVersion: sha256(currentText) } : {}),
-      newVersion,
+      ...(removes ? {} : { newVersion: sha256(nextText) }),
       ...(syntax ? { syntaxCheck: syntax } : {}),
       wouldApply: true,
     };
@@ -1710,10 +1767,41 @@ export class OumvRuntime {
           { reason: 'target_not_unique', hunk: index, count, lines }
         );
       }
-      const next = hunk.replaceAll ? region.split(target).join(replacement) : region.replace(target, replacement);
+      const next = hunk.replaceAll ? region.split(target).join(replacement) : region.replace(target, () => replacement);
       text = text.slice(0, startOff) + next + text.slice(endOff);
     });
     return { text, relocated };
+  }
+
+  /** Text an edit of an existing file would write; shared by applyEdit and previewEdit. */
+  private renderEdit(
+    mode: string,
+    current: string,
+    params: Record<string, any>,
+    requestedPath: string
+  ): { text: string; relocated: Array<Record<string, unknown>> } {
+    if (mode === 'patch') {
+      const hunks: any[] = Array.isArray(params.hunks) ? params.hunks : [];
+      if (hunks.length === 0) {
+        throw validationFailed('VALIDATION_FAILED: hunks is required for mode=patch', { reason: 'hunks_required' });
+      }
+      return this.spliceHunks(current, hunks);
+    }
+    const replacement = String(params.replacement ?? params.source ?? '');
+    if (mode !== 'symbol') {
+      if (!replacement) throw invalidParams('INVALID_PARAMS: replacement is required');
+      return { text: replacement, relocated: [] };
+    }
+    const symbol = String(params.symbol ?? '').trim();
+    if (!symbol) {
+      throw validationFailed('VALIDATION_FAILED: symbol is required for mode=symbol', { reason: 'symbol_required' });
+    }
+    if (!replacement) throw invalidParams('INVALID_PARAMS: replacement is required for mode=symbol');
+    const range = extractSymbolRange(current, symbol);
+    if (!range) {
+      throw resourceNotFound(`RESOURCE_NOT_FOUND: symbol ${JSON.stringify(symbol)} not found in ${requestedPath}`);
+    }
+    return { text: replaceLines(current, range.startLine, range.endLine, replacement), relocated: [] };
   }
 
   private async applyEditInternal(params: Record<string, any> = {}): Promise<Record<string, unknown>> {
@@ -1766,15 +1854,11 @@ export class OumvRuntime {
       if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
         throw resourceNotFound(`RESOURCE_NOT_FOUND: ${requestedPath}`);
       }
-      const hunks: any[] = Array.isArray(params.hunks) ? params.hunks : [];
-      if (hunks.length === 0) {
-        throw validationFailed('VALIDATION_FAILED: hunks is required for mode=patch', { reason: 'hunks_required' });
-      }
       const current = fs.readFileSync(resolved, 'utf-8');
       const currentVersion = sha256(current);
       // §4.3 guard order: splice + syntax-check the result (step 3) before the
       // expectedVersion rules (steps 4-5).
-      const spliced = this.spliceHunks(current, hunks);
+      const spliced = this.renderEdit(mode, current, params, requestedPath);
       const text = spliced.text;
       const syntax = checkSyntax(resolved, text);
       const expectedVersion = String(params.expectedVersion ?? '').trim();
@@ -1809,7 +1893,7 @@ export class OumvRuntime {
         path: path.relative(this.workspaceDir, resolved).split(path.sep).join('/'),
         newVersion: sha256(text),
         syntaxCheck: syntax,
-        hunksApplied: hunks.length,
+        hunksApplied: params.hunks.length,
         ...(spliced.relocated.length ? { relocated: spliced.relocated } : {}),
         ...(backupPath ? { backupPath } : {}),
       };
@@ -1900,23 +1984,13 @@ export class OumvRuntime {
     }
 
     if (mode === 'symbol') {
-      const symbol = String(params.symbol ?? '').trim();
-      if (!symbol) {
-        throw validationFailed('VALIDATION_FAILED: symbol is required for mode=symbol', { reason: 'symbol_required' });
-      }
-      const replacement = String(params.replacement ?? params.source ?? '');
-      if (!replacement) throw invalidParams('INVALID_PARAMS: replacement is required for mode=symbol');
       if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
         throw resourceNotFound(`RESOURCE_NOT_FOUND: ${requestedPath}`);
       }
       const current = fs.readFileSync(resolved, 'utf-8');
       // §4.3 guard order: resolve the symbol and syntax-check the patched text
       // (steps 2-3) before the expectedVersion rules (steps 4-5).
-      const range = extractSymbolRange(current, symbol);
-      if (!range) {
-        throw resourceNotFound(`RESOURCE_NOT_FOUND: symbol ${JSON.stringify(symbol)} not found in ${requestedPath}`);
-      }
-      const patched = replaceLines(current, range.startLine, range.endLine, replacement);
+      const patched = this.renderEdit(mode, current, params, requestedPath).text;
       const syntax = checkSyntax(resolved, patched);
       const expectedVersion = String(params.expectedVersion ?? '').trim();
       if (!expectedVersion) {
@@ -1949,7 +2023,7 @@ export class OumvRuntime {
       return {
         status: 'APPLIED',
         path: path.relative(this.workspaceDir, resolved).split(path.sep).join('/'),
-        symbol,
+        symbol: String(params.symbol).trim(),
         newVersion: sha256(patched),
         syntaxCheck: syntax,
         ...(backupPath ? { backupPath } : {}),
@@ -2022,7 +2096,7 @@ export class OumvRuntime {
           );
         }
         const outcome = await ephFn(() => this.verifyInternal(params, false));
-        const res = (outcome?.result ?? outcome) as Record<string, unknown>;
+        const res = this.applyExpect((outcome?.result ?? outcome) as Record<string, unknown>, params.expect);
         res.rolledBack = false;
         res.rollbackStatus = 'not_applicable';
         res.dbDiff = { rollback: false, driver: 'ephemeral' };
@@ -2059,7 +2133,7 @@ export class OumvRuntime {
           error: err instanceof Error ? err.message : String(err),
         };
       }
-      const result = outcome.result as Record<string, unknown>;
+      const result = this.applyExpect(outcome.result as Record<string, unknown>, params.expect);
       result.rolledBack = outcome.rolledBack;
       result.rollbackStatus = outcome.rolledBack ? 'verified' : 'unverified';
       result.dbDiff = {
@@ -2102,15 +2176,25 @@ export class OumvRuntime {
     } else {
       res = await this.verifyInternal(params, false);
     }
+    return this.applyExpect(res, params.expect);
+  }
+
+  /** Evaluates `expect` against a dispatched result or step and folds the verdict into it. */
+  private applyExpect(res: Record<string, unknown>, expect: any): Record<string, unknown> {
+    const steps = Array.isArray(res.steps) ? (res.steps as Array<Record<string, unknown>>) : [];
     const sc = typeof res.statusCode === 'number' ? res.statusCode : undefined;
-    const tStatus: 'passed' | 'failed' = res.status === 'passed' || (sc !== undefined && sc < 400) ? 'passed' : 'failed';
-    res.transportStatus = tStatus;
-    let parsedBody: unknown = (res.diff as any)?.responseBody;
+    const transportPassed = steps.length > 0
+      ? steps.every((step) => step.transportStatus === 'passed')
+      : res.status === 'passed' || (sc !== undefined && sc < 400);
+    res.transportStatus = transportPassed ? 'passed' : 'failed';
+    const diff = (res.diff ?? { responseBody: res.responseBody }) as Record<string, unknown>;
+    let parsedBody: unknown = diff.responseBody;
     if (typeof parsedBody === 'string') {
       try { parsedBody = JSON.parse(parsedBody); } catch {}
     }
-    const exp = evaluateExpect(params.expect, sc, parsedBody, res.diff as Record<string, unknown>);
-    res.assertionStatus = exp.status;
+    const exp = evaluateExpect(expect, sc, parsedBody, diff);
+    const stepFailed = steps.some((step) => step.assertionStatus === 'failed');
+    res.assertionStatus = stepFailed ? 'failed' : exp.status;
     if (exp.mismatches.length > 0) {
       res.assertionMismatches = exp.mismatches;
       res.status = 'failed';
@@ -2178,7 +2262,7 @@ export class OumvRuntime {
     };
 
     if (steps.length > 0) {
-      const results: Array<{ target: string; statusCode: number; status: string; responseBody: unknown }> = [];
+      const results: Array<Record<string, unknown>> = [];
       let total = 0;
       for (const step of steps) {
         const stepTarget = String(step?.target ?? '').trim();
@@ -2191,23 +2275,23 @@ export class OumvRuntime {
           });
           const stepMs = Number(outcome.durationMs ?? 0);
           total += stepMs;
-          results.push({
+          results.push(this.applyExpect({
             target: stepTarget,
             statusCode: outcome.status === 'failed' ? 500 : 200,
             status: outcome.status,
             responseBody: outcome.diff ?? {},
-          });
+          }, step?.expect));
           continue;
         }
         if (!this.handler) throw resourceUnavailable('RUNTIME_UNAVAILABLE: no application handler is mounted for verification');
         const dispatched = await dispatch(stepTarget, step?.payload, step?.headers);
         total += dispatched.durationMs;
-        results.push({
+        results.push(this.applyExpect({
           target: stepTarget,
           statusCode: dispatched.response.statusCode,
           status: dispatched.response.statusCode < 400 ? 'passed' : 'failed',
           responseBody: dispatched.response.body,
-        });
+        }, step?.expect));
       }
       const last = results[results.length - 1];
       const status = results.every((step) => step.status === 'passed') ? 'passed' : 'failed';

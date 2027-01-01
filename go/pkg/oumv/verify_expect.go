@@ -70,6 +70,10 @@ func EvaluateExpect(expect *protocol.VerifyExpect, statusCode int, bodyBytes []b
 	if len(mismatches) > 0 {
 		return "failed", mismatches
 	}
+	// Not evaluated here (sqlInvariants need the sandbox transaction): never a pass.
+	if len(expect.SQLInvariants) > 0 || len(expect.State) > 0 {
+		return "not_checked", nil
+	}
 	return "passed", nil
 }
 

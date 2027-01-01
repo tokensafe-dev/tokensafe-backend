@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/mutate"
 	"github.com/tokensafe-dev/tokensafe-backend/go/pkg/protocol"
 )
 
@@ -101,16 +102,39 @@ func (r *Runtime) previewOne(item protocol.ApplyEditBatchItem) (*protocol.Previe
 			return nil, protocol.NewConflictError(fmt.Sprintf("version mismatch: expected %s, current is %s", item.ExpectedVersion, currentVersion), map[string]interface{}{"reason": "version_mismatch", "path": rel})
 		}
 	}
-	replacement := item.Replacement
+	// The would-be file, built by the same code applyEdit uses.
+	content := item.Replacement
+	switch mode {
+	case "patch":
+		if len(item.Hunks) == 0 {
+			return nil, protocol.NewValidationFailedError("VALIDATION_FAILED: hunks is required for mode=patch", map[string]interface{}{"reason": "hunks_required", "path": rel})
+		}
+		patched, _, patchErr := applyHunks(string(currentBytes), item.Hunks)
+		if patchErr != nil {
+			return nil, patchErr
+		}
+		content = patched
+	case "symbol":
+		if strings.TrimSpace(item.Symbol) == "" {
+			return nil, protocol.NewValidationFailedError("VALIDATION_FAILED: symbol is required for mode=symbol", map[string]interface{}{"reason": "symbol_required", "path": rel})
+		}
+		rendered, patchErr := mutate.NewPatcher(r.workspaceDir).RenderSymbolPatch(rel, item.Symbol, item.Replacement, item.ExpectedVersion)
+		if patchErr != nil {
+			return nil, patchErr
+		}
+		content = rendered.Formatted
+	}
 	syntax := &protocol.SyntaxCheck{Status: "skipped", Tool: "go-parser"}
-	if mode != "delete" && mode != "rename" && strings.HasSuffix(cleanPath, ".go") {
-		if oerr := checkGoSyntax(cleanPath, replacement); oerr != nil {
-			syntax = &protocol.SyntaxCheck{Status: "failed", Tool: "go-parser", Error: oerr.Message}
-		} else {
+	newVersion := ""
+	if mode != "delete" && mode != "rename" {
+		newVersion = hashVersion([]byte(content))
+		if strings.HasSuffix(cleanPath, ".go") {
+			if oerr := checkGoSyntax(cleanPath, content); oerr != nil {
+				return nil, oerr
+			}
 			syntax = &protocol.SyntaxCheck{Status: "passed", Tool: "go-parser"}
 		}
 	}
-	newVersion := hashVersion([]byte(replacement))
 	currentVersion := ""
 	if exists {
 		currentVersion = hashVersion(currentBytes)
@@ -120,7 +144,7 @@ func (r *Runtime) previewOne(item protocol.ApplyEditBatchItem) (*protocol.Previe
 		Mode:           mode,
 		Unchanged:      exists && newVersion == currentVersion,
 		CurrentVersion: orOmit(currentVersion),
-		NewVersion:     newVersion,
+		NewVersion:     orOmit(newVersion),
 		SyntaxCheck:    syntax,
 		WouldApply:     true,
 	}, nil

@@ -2358,12 +2358,22 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 			r.RecordTraceWithTraceparent(m, p, p, "", rec.Code, duration, "", step.Headers["traceparent"])
 		}
 		last := results[len(results)-1]
-		status := "passed"
+		// The request-level expect describes the response the request ends with.
+		assertionStatus, mismatches := EvaluateExpect(params.Expect, last.StatusCode, []byte(fmt.Sprint(last.ResponseBody)))
+		status, transportStatus := "passed", "passed"
 		for _, step := range results {
 			if step.Status != "passed" {
 				status = "failed"
-				break
 			}
+			if step.TransportStatus != "passed" {
+				transportStatus = "failed"
+			}
+			if step.AssertionStatus == "failed" {
+				assertionStatus = "failed"
+			}
+		}
+		if assertionStatus == "failed" {
+			status = "failed"
 		}
 		return &protocol.VerifyResult{
 			Success:    status == "passed",
@@ -2383,7 +2393,10 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 				NotExecuted:  []string{"external processes", "real network", "persistent database state"},
 				NotSupported: []string{"browser/DOM assertions"},
 			},
-			Steps: results,
+			Steps:               results,
+			TransportStatus:     transportStatus,
+			AssertionStatus:     assertionStatus,
+			AssertionMismatches: mismatches,
 		}, nil
 	}
 
@@ -2403,6 +2416,14 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 			if !strings.HasPrefix(strings.ToUpper(q), "SELECT ") {
 				mismatches = append(mismatches, protocol.VerifyAssertionMismatch{
 					Path: "sqlInvariant", Op: "read_only", Message: "SQL invariant must be a SELECT query",
+				})
+				assertionStatus = "failed"
+				continue
+			}
+			// A stacked `; COMMIT; ...` would end the dry-run transaction.
+			if _, vErr := db.ValidateReadOnlySQL(q); vErr != nil {
+				mismatches = append(mismatches, protocol.VerifyAssertionMismatch{
+					Path: "sqlInvariant", Op: "read_only", Message: vErr.Error(),
 				})
 				assertionStatus = "failed"
 				continue
@@ -2431,7 +2452,15 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 				}
 				rowCount++
 			}
+			iterErr := rows.Err()
 			_ = rows.Close()
+			if iterErr != nil {
+				mismatches = append(mismatches, protocol.VerifyAssertionMismatch{
+					Path: "sqlInvariant", Op: "query", Message: iterErr.Error(),
+				})
+				assertionStatus = "failed"
+				continue
+			}
 			if inv.ExpectRowCount != nil && rowCount != *inv.ExpectRowCount {
 				mismatches = append(mismatches, protocol.VerifyAssertionMismatch{
 					Path: "sqlInvariant.rowCount", Op: "eq", Expected: *inv.ExpectRowCount, Received: rowCount,
@@ -2447,7 +2476,7 @@ func (r *Runtime) verify(ctx context.Context, params *protocol.VerifyParams, tx 
 				assertionStatus = "failed"
 			}
 		}
-		if assertionStatus == "not_checked" {
+		if assertionStatus == "not_checked" && len(params.Expect.State) == 0 {
 			assertionStatus = "passed"
 		}
 	}

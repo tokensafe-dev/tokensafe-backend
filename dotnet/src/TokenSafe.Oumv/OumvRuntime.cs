@@ -28,6 +28,8 @@ public sealed class OumvRuntime
     // §3 idempotency (wire 1.6.0): sessionId:idempotencyKey -> params hash + the
     // first final result, bounded by size and TTL.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset StoredAt, string ParamsHash, JsonNode Result)> _idempotency = new(StringComparer.Ordinal);
+    /// <summary>Keyed requests still running: a concurrent retry waits for the first result.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource> _keyedRequests = new(StringComparer.Ordinal);
     private const int IdempotencyLimit = 1024;
     private static readonly TimeSpan IdempotencyTtl = TimeSpan.FromHours(1);
     private readonly object _traceGate = new();
@@ -265,7 +267,7 @@ public sealed class OumvRuntime
                 "oumv/understand" => await UnderstandAsync(paramsNode, effectiveToken),
                 "oumv/getSource" => GetSource(paramsNode),
                 "oumv/applyEdit" => await ApplyEditIdempotentAsync(paramsNode, effectiveToken),
-                "oumv/previewEdit" => PreviewEditIdempotent(paramsNode),
+                "oumv/previewEdit" => await PreviewEditIdempotentAsync(paramsNode, effectiveToken),
                 "oumv/index" => IndexSymbols(paramsNode),
                 "oumv/build" => await BuildAsync(paramsNode, effectiveToken),
                 "oumv/cancel" => Cancel(paramsNode),
@@ -776,17 +778,34 @@ public sealed class OumvRuntime
     /// sessionId:key, pruned when the session goes away.
     /// </summary>
     private Task<JsonObject> ApplyEditIdempotentAsync(JsonObject parameters, CancellationToken cancellationToken) =>
-        WithIdempotencyAsync(parameters, item => ApplyEditAsync(item, cancellationToken));
+        WithIdempotencyAsync("oumv/applyEdit", parameters, item => ApplyEditAsync(item, cancellationToken), cancellationToken);
 
     private async Task<JsonObject> WithIdempotencyAsync(
-        JsonObject parameters, Func<JsonObject, Task<JsonObject>> invoke)
+        string method, JsonObject parameters, Func<JsonObject, Task<JsonObject>> invoke, CancellationToken cancellationToken)
     {
         var key = OumvJson.Str(parameters["idempotencyKey"])?.Trim();
         if (string.IsNullOrEmpty(key)) return await invoke(parameters);
 
         var sessionId = OumvJson.Str(parameters["sessionId"]) ?? "default";
         var cacheKey = sessionId + ":" + key;
-        var paramsHash = CanonicalParamsHash(parameters);
+        var paramsHash = CanonicalParamsHash(method, parameters);
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        while (_keyedRequests.GetOrAdd(cacheKey, done) is var running && running != done)
+            await running.Task.WaitAsync(cancellationToken);
+        try
+        {
+            return await ReplayOrRunAsync(cacheKey, paramsHash, parameters, invoke);
+        }
+        finally
+        {
+            _keyedRequests.TryRemove(cacheKey, out _);
+            done.SetResult();
+        }
+    }
+
+    private async Task<JsonObject> ReplayOrRunAsync(
+        string cacheKey, string paramsHash, JsonObject parameters, Func<JsonObject, Task<JsonObject>> invoke)
+    {
         if (_idempotency.TryGetValue(cacheKey, out var cached))
         {
             if (_time.GetUtcNow() - cached.StoredAt > IdempotencyTtl)
@@ -798,7 +817,7 @@ public sealed class OumvRuntime
                 // A reused key with different params is -32001, never a replay.
                 if (cached.ParamsHash != paramsHash)
                     throw OumvException.Conflict(
-                        "CONFLICT_DETECTED: idempotencyKey was already used with different params",
+                        "CONFLICT_DETECTED: idempotencyKey was already used for a different request",
                         new Dictionary<string, object?> { ["reason"] = "idempotency_key_reused" });
                 return (JsonObject)cached.Result.DeepClone();
             }
@@ -810,48 +829,18 @@ public sealed class OumvRuntime
         return result;
     }
 
-    private JsonObject PreviewEditIdempotent(JsonObject parameters) =>
-        WithIdempotency(parameters, PreviewEdit);
+    private Task<JsonObject> PreviewEditIdempotentAsync(JsonObject parameters, CancellationToken cancellationToken) =>
+        WithIdempotencyAsync("oumv/previewEdit", parameters, item => Task.FromResult(PreviewEdit(item)), cancellationToken);
 
-    private JsonObject WithIdempotency(JsonObject parameters, Func<JsonObject, JsonObject> invoke)
-    {
-        var key = OumvJson.Str(parameters["idempotencyKey"])?.Trim();
-        if (string.IsNullOrEmpty(key)) return invoke(parameters);
-
-        var sessionId = OumvJson.Str(parameters["sessionId"]) ?? "default";
-        var cacheKey = sessionId + ":" + key;
-        var paramsHash = CanonicalParamsHash(parameters);
-        if (_idempotency.TryGetValue(cacheKey, out var cached))
-        {
-            if (_time.GetUtcNow() - cached.StoredAt > IdempotencyTtl)
-            {
-                _idempotency.TryRemove(cacheKey, out _);
-            }
-            else
-            {
-                if (cached.ParamsHash != paramsHash)
-                    throw OumvException.Conflict(
-                        "CONFLICT_DETECTED: idempotencyKey was already used with different params",
-                        new Dictionary<string, object?> { ["reason"] = "idempotency_key_reused" });
-                return (JsonObject)cached.Result.DeepClone();
-            }
-        }
-
-        var result = invoke(parameters);
-        PruneIdempotency();
-        _idempotency[cacheKey] = (_time.GetUtcNow(), paramsHash, result.DeepClone());
-        return result;
-    }
-
-    /// <summary>SHA-256 of the canonical params, minus retry-variable envelope fields.</summary>
-    private static string CanonicalParamsHash(JsonObject parameters)
+    /// <summary>§3: SHA-256 of method plus canonical params, minus retry-variable envelope fields.</summary>
+    private static string CanonicalParamsHash(string method, JsonObject parameters)
     {
         var clone = (JsonObject)parameters.DeepClone();
         clone.Remove("sessionId");
         clone.Remove("requestId");
         clone.Remove("timeoutMs");
         clone.Remove("idempotencyKey");
-        var canonical = CanonicalJson(clone);
+        var canonical = method + "\n" + CanonicalJson(clone);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
     }
 
@@ -1404,12 +1393,23 @@ public sealed class OumvRuntime
         using var _seToken = seScope is not null ? OumvOutboundSideEffectHandler.Enter(seScope) : null;
         var (outcome, results) = await _sandbox.RunAsync(_services, async services =>
         {
-            var collected = new List<JsonObject>();
+            var collected = new List<(JsonObject Step, JsonNode? Body)>();
             if (steps is { Count: > 0 })
             {
                 foreach (var step in steps)
                 {
-                    if (step is JsonObject stepObject) collected.Add(await RunVerifyStepAsync(stepObject, headers, services, cancellationToken));
+                    if (step is not JsonObject stepObject) continue;
+                    var ran = await RunVerifyStepAsync(stepObject, headers, services, cancellationToken);
+                    var (stepStatus, stepMismatches) = VerifyExpect.Evaluate(
+                        stepObject["expect"] as JsonObject, (int)ran.Step["statusCode"]!, ran.Body);
+                    ran.Step["transportStatus"] = ran.Step["status"]!.DeepClone();
+                    ran.Step["assertionStatus"] = stepStatus;
+                    if (stepMismatches.Count > 0)
+                    {
+                        ran.Step["assertionMismatches"] = MismatchesJson(stepMismatches);
+                        ran.Step["status"] = "failed";
+                    }
+                    collected.Add(ran);
                 }
             }
             else
@@ -1420,13 +1420,11 @@ public sealed class OumvRuntime
         }, cancellationToken);
         stopwatch.Stop();
 
-        var transportPassed = results is { Count: > 0 } && results.All(step => (int)step["statusCode"]! < 400);
-        var last = results?.LastOrDefault();
-        JsonNode? parsedBody = null;
-        var rawBody = OumvJson.Str(last?["responseBody"]);
-        if (!string.IsNullOrEmpty(rawBody)) { try { parsedBody = JsonNode.Parse(rawBody); } catch { } }
+        var transportPassed = results is { Count: > 0 } && results.All(ran => (int)ran.Step["statusCode"]! < 400);
+        var (last, parsedBody) = results is { Count: > 0 } ? results[^1] : default;
         var (assertionStatus, mismatches) = VerifyExpect.Evaluate(parameters["expect"] as JsonObject,
             last?["statusCode"] is not null ? (int)last["statusCode"]! : 0, parsedBody);
+        if (results?.Any(ran => OumvJson.Str(ran.Step["assertionStatus"]) == "failed") == true) assertionStatus = "failed";
         var passed = transportPassed && assertionStatus != "failed" && seScope?.Blocked != true;
         var payload = OumvJson.Obj(
             ("status", passed ? "passed" : "failed"),
@@ -1442,7 +1440,7 @@ public sealed class OumvRuntime
             ("rollbackStatus", outcome.RollbackStatus));
 
         if (steps is { Count: > 0 } && results is not null)
-            payload["steps"] = new JsonArray(results.Select(step => (JsonNode)step.DeepClone()).ToArray());
+            payload["steps"] = new JsonArray(results.Select(ran => (JsonNode)ran.Step.DeepClone()).ToArray());
         if (outcome.RolledBack)
         {
             payload["rolledBack"] = true;
@@ -1450,8 +1448,7 @@ public sealed class OumvRuntime
         }
         if (mismatches.Count > 0)
         {
-            payload["assertionMismatches"] = new JsonArray(mismatches.Select(m => (JsonNode)OumvJson.Obj(
-                ("path", m.Path), ("op", m.Op), ("message", m.Message))).ToArray());
+            payload["assertionMismatches"] = MismatchesJson(mismatches);
         }
         if (seScope is not null)
         {
@@ -1480,6 +1477,10 @@ public sealed class OumvRuntime
         return payload;
     }
 
+    private static JsonArray MismatchesJson(List<AssertionMismatch> mismatches) =>
+        new(mismatches.Select(m => (JsonNode)OumvJson.Obj(
+            ("path", m.Path), ("op", m.Op), ("message", m.Message))).ToArray());
+
     private static JsonObject ScopeJson(SandboxOutcome outcome)
     {
         var notExecuted = new List<string> { "real network" };
@@ -1492,7 +1493,8 @@ public sealed class OumvRuntime
             ("notSupported", new[] { "browser DOM" }));
     }
 
-    private async Task<JsonObject> RunVerifyStepAsync(
+    /// <summary>The step as reported, plus the parsed full body: the reported one is an excerpt.</summary>
+    private async Task<(JsonObject Step, JsonNode? Body)> RunVerifyStepAsync(
         JsonObject step, Dictionary<string, string> headers, IServiceProvider services, CancellationToken cancellationToken)
     {
         var target = OumvJson.Str(step["target"]) ?? throw Invalid("target is required for verify");
@@ -1513,14 +1515,16 @@ public sealed class OumvRuntime
         stepWatch.Stop();
         RecordTrace(method, target, dispatch.StatusCode, stepWatch.Elapsed.TotalMilliseconds);
 
-        return OumvJson.Obj(
+        JsonNode? parsed = null;
+        try { parsed = JsonNode.Parse(dispatch.Body); } catch (JsonException) { /* not JSON: only statusCode can be asserted */ }
+        return (OumvJson.Obj(
             ("target", target),
             ("method", method),
             ("path", path),
             ("statusCode", dispatch.StatusCode),
             ("status", dispatch.StatusCode < 400 ? "passed" : "failed"),
             ("durationMs", Math.Round(stepWatch.Elapsed.TotalMilliseconds, 3)),
-            ("responseBody", dispatch.Body.Length > 2000 ? dispatch.Body[..2000] : dispatch.Body));
+            ("responseBody", dispatch.Body.Length > 2000 ? dispatch.Body[..2000] : dispatch.Body)), parsed);
     }
 
     /* ------------------------------------- wire 1.6.0 (§3 cancellation, §4.4/§14) */
@@ -2174,19 +2178,33 @@ public sealed class OumvRuntime
             ("truncated", outcome.Truncated), ("driver", _sandbox.Driver));
     }
 
+    /// <summary>
+    /// Null when the text is malformed, or when PostgreSQL, MySQL, SQLite and SQL Server
+    /// would tokenize it differently: refused, never guessed.
+    /// </summary>
     private static string? StripSqlCommentsAndStrings(string sql)
     {
         var sb = new System.Text.StringBuilder(sql.Length);
         var n = sql.Length;
         var i = 0;
+        // Inside [...] SQLite and SQL Server read an identifier where PostgreSQL reads a
+        // subscript. Both agree again at `]`, unless a literal or comment hides it.
+        var inBracket = false;
         while (i < n)
         {
             var ch = sql[i];
             var next = i + 1 < n ? sql[i + 1] : '\0';
+            var start = i;
             if (ch == '-' && next == '-')
             {
+                // MySQL needs whitespace after `--`; otherwise it is arithmetic.
+                if (i + 2 < n && !" \t\r\n\v\f".Contains(sql[i + 2])) return null;
                 i += 2;
                 while (i < n && sql[i] != '\n') i++;
+                var comment = sql[start..i];
+                if (comment.EndsWith('\r')) comment = comment[..^1];
+                // PostgreSQL also ends the comment at a bare CR.
+                if (comment.Contains('\r') || (inBracket && comment.Contains(']'))) return null;
                 sb.Append(' ');
                 continue;
             }
@@ -2197,16 +2215,17 @@ public sealed class OumvRuntime
             if (ch == '$')
             {
                 if (next == '$') return null;
-                if (char.IsLetter(next) || next == '_')
+                if (char.IsLetter(next) || next == '_' || next >= '\u0080')
                 {
                     var j = i + 2;
-                    while (j < n && (char.IsLetterOrDigit(sql[j]) || sql[j] == '_')) j++;
+                    while (j < n && (char.IsLetterOrDigit(sql[j]) || sql[j] == '_' || sql[j] >= '\u0080')) j++;
                     if (j < n && sql[j] == '$') return null;
                 }
             }
             if (ch == '/' && next == '*')
             {
-                if (i + 2 < n && sql[i + 2] == '!') return null;
+                // MySQL / MariaDB executable comment.
+                if (sql.AsSpan(i + 2).StartsWith("!") || sql.AsSpan(i + 2).StartsWith("M!")) return null;
                 i += 2;
                 var closed = false;
                 while (i + 1 < n)
@@ -2220,7 +2239,7 @@ public sealed class OumvRuntime
                     }
                     i++;
                 }
-                if (!closed) return null;
+                if (!closed || (inBracket && sql[start..i].Contains(']'))) return null;
                 sb.Append(' ');
                 continue;
             }
@@ -2232,7 +2251,7 @@ public sealed class OumvRuntime
                 while (i < n)
                 {
                     var cur = sql[i];
-                    if (quote == '\'' && cur == '\\' && i + 1 < n && sql[i + 1] == '\'')
+                    if (quote != '`' && cur == '\\' && i + 1 < n && sql[i + 1] == quote)
                     {
                         return null;
                     }
@@ -2249,9 +2268,16 @@ public sealed class OumvRuntime
                     }
                     i++;
                 }
-                if (!closed) return null;
-                sb.Append(quote == '\'' ? " ' ' " : " ident ");
+                if (!closed || (inBracket && sql[start..i].Contains(']'))) return null;
+                sb.Append(quote == '\'' ? " ' ' " : " _QID_ ");
                 continue;
+            }
+            if (ch == '[') inBracket = true;
+            if (ch == ']')
+            {
+                // SQL Server escapes a bracket as ]]; elsewhere it closes two levels.
+                if (next == ']') return null;
+                inBracket = false;
             }
             sb.Append(ch);
             i++;
@@ -2277,7 +2303,9 @@ public sealed class OumvRuntime
         if (System.Text.RegularExpressions.Regex.IsMatch(
                 stripped,
                 "\\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|MERGE|UPSERT|CALL|DO|SET|LOCK|EXEC|EXECUTE|ATTACH|DETACH|VACUUM|REINDEX|GRANT|REVOKE|COPY|LOAD|IMPORT|LOAD_FILE|LO_EXPORT|LO_IMPORT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|PG_STAT_FILE|PG_WRITE_FILE|DBLINK|DBLINK_EXEC|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|SET_CONFIG|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|WRITABLE_SCHEMA)\\b")
-            || System.Text.RegularExpressions.Regex.IsMatch(stripped, "\\bINTO\\s+(OUTFILE|DUMPFILE)\\b"))
+            || System.Text.RegularExpressions.Regex.IsMatch(stripped, "\\bINTO\\s+(OUTFILE|DUMPFILE)\\b")
+            // A call through a quoted name ("pg_read_file"(...)) is invisible to the list above.
+            || System.Text.RegularExpressions.Regex.IsMatch(stripped, "_QID_\\s*\\("))
         {
             return false;
         }

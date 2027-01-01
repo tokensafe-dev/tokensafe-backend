@@ -98,5 +98,8 @@ export function evaluateExpect(
       }
     }
   }
-  return { status: mismatches.length > 0 ? 'failed' : 'passed', mismatches };
+  if (mismatches.length > 0) return { status: 'failed', mismatches };
+  // This runtime does not execute sqlInvariants; an assertion nobody ran is not a pass.
+  const unchecked = Array.isArray(expect.sqlInvariants) && expect.sqlInvariants.length > 0;
+  return { status: unchecked ? 'not_checked' : 'passed', mismatches };
 }

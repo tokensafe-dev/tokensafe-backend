@@ -61,7 +61,10 @@ public static class VerifyExpect
             }
         }
 
-        return (mismatches.Count == 0 ? "passed" : "failed", mismatches);
+        if (mismatches.Count > 0) return ("failed", mismatches);
+        // This runtime does not run state or sqlInvariants; an assertion nobody ran is not a pass.
+        var hasUnchecked = expect["state"] is JsonObject { Count: > 0 } || expect["sqlInvariants"] is JsonArray { Count: > 0 };
+        return (hasUnchecked ? "not_checked" : "passed", mismatches);
     }
 
     private static (bool Found, JsonNode? Value) ResolvePath(JsonNode? root, string path)

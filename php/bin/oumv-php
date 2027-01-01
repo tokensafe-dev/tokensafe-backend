@@ -3328,6 +3328,8 @@ function oumv_dispatch_one(Workspace $workspace, string $target, string $appUrl,
     return [
         'status' => $passed ? 'passed' : 'failed',
         'rollback' => $rollbackVerdict,
+        // The untruncated response, which `expect` is evaluated against.
+        'response' => ['statusCode' => $statusCode, 'body' => $output],
         'step' => [
             'target' => $target,
             'status' => $passed ? 'passed' : 'failed',
@@ -3436,6 +3438,139 @@ function oumv_verify_one(Workspace $workspace, string $target, string $command, 
     ];
 }
 
+/**
+ * Evaluates `expect` against a dispatched response and folds the outcome into a verify
+ * result or step. Without a response, or with assertion kinds this sidecar does not run
+ * (state, sqlInvariants), the answer is `not_checked`, never `passed`.
+ *
+ * @param array<string,mixed> $verdict
+ * @param array{statusCode:int,body:string}|null $response
+ * @return array<string,mixed>
+ */
+function oumv_fold_expect(array $verdict, mixed $expect, ?array $response): array
+{
+    if (!is_array($expect) || $expect === []) {
+        return $verdict;
+    }
+    $mismatches = [];
+    if ($response !== null) {
+        $body = json_decode($response['body'], true);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            $body = $response['body'];
+        }
+        $assertions = [];
+        if (isset($expect['statusCode'])) {
+            $assertions[] = ['statusCode', is_array($expect['statusCode']) ? 'in' : 'eq', $expect['statusCode'], [true, $response['statusCode']]];
+        }
+        foreach ((array) ($expect['fields'] ?? []) as $path => $value) {
+            $assertions[] = [(string) $path, 'eq', $value, oumv_json_path($body, (string) $path)];
+        }
+        foreach ((array) ($expect['predicates'] ?? []) as $predicate) {
+            $path = (string) ($predicate['path'] ?? '');
+            $assertions[] = [$path, (string) ($predicate['op'] ?? 'eq'), $predicate['value'] ?? null, oumv_json_path($body, $path)];
+        }
+        foreach ($assertions as [$path, $op, $expected, [$found, $actual]]) {
+            if (!oumv_predicate_holds($op, $found, $actual, $expected)) {
+                $mismatches[] = [
+                    'path' => $path,
+                    'op' => $op,
+                    'expected' => $expected,
+                    'received' => $actual,
+                    'message' => "expected {$path} {$op} " . json_encode($expected),
+                ];
+            }
+        }
+    }
+    $unchecked = $response === null || ($expect['state'] ?? []) !== [] || ($expect['sqlInvariants'] ?? []) !== [];
+    $verdict['transportStatus'] = $verdict['status'];
+    $verdict['assertionStatus'] = $mismatches !== [] ? 'failed' : ($unchecked ? 'not_checked' : 'passed');
+    if ($mismatches !== []) {
+        $verdict['assertionMismatches'] = $mismatches;
+        $verdict['status'] = 'failed';
+    }
+    return $verdict;
+}
+
+/**
+ * `$.a.b[0].c` over decoded JSON.
+ *
+ * @return array{0:bool,1:mixed} whether the path exists, and its value
+ */
+function oumv_json_path(mixed $root, string $path): array
+{
+    $current = $root;
+    foreach (preg_split('/[.\[\]]+/', ltrim(trim($path), '$'), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $segment) {
+        if (!is_array($current) || !array_key_exists($segment, $current)) {
+            return [false, null];
+        }
+        $current = $current[$segment];
+    }
+    return [true, $current];
+}
+
+function oumv_predicate_holds(string $op, bool $found, mixed $actual, mixed $expected): bool
+{
+    if ($op === 'exists') {
+        return $found === ($expected !== false);
+    }
+    if (!$found) {
+        return $op === 'neq';
+    }
+    $isNumber = static fn (mixed $value): bool => is_int($value) || is_float($value);
+    // JSON has one number type; object key order does not matter, types do.
+    $equals = static function (mixed $left, mixed $right) use (&$equals, $isNumber): bool {
+        if ($isNumber($left) && $isNumber($right)) {
+            return $left == $right;
+        }
+        if (!is_array($left) || !is_array($right)) {
+            return $left === $right;
+        }
+        if (count($left) !== count($right)) {
+            return false;
+        }
+        foreach ($left as $key => $value) {
+            if (!array_key_exists($key, $right) || !$equals($value, $right[$key])) {
+                return false;
+            }
+        }
+        return true;
+    };
+    $contains = static function (array $items, mixed $wanted) use ($equals): bool {
+        foreach ($items as $item) {
+            if ($equals($item, $wanted)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    $ordered = $isNumber($actual) && $isNumber($expected);
+    return match ($op) {
+        'eq' => $equals($actual, $expected),
+        'neq' => !$equals($actual, $expected),
+        'in' => is_array($expected) && $contains($expected, $actual),
+        'contains' => is_array($actual)
+            ? $contains($actual, $expected)
+            : is_string($actual) && is_string($expected) && str_contains($actual, $expected),
+        'regex' => is_scalar($actual) && is_string($expected)
+            && @preg_match("\x01" . $expected . "\x01u", is_bool($actual) ? var_export($actual, true) : (string) $actual) === 1,
+        'gt' => $ordered && $actual > $expected,
+        'gte' => $ordered && $actual >= $expected,
+        'lt' => $ordered && $actual < $expected,
+        'lte' => $ordered && $actual <= $expected,
+        'type' => match ($expected) {
+            'null' => $actual === null,
+            'boolean' => is_bool($actual),
+            'integer' => is_int($actual),
+            'number' => $isNumber($actual),
+            'string' => is_string($actual),
+            'array' => is_array($actual) && array_is_list($actual),
+            'object' => is_array($actual) && ($actual === [] || !array_is_list($actual)),
+            default => false,
+        },
+        default => false,
+    };
+}
+
 /** @return array<string,mixed> */
 function oumv_verify(Workspace $workspace, array $params, string $command, ?string $appUrl = null): array
 {
@@ -3465,6 +3600,7 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
         $results = [];
         $total = 0.0;
         $allPassed = true;
+        $lastResponse = null;
         foreach ($steps as $step) {
             if (!is_array($step)) {
                 $results[] = ['target' => '', 'status' => 'failed', 'responseBody' => 'step is not an object'];
@@ -3476,14 +3612,15 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
             if (($outcome['diff']['dispatch'] ?? '') === 'http') {
                 $dispatched = true;
             }
-            $results[] = $outcome['step'];
+            $lastResponse = $outcome['response'] ?? null;
+            $results[] = oumv_fold_expect($outcome['step'], $step['expect'] ?? null, $lastResponse);
             $total += $outcome['durationMs'];
             if ($outcome['status'] !== 'passed') {
                 $allPassed = false;
             }
         }
         $last = $results[count($results) - 1];
-        return [
+        $verdict = [
             'status' => $allPassed ? 'passed' : 'failed',
             'target' => $target,
             'statusCode' => $last['statusCode'] ?? 0,
@@ -3507,6 +3644,14 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
                 ? 'multi-step scenario: every endpoint step dispatched to ' . (string) $appUrl . ' and was recorded as an L4 trace'
                 : 'multi-step scenario: each step runs the configured static check on its resolved handler; steps never share application state because no PHP application is dispatched (start with --app-url to dispatch)',
         ];
+        // The request-level expect describes the response the scenario ends with.
+        $verdict = oumv_fold_expect($verdict, $params['expect'] ?? null, $lastResponse);
+        if (in_array('failed', array_column($results, 'assertionStatus'), true)) {
+            $verdict['transportStatus'] = $allPassed ? 'passed' : 'failed';
+            $verdict['assertionStatus'] = 'failed';
+            $verdict['status'] = 'failed';
+        }
+        return $verdict;
     }
 
     if ($target === '') {
@@ -3553,7 +3698,7 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
             ));
         }
     }
-    return $result;
+    return oumv_fold_expect($result, $params['expect'] ?? null, $outcome['response'] ?? null);
 }
 
 /** @return array<string,mixed> */
@@ -4956,7 +5101,7 @@ final class Adapter
                 return oumv_get_source($this->workspace, $params);
 
             case 'oumv/applyEdit':
-                return $this->withIdempotency($params, fn () => oumv_apply_edit(
+                return $this->withIdempotency($method, $params, fn () => oumv_apply_edit(
                     $this->workspace,
                     $params,
                     $this->verifyCommand,
@@ -4964,7 +5109,7 @@ final class Adapter
                 ));
 
             case 'oumv/previewEdit':
-                return $this->withIdempotency($params, fn () => oumv_preview_edit($this->workspace, $params));
+                return $this->withIdempotency($method, $params, fn () => oumv_preview_edit($this->workspace, $params));
 
             case 'oumv/index':
                 return oumv_index($this->workspace, $params);
@@ -5228,19 +5373,39 @@ final class Adapter
             return false;
         }
         $forbidden = '/\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX|COPY|CALL|DO|EXEC|EXECUTE|LOAD|IMPORT|COMMIT|ROLLBACK|BEGIN|RELEASE|SAVEPOINT|GRANT|REVOKE|LOCK|SET|LOAD_FILE|LO_EXPORT|LO_IMPORT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|PG_STAT_FILE|PG_WRITE_FILE|DBLINK|DBLINK_EXEC|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|SET_CONFIG|WRITABLE_SCHEMA)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b/i';
-        return preg_match($forbidden, $single) !== 1;
+        // A call through a quoted name ("pg_read_file"(...)) is invisible to the list above.
+        return preg_match($forbidden, $single) !== 1 && preg_match('/_QID_\s*\(/', $single) !== 1;
     }
 
+    /**
+     * Null when the text is malformed, or when PostgreSQL, MySQL, SQLite and SQL
+     * Server would tokenize it differently: refused, never guessed.
+     */
     private static function stripSqlCommentsAndStrings(string $sql): ?string
     {
         $out = '';
         $len = strlen($sql);
         $i = 0;
+        // Inside [...] SQLite and SQL Server read an identifier where PostgreSQL reads
+        // a subscript. Both agree again at `]`, unless a literal or comment hides it.
+        $inBracket = false;
         while ($i < $len) {
             $ch = $sql[$i];
             $next = $i + 1 < $len ? $sql[$i + 1] : '';
             if ($ch === '-' && $next === '-') {
+                // MySQL needs whitespace after `--`; otherwise it is arithmetic.
+                if ($i + 2 < $len && !str_contains(" \t\r\n\v\f", $sql[$i + 2])) {
+                    return null;
+                }
                 $nl = strpos($sql, "\n", $i);
+                $comment = substr($sql, $i, ($nl === false ? $len : $nl) - $i);
+                if (str_ends_with($comment, "\r")) {
+                    $comment = substr($comment, 0, -1);
+                }
+                // PostgreSQL also ends the comment at a bare CR.
+                if (str_contains($comment, "\r") || ($inBracket && str_contains($comment, ']'))) {
+                    return null;
+                }
                 if ($nl === false) {
                     return $out;
                 }
@@ -5255,9 +5420,9 @@ final class Adapter
                 if ($next === '$') {
                     return null;
                 }
-                if ($next !== '' && (ctype_alpha($next) || $next === '_')) {
+                if ($next !== '' && (ctype_alpha($next) || $next === '_' || $next >= "\x80")) {
                     $j = $i + 2;
-                    while ($j < $len && (ctype_alnum($sql[$j]) || $sql[$j] === '_')) {
+                    while ($j < $len && (ctype_alnum($sql[$j]) || $sql[$j] === '_' || $sql[$j] >= "\x80")) {
                         $j++;
                     }
                     if ($j < $len && $sql[$j] === '$') {
@@ -5266,7 +5431,8 @@ final class Adapter
                 }
             }
             if ($ch === '/' && $next === '*') {
-                if ($i + 2 < $len && $sql[$i + 2] === '!') {
+                // MySQL / MariaDB executable comment.
+                if (($sql[$i + 2] ?? '') === '!' || substr($sql, $i + 2, 2) === 'M!') {
                     return null;
                 }
                 $j = $i + 2;
@@ -5282,7 +5448,7 @@ final class Adapter
                     }
                     $j++;
                 }
-                if (!$closed) {
+                if (!$closed || ($inBracket && str_contains(substr($sql, $i, $j - $i), ']'))) {
                     return null;
                 }
                 $out .= ' ';
@@ -5291,9 +5457,10 @@ final class Adapter
             }
             if ($ch === "'" || $ch === '"' || $ch === '`') {
                 $quote = $ch;
+                $start = $i;
                 $i++;
                 while ($i < $len) {
-                    if ($quote === "'" && $sql[$i] === '\\' && $i + 1 < $len && $sql[$i + 1] === "'") {
+                    if ($quote !== '`' && $sql[$i] === '\\' && $i + 1 < $len && $sql[$i + 1] === $quote) {
                         return null;
                     }
                     if ($sql[$i] === $quote) {
@@ -5305,12 +5472,21 @@ final class Adapter
                     }
                     $i++;
                 }
-                if ($i >= $len) {
+                if ($i >= $len || ($inBracket && str_contains(substr($sql, $start, $i - $start), ']'))) {
                     return null;
                 }
-                $out .= ' _LIT_ ';
+                $out .= $quote === "'" ? ' _LIT_ ' : ' _QID_ ';
                 $i++;
                 continue;
+            }
+            if ($ch === '[') {
+                $inBracket = true;
+            } elseif ($ch === ']') {
+                // SQL Server escapes a bracket as ]]; elsewhere it closes two levels.
+                if ($next === ']') {
+                    return null;
+                }
+                $inBracket = false;
             }
             $out .= $ch;
             $i++;
@@ -5319,7 +5495,7 @@ final class Adapter
     }
 
     /** §3 idempotency: a retry carrying the same key replays the first final result. */
-    private function withIdempotency(array $params, callable $invoke): array
+    private function withIdempotency(string $method, array $params, callable $invoke): array
     {
         $key = trim(oumv_str($params, 'idempotencyKey'));
         if ($key === '') {
@@ -5330,7 +5506,7 @@ final class Adapter
             $sessionId = 'default';
         }
         $cacheKey = $sessionId . ':' . $key;
-        $paramsHash = self::canonicalParamsHash($params);
+        $paramsHash = self::canonicalParamsHash($method, $params);
         if (isset($this->idempotency[$cacheKey])) {
             $entry = $this->idempotency[$cacheKey];
             if (time() - $entry['stored_at'] > self::IDEMPOTENCY_TTL_SECONDS) {
@@ -5340,7 +5516,7 @@ final class Adapter
                 if (!hash_equals($entry['hash'], $paramsHash)) {
                     throw new OumvError(
                         -32001,
-                        'CONFLICT_DETECTED: idempotencyKey "' . $key . '" was already used with different params',
+                        'CONFLICT_DETECTED: idempotencyKey "' . $key . '" was already used for a different request',
                         ['reason' => 'idempotency_key_reused']
                     );
                 }
@@ -5373,14 +5549,14 @@ final class Adapter
         }
     }
 
-    /** SHA-256 of the canonical params, minus retry-variable envelope fields. */
-    private static function canonicalParamsHash(array $params): string
+    /** §3: SHA-256 of method plus canonical params, minus retry-variable envelope fields. */
+    private static function canonicalParamsHash(string $method, array $params): string
     {
         foreach (['sessionId', 'requestId', 'timeoutMs', 'idempotencyKey'] as $field) {
             unset($params[$field]);
         }
         $json = json_encode(self::canonicalize($params), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        return hash('sha256', $json === false ? serialize($params) : $json);
+        return hash('sha256', $method . "\n" . ($json === false ? serialize($params) : $json));
     }
 
     /** Stable arrays: object keys sorted, so a retry with reordered fields hashes equally. */

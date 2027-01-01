@@ -88,4 +88,7 @@ def evaluate_expect(
         actual = _resolve_path(state or {}, k)
         if actual is _MISSING or actual != exp_val:
             mismatches.append({"path": f"state.{k}", "op": "eq", "expected": exp_val, "received": None if actual is _MISSING else actual, "message": f"Expected state.{k} == {exp_val!r}"})
-    return ("failed", mismatches) if mismatches else ("passed", [])
+    if mismatches:
+        return "failed", mismatches
+    # This runtime does not execute sqlInvariants; an assertion nobody ran is not a pass.
+    return ("not_checked" if expect.get("sqlInvariants") else "passed"), []

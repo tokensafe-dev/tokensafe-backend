@@ -114,6 +114,146 @@ public final class Selftest {
                 "reused read-only DB connection still returns exact row count");
     }
 
+    /** The stripper decides for an unknown engine, so dialect-dependent text is refused. */
+    static void runSqlValidator() {
+        System.out.println();
+        System.out.println("---- read-only SQL validator across dialects");
+        for (String sql : List.of(
+                "SELECT 1; DROP TABLE t",
+                "SELECT 1--1; DROP TABLE t",                    // MySQL: `--` without a space is arithmetic
+                "SELECT \"a\\\"\" ; DROP TABLE t -- \"",        // MySQL: backslash escapes in double quotes
+                "SELECT 1 -- x\r; DROP TABLE t",                // PostgreSQL: CR ends a line comment
+                "SELECT 1 AS [']; DROP TABLE t; --']",          // SQLite / SQL Server bracket identifiers
+                "SELECT 1 AS [a]]']; DROP TABLE t; --'",        // SQL Server: ]] is an escaped bracket
+                "SELECT 1 AS [-- ]; DROP TABLE t",              // comment marker inside a bracket identifier
+                "SELECT $\u00e9$'$\u00e9$; DROP TABLE t --'",   // PostgreSQL: non-ASCII dollar-quote tag
+                "SELECT 1 /*M!50000 ; DROP TABLE t */",         // MariaDB executable comment
+                "SELECT \"pg_read_file\"('/etc/passwd')",       // quoted name hides the function
+                "SELECT \"set_config\" /* x */ ('a','b',true)")) {
+            check(OumvSpring.Engine.validateReadOnlySql(sql) != null, "refused: " + sql.replace("\r", "\\r"));
+        }
+        for (String sql : List.of(
+                "SELECT 1;",
+                "SELECT ';' AS x",
+                "SELECT 'it''s; fine'",
+                "SELECT \"a;b\" FROM t WHERE \"b\" IN (1)",
+                "SELECT 1 -- it's a note; really\n",
+                "SELECT 1 -- windows\r\n FROM t",
+                "SELECT 1; -- done",
+                "/* a; b */ SELECT 1",
+                "SELECT 1 --\n",
+                "SELECT ARRAY['a','b'][1]",
+                "SELECT 'C:\\dir' AS p",
+                "SELECT * FROM t WHERE id = $1",
+                "WITH x AS (SELECT 1) SELECT * FROM x")) {
+            checkEquals(OumvSpring.Engine.validateReadOnlySql(sql), null,
+                    "accepted: " + sql.replace("\r", "\\r").replace("\n", "\\n"));
+        }
+    }
+
+    /** `expect`, and keyed edits whose inline verify is still waiting for the application. */
+    static void runDispatched(Path adapter, Path root) throws Exception {
+        System.out.println();
+        System.out.println("---- verify expect and idempotency against a live application (--app-url)");
+        String body = "{\"total\":1,\"items\":[{\"id\":7}],\"pad\":\"" + "x".repeat(5000) + "\"}";
+        java.util.concurrent.atomic.AtomicInteger slowCalls = new java.util.concurrent.atomic.AtomicInteger();
+        com.sun.net.httpserver.HttpServer app = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        app.createContext("/", exchange -> {
+            if (exchange.getRequestURI().getPath().equals("/slow")) {
+                slowCalls.incrementAndGet();
+                try {
+                    Thread.sleep(400);
+                } catch (InterruptedException err) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        app.start();
+        try (Client client = new Client("java", adapter.toString(), "--root", root.toString(), "--stdio",
+                "--app-url", "http://127.0.0.1:" + app.getAddress().getPort())) {
+            Map<String, Object> wrong = OumvSpring.map("fields", OumvSpring.map("total", 2));
+            Map<String, Object> right = OumvSpring.map(
+                    "statusCode", List.of(200, 201),
+                    "fields", OumvSpring.map("total", 1, "items[0].id", 7),
+                    "predicates", List.of(OumvSpring.map("path", "total", "op", "gte", "value", 1)));
+
+            Map<String, Object> failed = result(client.call("oumv/verify",
+                    OumvSpring.map("target", "GET /a", "expect", wrong)), "verify unmet expect");
+            checkEquals(failed.get("status"), "failed", "an unmet expect fails the verdict");
+            checkEquals(failed.get("transportStatus"), "passed", "the transport verdict stays separate");
+            checkEquals(failed.get("assertionStatus"), "failed", "an unmet expect is assertionStatus=failed");
+            check(failed.get("assertionMismatches") instanceof List<?> list && list.size() == 1,
+                    "the mismatch is reported");
+
+            Map<String, Object> passed = result(client.call("oumv/verify",
+                    OumvSpring.map("target", "GET /a", "expect", right)), "verify met expect");
+            checkEquals(passed.get("assertionStatus"), "passed", "a met expect passes on a body longer than the excerpt");
+
+            Map<String, Object> unchecked = result(client.call("oumv/verify", OumvSpring.map("target", "GET /a",
+                    "expect", OumvSpring.map("statusCode", 200, "sqlInvariants",
+                            List.of(OumvSpring.map("query", "SELECT 1"))))), "verify sqlInvariants");
+            checkEquals(unchecked.get("assertionStatus"), "not_checked", "sqlInvariants nobody ran are not a pass");
+
+            Map<String, Object> steps = result(client.call("oumv/verify", OumvSpring.map("target", "GET /a",
+                    "steps", List.of(OumvSpring.map("target", "GET /a", "expect", wrong),
+                            OumvSpring.map("target", "GET /b")))), "verify step expect");
+            checkEquals(steps.get("status"), "failed", "an unmet step expect fails the scenario");
+            checkEquals(steps.get("assertionStatus"), "failed", "the scenario reports the step assertion");
+
+            String rel = "sandbox/Keyed.java";
+            String source = "class Keyed {\n    int value() {\n        return 1;\n    }\n}\n";
+            Files.writeString(root.resolve(rel), source);
+            Map<String, Object> edit = OumvSpring.map("path", rel, "mode", "symbol", "symbol", "value",
+                    "replacement", "int value() {\n        return 2;\n    }", "expectedVersion", occ(source),
+                    "sessionId", client.ensureSession());
+
+            Map<String, Object> previewParams = new java.util.LinkedHashMap<>(edit);
+            previewParams.put("idempotencyKey", "preview-key");
+            Map<String, Object> preview = result(client.call("oumv/previewEdit", previewParams), "preview symbol");
+            Object previewVersion = ((Map<?, ?>) ((List<?>) preview.get("previews")).get(0)).get("newVersion");
+            Map<String, Object> reused = client.call("oumv/applyEdit", previewParams);
+            expectError(reused, -32001, "an apply reusing its preview's key is -32001");
+            checkEquals(deep(reused, "error", "data", "reason"), "idempotency_key_reused",
+                    "the refusal names idempotency_key_reused");
+            checkEquals(Files.readString(root.resolve(rel)), source, "the refused apply wrote nothing");
+
+            // Two HTTP workers: stdio serves edits one at a time and cannot race.
+            int port = freePort();
+            Process http = startHttp(adapter, root, port,
+                    "--app-url", "http://127.0.0.1:" + app.getAddress().getPort());
+            try {
+                String host = "127.0.0.1:" + port;
+                Object handshake = OumvSpring.Json.parse(
+                        rawHttp(port, "POST", "/__oumv/rpc", host, null, null, HANDSHAKE_BODY).body());
+                edit.put("sessionId", deep(handshake, "result", "sessionId"));
+                edit.put("idempotencyKey", "apply-key");
+                edit.put("verify", OumvSpring.map("target", "GET /slow"));
+                String request = OumvSpring.Json.stringify(OumvSpring.map(
+                        "jsonrpc", "2.0", "id", 1, "method", "oumv/applyEdit", "params", edit));
+                java.util.concurrent.Callable<String> send =
+                        () -> rawHttp(port, "POST", "/__oumv/rpc", host, null, null, request).body();
+                java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+                List<java.util.concurrent.Future<String>> replies = pool.invokeAll(List.of(send, send));
+                pool.shutdown();
+                String first = replies.get(0).get();
+                check(first.contains("APPLIED"), "a keyed edit applies (" + first + ")");
+                checkEquals(replies.get(1).get(), first, "a concurrent retry gets the same result");
+                checkEquals(slowCalls.get(), 1, "the keyed edit ran once");
+            } finally {
+                http.destroy();
+            }
+            checkEquals(previewVersion, occ(Files.readString(root.resolve(rel))),
+                    "a symbol preview reports the whole file's version");
+        } finally {
+            app.stop(0);
+        }
+    }
+
     static void runQueryPolicy(Client client) throws Exception {
         System.out.println();
         System.out.println("---- §14.2 workspace policy (--no-query)");
@@ -191,6 +331,8 @@ public final class Selftest {
             }
         }
 
+        runSqlValidator();
+        runDispatched(adapter, root);
         runV2JavaHelpers(adapter, root);
 
         // HTTP binding: Origin allowlist, DNS-rebinding Host guard and reflected CORS.

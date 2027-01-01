@@ -421,9 +421,38 @@ if (extension_loaded('pdo_sqlite')) {
             "SELECT pg_read_file('/etc/passwd')" => 'pg_read_file',
             "SELECT dblink('host=evil', 'SELECT 1')" => 'dblink',
             "SELECT set_config('search_path', 'public', false)" => 'set_config',
+            'SELECT 1--1; DROP TABLE items' => 'MySQL arithmetic double dash',
+            'SELECT "a\\"" ; DROP TABLE items -- "' => 'MySQL backslash in double quotes',
+            "SELECT 1 -- x\r; DROP TABLE items" => 'PG comment ended by CR',
+            "SELECT 1 AS [']; DROP TABLE items; --']" => 'quote inside a bracket identifier',
+            "SELECT 1 AS [a]]']; DROP TABLE items; --'" => 'escaped bracket identifier',
+            'SELECT 1 AS [-- ]; DROP TABLE items' => 'comment inside a bracket identifier',
+            "SELECT \$é\$'\$é\$; DROP TABLE items --'" => 'PG non-ASCII dollar quote',
+            'SELECT 1 /*M!50000 ; DROP TABLE items */' => 'MariaDB executable comment',
+            "SELECT \"pg_read_file\"('/etc/passwd')" => 'quoted function name',
+            "SELECT \"set_config\" /* x */ ('a','b',true)" => 'quoted function name before a comment',
         ] as $badSql => $label) {
             $res = $qRpc('oumv/query', ['sessionId' => $qSid, 'sql' => $badSql]);
             check("query refuses {$label} with -32003", errorCode($res) === -32003);
+        }
+        foreach ([
+            'SELECT 1;',
+            "SELECT ';' AS x",
+            "SELECT 'it''s; fine'",
+            'SELECT "a;b" FROM t WHERE "b" IN (1)',
+            "SELECT 1 -- it's a note; really\n",
+            "SELECT 1 -- windows\r\n FROM t",
+            'SELECT 1; -- done',
+            '/* a; b */ SELECT 1',
+            "SELECT 1 --\n",
+            "SELECT ARRAY['a','b'][1]",
+            "SELECT 'C:\\dir' AS p",
+            'SELECT * FROM t WHERE id = $1',
+            'WITH x AS (SELECT 1) SELECT * FROM x',
+        ] as $goodSql) {
+            // SQLite may still reject the statement; the guard must not.
+            $res = $qRpc('oumv/query', ['sessionId' => $qSid, 'sql' => $goodSql]);
+            check('query guard accepts ' . json_encode($goodSql), $res !== [] && errorCode($res) !== -32003);
         }
         fclose($qPipes[0]);
         fclose($qPipes[1]);
@@ -858,6 +887,57 @@ check('verify multi-step reports a status', in_array($multi['status'] ?? '', ['p
 
 $verifyMissing = result(rpc('oumv/verify', ['target' => 'GET /no-such-route']));
 check('verify of an unknown target fails instead of pretending', ($verifyMissing['status'] ?? '') === 'failed' && str_contains((string) ($verifyMissing['diff']['error'] ?? ''), 'matches no route'), json_encode($verifyMissing));
+
+// --- verify: expect against a dispatched response --------------------------
+
+$appPort = 18900 + random_int(0, 400);
+$appRouter = sys_get_temp_dir() . '/oumv-selftest-app-' . getmypid() . '.php';
+file_put_contents($appRouter, "<?php header('Content-Type: application/json');"
+    . " echo json_encode(['total' => 1, 'items' => [['id' => 7]], 'pad' => str_repeat('x', 5000)]);");
+$appServer = proc_open([$phpBinary, '-S', "127.0.0.1:{$appPort}", $appRouter], $descriptors, $appPipes);
+for ($attempt = 0; $attempt < 50 && @file_get_contents("http://127.0.0.1:{$appPort}/") === false; $attempt++) {
+    usleep(100000);
+}
+$appProc = proc_open([$phpBinary, $adapter, '--root', $root, '--stdio', '--app-url', "http://127.0.0.1:{$appPort}"], $descriptors, $appClient);
+$appSession = '';
+$appVerify = static function (string $method, array $params) use ($appClient, &$appSession): array {
+    fwrite($appClient[0], json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => $method, 'params' => $params + ['sessionId' => $appSession]], JSON_UNESCAPED_SLASHES) . "\n");
+    fflush($appClient[0]);
+    return result((array) json_decode((string) fgets($appClient[1]), true));
+};
+$appSession = (string) ($appVerify('oumv/handshake', [])['sessionId'] ?? '');
+$wrong = ['fields' => ['total' => 2]];
+$right = ['statusCode' => [200, 201], 'fields' => ['total' => 1, 'items[0].id' => 7], 'predicates' => [['path' => 'total', 'op' => 'gte', 'value' => 1]]];
+$unmet = $appVerify('oumv/verify', ['target' => 'GET /a', 'expect' => $wrong]);
+check('an unmet expect fails the verdict', [$unmet['status'] ?? '', $unmet['transportStatus'] ?? '', $unmet['assertionStatus'] ?? ''] === ['failed', 'passed', 'failed'], json_encode($unmet));
+check('an unmet expect lists its mismatch', count($unmet['assertionMismatches'] ?? []) === 1);
+$met = $appVerify('oumv/verify', ['target' => 'GET /a', 'expect' => $right]);
+check('a met expect passes on a body longer than the excerpt', [$met['status'] ?? '', $met['assertionStatus'] ?? ''] === ['passed', 'passed'], json_encode($met['assertionMismatches'] ?? null));
+$unrun = $appVerify('oumv/verify', ['target' => 'GET /a', 'expect' => ['statusCode' => 200, 'sqlInvariants' => [['query' => 'SELECT 1']]]]);
+check('sqlInvariants nobody ran are not a pass', ($unrun['assertionStatus'] ?? '') === 'not_checked');
+$scenario = $appVerify('oumv/verify', ['target' => 'GET /a', 'steps' => [['target' => 'GET /a', 'expect' => $wrong], ['target' => 'GET /b']]]);
+check('an unmet step expect fails the scenario', [$scenario['status'] ?? '', $scenario['assertionStatus'] ?? '', $scenario['steps'][0]['assertionStatus'] ?? ''] === ['failed', 'failed', 'failed'], json_encode($scenario['status'] ?? null));
+$static = result(rpc('oumv/verify', ['target' => 'GET /health', 'expect' => $right]));
+check('expect without a dispatched response is not_checked', ($static['assertionStatus'] ?? '') === 'not_checked');
+foreach ([...$appClient, ...$appPipes] as $pipe) {
+    fclose($pipe);
+}
+foreach ([$appProc, $appServer] as $child) {
+    proc_terminate($child);
+    proc_close($child);
+}
+@unlink($appRouter);
+
+// --- idempotency: a preview never answers for its apply --------------------
+
+$keyedPath = 'conformance/keyed.php';
+writeProbe($keyedPath, "<?php\n\n\$value = 1;\n");
+$keyedOriginal = readProbe($keyedPath);
+$keyed = ['path' => $keyedPath, 'replacement' => "<?php\n\n\$value = 2;\n", 'expectedVersion' => occ($keyedOriginal), 'idempotencyKey' => 'preview-then-apply'];
+check('keyed preview answers', (result(rpc('oumv/previewEdit', $keyed))['status'] ?? '') === 'PREVIEW');
+$keyedApply = rpc('oumv/applyEdit', $keyed);
+check('an apply reusing its preview key is -32001', errorCode($keyedApply) === -32001 && (errorData($keyedApply)['reason'] ?? '') === 'idempotency_key_reused', json_encode($keyedApply));
+check('the refused apply wrote nothing', readProbe($keyedPath) === $keyedOriginal);
 
 // --- applyEdit: inline verify (wire 1.7.0) --------------------------------
 

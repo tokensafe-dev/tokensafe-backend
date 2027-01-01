@@ -105,6 +105,27 @@ type PatchResult struct {
 
 // ApplySymbolPatch surgically replaces an exact function or type symbol in a Go file.
 func (p *Patcher) ApplySymbolPatch(relPath, symbol, replacement, expectedVersion string) (*PatchResult, *protocol.OumvError) {
+	result, oumvErr := p.RenderSymbolPatch(relPath, symbol, replacement, expectedVersion)
+	if oumvErr != nil {
+		return nil, oumvErr
+	}
+	cleanPath, oumvErr := p.resolvePath(relPath)
+	if oumvErr != nil {
+		return nil, oumvErr
+	}
+	// Persist to disk through a same-directory temp file + rename: a reader
+	// (or a crash) never observes a half-written source file.
+	if err := atomicWriteFile(cleanPath, []byte(result.Formatted), 0644); err != nil {
+		return nil, &protocol.OumvError{
+			Code:    protocol.ErrInternalError,
+			Message: "Failed to persist patch: " + err.Error(),
+		}
+	}
+	return result, nil
+}
+
+// RenderSymbolPatch computes what ApplySymbolPatch would write, without writing it.
+func (p *Patcher) RenderSymbolPatch(relPath, symbol, replacement, expectedVersion string) (*PatchResult, *protocol.OumvError) {
 	cleanPath, oumvErr := p.resolvePath(relPath)
 	if oumvErr != nil {
 		return nil, oumvErr
@@ -171,6 +192,11 @@ func (p *Patcher) ApplySymbolPatch(relPath, symbol, replacement, expectedVersion
 		return nil, protocol.NewSyntaxError(fmt.Sprintf("Failed to format patched AST: %v", err), err.Error())
 	}
 	formattedBytes := outBuf.Bytes()
+	newHash := sha256.Sum256(formattedBytes)
+	linesChanged := len(strings.Split(string(formattedBytes), "\n")) - len(strings.Split(string(currentBytes), "\n"))
+	if linesChanged < 0 {
+		linesChanged = -linesChanged
+	}
 
 	// 6. No type check here. `ValidateASTTypes` checked one file in isolation with
 	// `importer.Default()`, so any file importing a third-party package (gin, express-ish
@@ -179,27 +205,8 @@ func (p *Patcher) ApplySymbolPatch(relPath, symbol, replacement, expectedVersion
 	// package either. The AST was already parsed and formatted, which is the same
 	// syntax-level pre-flight `mode=replace` applies (spec §4.3).
 
-	// 7. Persist to disk through a same-directory temp file + rename: a reader
-	// (or a crash) never observes a half-written source file.
-	if err := atomicWriteFile(cleanPath, formattedBytes, 0644); err != nil {
-		return nil, &protocol.OumvError{
-			Code:    protocol.ErrInternalError,
-			Message: "Failed to persist patch: " + err.Error(),
-		}
-	}
-
-	newHash := sha256.Sum256(formattedBytes)
-	newVersion := "sha256:" + hex.EncodeToString(newHash[:])
-
-	oldLineCount := len(strings.Split(string(currentBytes), "\n"))
-	newLineCount := len(strings.Split(string(formattedBytes), "\n"))
-	linesChanged := newLineCount - oldLineCount
-	if linesChanged < 0 {
-		linesChanged = -linesChanged
-	}
-
 	return &PatchResult{
-		NewVersion:   newVersion,
+		NewVersion:   "sha256:" + hex.EncodeToString(newHash[:]),
 		LinesChanged: linesChanged,
 		Formatted:    string(formattedBytes),
 	}, nil

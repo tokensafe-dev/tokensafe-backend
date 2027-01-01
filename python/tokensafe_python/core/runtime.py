@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, List, Optional, Union
 from tokensafe_python.core.causality import CausalityGraph
 from tokensafe_python.env import build_command_allowed, project_build_command
 from tokensafe_python.core.state import StateManager
+from tokensafe_python.core.verify_expect import evaluate_expect
 from tokensafe_python.core.db_sandbox import DBSandbox
 from tokensafe_python.core.discovery import DiscoveryManager
 from tokensafe_python.core.cancellation import CancellationRegistry
@@ -166,6 +167,10 @@ class OUMVRuntime:
         # final result, stored-at). Bounded by size and TTL.
         self._idempotency: Dict[str, Any] = {}
         self._idempotency_order: List[str] = []
+        # Keyed edits still running. Events, not asyncio primitives: WSGI adapters
+        # dispatch each request on its own thread and loop.
+        self._idempotency_running: Dict[str, threading.Event] = {}
+        self._idempotency_guard = threading.Lock()
         # §14.3 configured build command (None = honest `skipped`).
         self.build_command: Optional[str] = None
         # §14.2 workspace policy: permissions.query: False disables read-only query.
@@ -850,15 +855,31 @@ class OUMVRuntime:
     async def handle_oumv_mutate(self, **kwargs) -> Dict[str, Any]:
         """Applies an OCC source edit — with §3 idempotency replay when a key is given."""
         key = self._idempotency_key(kwargs)
-        params_hash = self._canonical_params(kwargs)
-        if key:
-            cached = self._idempotency_lookup(key, params_hash)
-            if cached is not None:
-                return cached
-        result = await self._apply_edit_dispatch(**kwargs)
-        if key and isinstance(result, dict) and result.get("status") == "APPLIED":
-            self._idempotency_store(key, params_hash, result)
-        return result
+        if not key:
+            return await self._apply_edit_dispatch(**kwargs)
+        params_hash = self._canonical_params("oumv/applyEdit", kwargs)
+        done = threading.Event()
+        while True:
+            with self._idempotency_guard:
+                cached = self._idempotency_lookup(key, params_hash)
+                if cached is not None:
+                    return cached
+                running = self._idempotency_running.get(key)
+                if running is None:
+                    self._idempotency_running[key] = done
+                    break
+            # Only a success is replayed; after a failure this request runs itself.
+            await asyncio.to_thread(running.wait)
+        try:
+            result = await self._apply_edit_dispatch(**kwargs)
+            if isinstance(result, dict) and result.get("status") == "APPLIED":
+                with self._idempotency_guard:
+                    self._idempotency_store(key, params_hash, result)
+            return result
+        finally:
+            with self._idempotency_guard:
+                self._idempotency_running.pop(key, None)
+            done.set()
 
     def _idempotency_key(self, kwargs: Dict[str, Any]) -> Optional[str]:
         """Session-scoped idempotency key (§3); None when the client sent none."""
@@ -872,10 +893,10 @@ class OUMVRuntime:
     _ENVELOPE_FIELDS = frozenset({"sessionId", "requestId", "timeoutMs", "idempotencyKey"})
 
     @classmethod
-    def _canonical_params(cls, params: Dict[str, Any]) -> str:
-        """SHA-256 of the mutation params, minus retry-variable envelope fields."""
+    def _canonical_params(cls, method: str, params: Dict[str, Any]) -> str:
+        """SHA-256 of method plus params (§3), minus retry-variable envelope fields."""
         canonical = {key: value for key, value in params.items() if key not in cls._ENVELOPE_FIELDS}
-        payload = json.dumps(canonical, sort_keys=True, separators=(",", ":"), default=str)
+        payload = json.dumps([method, canonical], sort_keys=True, separators=(",", ":"), default=str)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def _idempotency_lookup(self, key: str, params_hash: str) -> Optional[Dict[str, Any]]:
@@ -889,7 +910,7 @@ class OUMVRuntime:
         if stored_hash != params_hash:
             raise OumvError(
                 CONFLICT_DETECTED,
-                "CONFLICT_DETECTED: idempotencyKey was already used with different params",
+                "CONFLICT_DETECTED: idempotencyKey was already used for a different request",
                 {"reason": "idempotency_key_reused"},
             )
         return result
@@ -1006,9 +1027,10 @@ class OUMVRuntime:
     async def handle_oumv_preview(self, **kwargs) -> Dict[str, Any]:
         """§4.4 dry-run: applyEdit's guard order, no bytes written."""
         key = self._idempotency_key(kwargs)
-        params_hash = self._canonical_params(kwargs)
+        params_hash = self._canonical_params("oumv/previewEdit", kwargs)
         if key:
-            cached = self._idempotency_lookup(key, params_hash)
+            with self._idempotency_guard:
+                cached = self._idempotency_lookup(key, params_hash)
             if cached is not None:
                 return cached
         edits = kwargs.get("edits")
@@ -1024,7 +1046,8 @@ class OUMVRuntime:
             previews.append(self._preview_one(item))
         result = {"status": "PREVIEW", "applied": False, "previews": previews}
         if key:
-            self._idempotency_store(key, params_hash, result)
+            with self._idempotency_guard:
+                self._idempotency_store(key, params_hash, result)
         return result
 
     def _preview_one(self, item: Dict[str, Any]) -> Dict[str, Any]:
@@ -1038,6 +1061,25 @@ class OUMVRuntime:
                 {"reason": "unknown_mode", "path": path},
             )
         expected_version = item.get("expectedVersion")
+        replacement = item.get("replacement")
+        if replacement is None:
+            replacement = item.get("source")
+        if mode in ("delete", "rename"):
+            abs_source, abs_target = self._removal_paths(
+                mode=mode, path=path, rename_to=item.get("renameTo"), replacement=replacement
+            )
+            self._check_removal(
+                mode=mode, path=path, abs_source=abs_source, rename_to=item.get("renameTo"),
+                abs_target=abs_target, expected_version=expected_version,
+            )
+            return {
+                "path": path,
+                "mode": mode,
+                "unchanged": False,
+                "currentVersion": expected_version,
+                "syntaxCheck": {"status": "skipped"},
+                "wouldApply": True,
+            }
         abs_path = self._resolve_project_file(path or "")
         exists = bool(abs_path) and os.path.isfile(abs_path)
         if mode == "create":
@@ -1054,8 +1096,6 @@ class OUMVRuntime:
                     {"reason": "file_exists", "path": path},
                 )
             current_bytes = b""
-        elif mode in ("delete", "rename"):
-            current_bytes = self._read_existing(path, abs_path, exists)
         else:
             current_bytes = self._read_existing(path, abs_path, exists)
             if not expected_version:
@@ -1071,11 +1111,19 @@ class OUMVRuntime:
                     f"CONFLICT_DETECTED: version mismatch: expected {expected_version}, current is {current_version}",
                     {"reason": "version_mismatch", "path": path},
                 )
-        replacement = item.get("replacement")
-        if replacement is None:
-            replacement = item.get("source") or ""
-        new_text = str(replacement)
-        syntax = self._syntax_check(abs_path or (self._project_root_abs() or ".") + "/preview.tmp", new_text)
+        if mode == "patch":
+            new_text, _relocated = self._render_patch(current_bytes, item.get("hunks"))
+        elif replacement is None:
+            raise OumvError(
+                VALIDATION_FAILED,
+                f"VALIDATION_FAILED: replacement is required for mode={mode}",
+                {"reason": "replacement_required", "path": path},
+            )
+        elif mode == "symbol":
+            new_text = self._render_symbol(path, current_bytes, item.get("symbol"), str(replacement))
+        else:
+            new_text = str(replacement)
+        syntax = self._checked_syntax(abs_path or os.path.join(self._project_root_abs(), "preview.tmp"), new_text)
         current_text = current_bytes.decode("utf-8", errors="replace")
         new_version = self._hash_bytes(new_text.encode("utf-8"))
         diff = ""
@@ -1227,8 +1275,6 @@ class OUMVRuntime:
                 {"reason": "query_forbidden"},
             )
         statement = raw_sql.rstrip(";").strip()
-        from sqlalchemy import text as sa_text
-
         target = getattr(engine, "sync_engine", engine)
         cap = max(1, min(int(limit or 100), 1000))
         with target.connect() as conn:
@@ -1236,20 +1282,26 @@ class OUMVRuntime:
             # statement with side effects (a data-modifying CTE, a writing function)
             # cannot persist even when it slips past the prefix allow-list.
             dialect = getattr(getattr(target, "dialect", None), "name", "")
-            if dialect in ("mysql", "mariadb"):
-                conn.execute(sa_text("SET TRANSACTION READ ONLY"))
             transaction = conn.begin()
             sqlite_ro_set = False
             try:
-                if dialect == "postgresql":
-                    conn.execute(sa_text("SET TRANSACTION READ ONLY"))
+                if dialect in ("mysql", "mariadb"):
+                    # begin() sends nothing to the server, and MySQL refuses SET
+                    # TRANSACTION once one is open: start it read-only explicitly.
+                    conn.exec_driver_sql("START TRANSACTION READ ONLY")
+                elif dialect == "postgresql":
+                    conn.exec_driver_sql("SET TRANSACTION READ ONLY")
                 elif dialect == "sqlite":
-                    conn.execute(sa_text("PRAGMA query_only = 1"))
+                    conn.exec_driver_sql("PRAGMA query_only = 1")
                     sqlite_ro_set = True
-                if params:
-                    result = conn.execute(sa_text(statement), tuple(params))
-                else:
-                    result = conn.execute(sa_text(statement))
+                # Driver SQL: `params` is positional in the driver's own placeholder
+                # style, and text() would read `:word` inside a literal as a bind.
+                # no_parameters keeps a literal `%` intact when nothing is bound.
+                result = conn.exec_driver_sql(
+                    statement,
+                    tuple(params) if params else None,
+                    execution_options={"no_parameters": True},
+                )
                 columns = [str(c) for c in (result.keys() or [])]
                 fetched = [list(r) for r in result.fetchmany(cap + 1)]
             finally:
@@ -1260,7 +1312,7 @@ class OUMVRuntime:
                         try:
                             # SQLite PRAGMA query_only is connection-scoped; reset
                             # before returning the connection to the host app pool.
-                            conn.execute(sa_text("PRAGMA query_only = 0"))
+                            conn.exec_driver_sql("PRAGMA query_only = 0")
                         except Exception:
                             conn.invalidate()
         truncated = len(fetched) > cap
@@ -1274,14 +1326,29 @@ class OUMVRuntime:
 
     @staticmethod
     def _strip_sql_comments_and_strings(sql: str) -> Optional[str]:
+        """Removes comments and literals; None when the text is malformed or ambiguous.
+
+        Text that PostgreSQL, MySQL, SQLite and SQL Server would tokenize differently
+        is refused, never guessed.
+        """
         out: List[str] = []
+        # Inside [...] SQLite and SQL Server read an identifier where PostgreSQL reads
+        # a subscript. Both agree again at `]`, unless a literal or comment hides it.
+        in_bracket = False
         n = len(sql)
         i = 0
         while i < n:
             ch = sql[i]
             nxt = sql[i + 1] if i + 1 < n else ""
             if ch == "-" and nxt == "-":
+                # MySQL needs whitespace after `--`; otherwise it is arithmetic.
+                if i + 2 < n and sql[i + 2] not in " \t\r\n\v\f":
+                    return None
                 nl = sql.find("\n", i)
+                comment = sql[i : n if nl == -1 else nl].removesuffix("\r")
+                # PostgreSQL also ends the comment at a bare CR.
+                if "\r" in comment or (in_bracket and "]" in comment):
+                    return None
                 if nl == -1:
                     return "".join(out)
                 out.append(" ")
@@ -1292,14 +1359,15 @@ class OUMVRuntime:
             if ch == "$":
                 if nxt == "$":
                     return None
-                if nxt and (nxt.isalpha() or nxt == "_"):
+                if nxt and (nxt.isalpha() or nxt == "_" or nxt >= "\x80"):
                     j = i + 2
-                    while j < n and (sql[j].isalnum() or sql[j] == "_"):
+                    while j < n and (sql[j].isalnum() or sql[j] == "_" or sql[j] >= "\x80"):
                         j += 1
                     if j < n and sql[j] == "$":
                         return None
             if ch == "/" and nxt == "*":
-                if i + 2 < n and sql[i + 2] == "!":
+                # MySQL / MariaDB executable comment.
+                if sql.startswith(("!", "M!"), i + 2):
                     return None
                 j = i + 2
                 closed = False
@@ -1311,17 +1379,18 @@ class OUMVRuntime:
                         closed = True
                         break
                     j += 1
-                if not closed:
+                if not closed or (in_bracket and "]" in sql[i:j]):
                     return None
                 out.append(" ")
                 i = j
                 continue
             if ch in ("'", '"', "`"):
                 quote = ch
+                start = i
                 i += 1
                 closed = False
                 while i < n:
-                    if quote == "'" and sql[i] == "\\" and i + 1 < n and sql[i + 1] == "'":
+                    if quote != "`" and sql[i] == "\\" and i + 1 < n and sql[i + 1] == quote:
                         return None
                     if sql[i] == quote:
                         if i + 1 < n and sql[i + 1] == quote:
@@ -1331,10 +1400,17 @@ class OUMVRuntime:
                         i += 1
                         break
                     i += 1
-                if not closed:
+                if not closed or (in_bracket and "]" in sql[start:i]):
                     return None
-                out.append(" _LIT_ ")
+                out.append(" _LIT_ " if quote == "'" else " _QID_ ")
                 continue
+            if ch == "[":
+                in_bracket = True
+            elif ch == "]":
+                # SQL Server escapes a bracket as ]]; elsewhere it closes two levels.
+                if nxt == "]":
+                    return None
+                in_bracket = False
             out.append(ch)
             i += 1
         return "".join(out)
@@ -1372,7 +1448,8 @@ class OUMVRuntime:
             r"PG_STAT_FILE|PG_WRITE_FILE|DBLINK|DBLINK_EXEC|PG_TERMINATE_BACKEND|"
             r"PG_CANCEL_BACKEND|SET_CONFIG|WRITABLE_SCHEMA)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b"
         )
-        return re.search(forbidden, single, re.I) is None
+        # A call through a quoted name ("pg_read_file"(...)) is invisible to the list above.
+        return re.search(forbidden, single, re.I) is None and re.search(r"_QID_\s*\(", single) is None
 
     async def handle_oumv_build(self, command: Optional[str] = None, target: Optional[str] = None,
                                 timeoutMs: Optional[int] = None, **kwargs) -> Dict[str, Any]:
@@ -1524,12 +1601,6 @@ class OUMVRuntime:
         abs_path = self._resolve_project_file(path or "")
         if not abs_path or not os.path.isfile(abs_path):
             raise OumvError(RESOURCE_NOT_FOUND, f"RESOURCE_NOT_FOUND: {path}")
-        if not isinstance(hunks, list) or not hunks:
-            raise OumvError(
-                VALIDATION_FAILED,
-                "VALIDATION_FAILED: hunks is required for mode=patch",
-                {"reason": "hunks_required"},
-            )
         with open(abs_path, "rb") as f:
             current_bytes = f.read()
         current_version = "sha256:" + hashlib.sha256(current_bytes).hexdigest()
@@ -1547,15 +1618,8 @@ class OUMVRuntime:
                 {"reason": "version_mismatch", "expected": expected_version, "current": current_version, **diff_info},
             )
 
-        text, relocated = self._splice_hunks(current_bytes.decode("utf-8"), hunks)
-
-        syntax_check = self._syntax_check(abs_path, text)
-        if syntax_check["status"] == "failed":
-            raise OumvError(
-                SYNTAX_ERROR,
-                f"SYNTAX_ERROR: edit rejected ({syntax_check['tool']}): {syntax_check['error']}",
-                data={"syntaxCheck": syntax_check},
-            )
+        text, relocated = self._render_patch(current_bytes, hunks)
+        syntax_check = self._checked_syntax(abs_path, text)
 
         backup_path = None
         try:
@@ -1594,6 +1658,16 @@ class OUMVRuntime:
             result["backupPath"] = backup_path
             result["rollbackHint"] = f"Previous content backed up at {backup_path}"
         return result
+
+    def _render_patch(self, current: bytes, hunks: Any) -> "tuple[str, List[Dict[str, Any]]]":
+        """Text mode=patch would write; shared by applyEdit and previewEdit."""
+        if not isinstance(hunks, list) or not hunks:
+            raise OumvError(
+                VALIDATION_FAILED,
+                "VALIDATION_FAILED: hunks is required for mode=patch",
+                {"reason": "hunks_required"},
+            )
+        return self._splice_hunks(current.decode("utf-8"), hunks)
 
     def _splice_hunks(self, text: str, hunks: List[Dict[str, Any]]) -> "tuple[str, List[Dict[str, Any]]]":
         """Applies patch hunks in order to the evolving text (shared by patch and batch)."""
@@ -2072,7 +2146,7 @@ class OUMVRuntime:
             offsets.append(offsets[-1] + len(line) + 1)
         return offsets[start - 1], offsets[end - 1] + len(lines[end - 1])
 
-    def _create_source_file(self, *, path: str, replacement: str, expected_version: Optional[str]) -> Dict[str, Any]:
+    def _create_source_file(self, *, path: str, replacement: Optional[str], expected_version: Optional[str]) -> Dict[str, Any]:
         """mode=create (spec §4.3): write a file that must not exist yet."""
         if not path or not str(path).strip():
             raise OumvError(VALIDATION_FAILED, "VALIDATION_FAILED: path is required")
@@ -2081,6 +2155,12 @@ class OUMVRuntime:
                 VALIDATION_FAILED,
                 "VALIDATION_FAILED: expectedVersion must be omitted for mode=create",
                 {"reason": "create_forbids_version"},
+            )
+        if replacement is None:
+            raise OumvError(
+                VALIDATION_FAILED,
+                "VALIDATION_FAILED: replacement is required for mode=create",
+                {"reason": "replacement_required"},
             )
         root = self._project_root_abs()
         # The same real-path jail as reads: a create through a symlinked directory
@@ -2095,7 +2175,7 @@ class OUMVRuntime:
                 "CONFLICT_DETECTED: file already exists; use mode=replace with its version",
                 {"reason": "file_exists"},
             )
-        syntax = self._syntax_check(candidate, str(replacement))
+        syntax = self._checked_syntax(candidate, str(replacement))
         os.makedirs(os.path.dirname(candidate) or root, exist_ok=True)
         with self._file_lock(candidate):
             if os.path.exists(candidate):
@@ -2116,34 +2196,17 @@ class OUMVRuntime:
 
     def _delete_source_file(self, *, path: str, replacement: Optional[str], expected_version: Optional[str]) -> Dict[str, Any]:
         """mode=delete (spec §4.3): remove a file guarded by OCC."""
-        if replacement not in (None, ""):
-            raise OumvError(
-                VALIDATION_FAILED,
-                "VALIDATION_FAILED: replacement must be omitted for mode=delete",
-                {"reason": "replacement_forbidden"},
-            )
-        abs_path = self._resolve_project_file(path or "")
-        if abs_path is None:
-            raise OumvError(SECURITY_VIOLATION, f"SECURITY_VIOLATION: path traversal blocked: {path}")
-        if not os.path.isfile(abs_path):
-            raise OumvError(RESOURCE_NOT_FOUND, f"RESOURCE_NOT_FOUND: {path}")
-        current_version = self._file_version(path)
-        if not expected_version:
-            raise OumvError(
-                VALIDATION_FAILED,
-                "VALIDATION_FAILED: expectedVersion is required to delete a file",
-                {"reason": "expected_version_required", "path": path},
-            )
-        if expected_version != current_version:
-            raise OumvError(CONFLICT_DETECTED, "CONFLICT_DETECTED: OCC version mismatch on delete")
-        os.remove(abs_path)
+        abs_path, _ = self._removal_paths(mode="delete", path=path, rename_to=None, replacement=replacement)
+        with self._file_lock(abs_path):
+            self._check_removal(mode="delete", path=path, abs_source=abs_path, expected_version=expected_version)
+            os.remove(abs_path)
         return {"status": "APPLIED", "path": path, "syntaxCheck": {"status": "skipped"}, "deleted": True}
 
-    def _rename_source_file(
-        self, *, path: str, rename_to: Optional[str], replacement: Optional[str], expected_version: Optional[str]
-    ) -> Dict[str, Any]:
-        """mode=rename (spec §4.3): move a file; both paths stay inside the jail."""
-        if not rename_to or not str(rename_to).strip():
+    def _removal_paths(
+        self, *, mode: str, path: Optional[str], rename_to: Optional[str], replacement: Optional[str]
+    ) -> "tuple[str, Optional[str]]":
+        """Validates delete/rename arguments and resolves their paths inside the jail."""
+        if mode == "rename" and (not rename_to or not str(rename_to).strip()):
             raise OumvError(
                 VALIDATION_FAILED,
                 "VALIDATION_FAILED: renameTo is required for mode=rename",
@@ -2152,34 +2215,69 @@ class OUMVRuntime:
         if replacement not in (None, ""):
             raise OumvError(
                 VALIDATION_FAILED,
-                "VALIDATION_FAILED: replacement must be omitted for mode=rename",
+                f"VALIDATION_FAILED: replacement must be omitted for mode={mode}",
                 {"reason": "replacement_forbidden"},
             )
         abs_source = self._resolve_project_file(path or "")
         if abs_source is None:
             raise OumvError(SECURITY_VIOLATION, f"SECURITY_VIOLATION: path traversal blocked: {path}")
+        if mode != "rename":
+            return abs_source, None
         abs_target = self._resolve_project_file(str(rename_to))
         if abs_target is None:
             raise OumvError(SECURITY_VIOLATION, f"SECURITY_VIOLATION: path traversal blocked: {rename_to}")
+        return abs_source, abs_target
+
+    def _check_removal(
+        self,
+        *,
+        mode: str,
+        path: Optional[str],
+        abs_source: str,
+        expected_version: Optional[str],
+        rename_to: Optional[str] = None,
+        abs_target: Optional[str] = None,
+    ) -> None:
+        """Existence and OCC guards of delete/rename; applyEdit runs them under the file lock."""
         if not os.path.isfile(abs_source):
             raise OumvError(RESOURCE_NOT_FOUND, f"RESOURCE_NOT_FOUND: {path}")
-        if os.path.exists(abs_target):
+        if abs_target is not None and os.path.exists(abs_target):
             raise OumvError(
                 CONFLICT_DETECTED,
                 "CONFLICT_DETECTED: rename target already exists",
                 {"reason": "target_exists", "renameTo": rename_to},
             )
-        current_version = self._file_version(path)
         if not expected_version:
             raise OumvError(
                 VALIDATION_FAILED,
-                "VALIDATION_FAILED: expectedVersion is required to rename a file",
+                f"VALIDATION_FAILED: expectedVersion is required to {mode} a file",
                 {"reason": "expected_version_required", "path": path},
             )
+        current_version = self._hash_bytes(self._read_existing(path or "", abs_source, True))
         if expected_version != current_version:
-            raise OumvError(CONFLICT_DETECTED, "CONFLICT_DETECTED: OCC version mismatch on rename")
-        os.makedirs(os.path.dirname(abs_target) or self._project_root_abs(), exist_ok=True)
-        os.rename(abs_source, abs_target)
+            raise OumvError(
+                CONFLICT_DETECTED,
+                f"CONFLICT_DETECTED: OCC version mismatch on {mode}",
+                {"reason": "version_mismatch", "expected": expected_version, "current": current_version},
+            )
+
+    def _rename_source_file(
+        self, *, path: str, rename_to: Optional[str], replacement: Optional[str], expected_version: Optional[str]
+    ) -> Dict[str, Any]:
+        """mode=rename (spec §4.3): move a file; both paths stay inside the jail."""
+        abs_source, abs_target = self._removal_paths(
+            mode="rename", path=path, rename_to=rename_to, replacement=replacement
+        )
+        # Sorted like the batch write phase, so opposite renames cannot deadlock.
+        with ExitStack() as stack:
+            for locked in sorted({abs_source, abs_target}):
+                stack.enter_context(self._file_lock(locked))
+            self._check_removal(
+                mode="rename", path=path, abs_source=abs_source, rename_to=rename_to,
+                abs_target=abs_target, expected_version=expected_version,
+            )
+            os.makedirs(os.path.dirname(abs_target) or self._project_root_abs(), exist_ok=True)
+            os.rename(abs_source, abs_target)
         return {
             "status": "APPLIED",
             "path": path,
@@ -2187,33 +2285,14 @@ class OUMVRuntime:
             "syntaxCheck": {"status": "skipped"},
         }
 
-    def _apply_symbol_edit(
-        self, *, path: str, symbol: Optional[str], replacement: str, expected_version: Optional[str]
-    ) -> Dict[str, Any]:
-        """mode=symbol (spec §4.3): replace one Python function/method/class range."""
+    def _render_symbol(self, path: Optional[str], current_bytes: bytes, symbol: Optional[str], replacement: str) -> str:
+        """Text mode=symbol would write; shared by applyEdit and previewEdit."""
         if not symbol or not str(symbol).strip():
             raise OumvError(
                 VALIDATION_FAILED,
                 "VALIDATION_FAILED: symbol is required for mode=symbol",
                 {"reason": "symbol_required"},
             )
-        abs_path = self._resolve_project_file(path or "")
-        if abs_path is None:
-            raise OumvError(SECURITY_VIOLATION, f"SECURITY_VIOLATION: path traversal blocked: {path}")
-        if not os.path.isfile(abs_path):
-            raise OumvError(RESOURCE_NOT_FOUND, f"RESOURCE_NOT_FOUND: {path}")
-        with open(abs_path, "rb") as f:
-            current_bytes = f.read()
-        current_version = "sha256:" + hashlib.sha256(current_bytes).hexdigest()
-        if not expected_version:
-            raise OumvError(
-                VALIDATION_FAILED,
-                "VALIDATION_FAILED: expectedVersion is required to edit a symbol",
-                {"reason": "expected_version_required", "path": path},
-            )
-        if expected_version != current_version:
-            raise OumvError(CONFLICT_DETECTED, "CONFLICT_DETECTED: OCC version mismatch")
-
         source = current_bytes.decode("utf-8", errors="replace")
         try:
             tree = ast.parse(source)
@@ -2248,14 +2327,37 @@ class OUMVRuntime:
         patched_source = "\n".join(lines[: start - 1] + replacement_lines + lines[end:])
         if source.endswith("\n"):
             patched_source += "\n"
+        return patched_source
 
-        syntax_check = self._syntax_check(abs_path, patched_source)
-        if syntax_check["status"] == "failed":
+    def _apply_symbol_edit(
+        self, *, path: str, symbol: Optional[str], replacement: str, expected_version: Optional[str]
+    ) -> Dict[str, Any]:
+        """mode=symbol (spec §4.3): replace one Python function/method/class range."""
+        if not symbol or not str(symbol).strip():
             raise OumvError(
-                SYNTAX_ERROR,
-                f"SYNTAX_ERROR: symbol edit rejected ({syntax_check['tool']}): {syntax_check['error']}",
-                data={"syntaxCheck": syntax_check},
+                VALIDATION_FAILED,
+                "VALIDATION_FAILED: symbol is required for mode=symbol",
+                {"reason": "symbol_required"},
             )
+        abs_path = self._resolve_project_file(path or "")
+        if abs_path is None:
+            raise OumvError(SECURITY_VIOLATION, f"SECURITY_VIOLATION: path traversal blocked: {path}")
+        if not os.path.isfile(abs_path):
+            raise OumvError(RESOURCE_NOT_FOUND, f"RESOURCE_NOT_FOUND: {path}")
+        with open(abs_path, "rb") as f:
+            current_bytes = f.read()
+        current_version = "sha256:" + hashlib.sha256(current_bytes).hexdigest()
+        if not expected_version:
+            raise OumvError(
+                VALIDATION_FAILED,
+                "VALIDATION_FAILED: expectedVersion is required to edit a symbol",
+                {"reason": "expected_version_required", "path": path},
+            )
+        if expected_version != current_version:
+            raise OumvError(CONFLICT_DETECTED, "CONFLICT_DETECTED: OCC version mismatch")
+
+        patched_source = self._render_symbol(path, current_bytes, symbol, replacement)
+        syntax_check = self._checked_syntax(abs_path, patched_source)
 
         backup_path = None
         try:
@@ -2476,6 +2578,17 @@ class OUMVRuntime:
                     pass
         return {"status": "skipped", "tool": "none", "error": f"no syntax checker for {ext or 'unknown extension'}"}
 
+    def _checked_syntax(self, abs_path: str, content: str) -> Dict[str, Any]:
+        """Syntax pre-flight that refuses the edit when the check fails."""
+        syntax_check = self._syntax_check(abs_path, content)
+        if syntax_check["status"] == "failed":
+            raise OumvError(
+                SYNTAX_ERROR,
+                f"SYNTAX_ERROR: edit rejected ({syntax_check['tool']}): {syntax_check['error']}",
+                data={"syntaxCheck": syntax_check},
+            )
+        return syntax_check
+
     def _apply_source_edit(
         self,
         path: str,
@@ -2515,13 +2628,7 @@ class OUMVRuntime:
                 {"reason": "version_mismatch", "expected": expected_version, "current": current_version, **diff_info},
             )
 
-        syntax_check = self._syntax_check(abs_path, replacement)
-        if syntax_check["status"] == "failed":
-            raise OumvError(
-                SYNTAX_ERROR,
-                f"SYNTAX_ERROR: edit rejected ({syntax_check['tool']}): {syntax_check['error']}",
-                data={"syntaxCheck": syntax_check},
-            )
+        syntax_check = self._checked_syntax(abs_path, replacement)
 
         backup_path = None
         try:
@@ -2670,7 +2777,35 @@ class OUMVRuntime:
                 "queries": int(outcome.queries) if outcome.queries is not None else len(queries),
                 "driver": getattr(dialect, "name", None) or "app-hook",
             }
-        return payload
+        if isinstance(steps, list) and steps:
+            for step, result in zip(steps, results):
+                self._fold_expect(result, (step or {}).get("expect"), result.get("responseBody"))
+        return self._fold_expect(
+            payload, kwargs.get("expect"), last.get("responseBody"), payload["diff"], steps=results if steps else None
+        )
+
+    @staticmethod
+    def _fold_expect(
+        verdict: Dict[str, Any],
+        expect: Any,
+        body: Any,
+        state: Optional[Dict[str, Any]] = None,
+        steps: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Evaluates `expect` and folds the outcome into a verify result or one of its steps."""
+        transport = [step["transportStatus"] for step in steps] if steps else [verdict["status"]]
+        assertion, mismatches = evaluate_expect(
+            expect, status_code=int(verdict.get("statusCode") or 0), body=body, state=state
+        )
+        if any(step["assertionStatus"] == "failed" for step in steps or []):
+            assertion = "failed"
+        verdict["transportStatus"] = "passed" if all(item == "passed" for item in transport) else "failed"
+        verdict["assertionStatus"] = assertion
+        if mismatches:
+            verdict["assertionMismatches"] = mismatches
+        if assertion == "failed":
+            verdict["status"] = "failed"
+        return verdict
 
     async def _dispatch_verify_steps(
         self, requests: List[Dict[str, Any]]
@@ -2759,22 +2894,15 @@ class OUMVRuntime:
                 )
                 elapsed = float(sim.execution_time_ms or 0.0)
                 total += elapsed
-                from tokensafe_python.core.verify_expect import evaluate_expect as _eval_exp
-                _t_st = "passed" if sim.success else "failed"
-                _a_st, _a_mm = _eval_exp(step.get("expect"), status_code=int(sim.status_code or 0), body=sim.response)
-                _step_item = {
+                step_result = {
                     "target": target,
                     "statusCode": int(sim.status_code or 0),
-                    "status": "failed" if (_t_st == "failed" or _a_st == "failed") else "passed",
-                    "transportStatus": _t_st,
-                    "assertionStatus": _a_st,
+                    "status": "passed" if sim.success else "failed",
                     "responseBody": sim.response,
                 }
-                if _a_mm:
-                    _step_item["assertionMismatches"] = _a_mm
-                results.append(_step_item)
+                results.append(self._fold_expect(step_result, step.get("expect"), sim.response))
             last = results[-1]
-            return {
+            verdict = {
                 "status": "passed" if all(step["status"] == "passed" for step in results) else "failed",
                 "target": kwargs.get("target") or last["target"],
                 "statusCode": last["statusCode"],
@@ -2795,6 +2923,9 @@ class OUMVRuntime:
                     "notSupported": ["browser/DOM assertions"],
                 },
             }
+            return self._fold_expect(
+                verdict, kwargs.get("expect"), last.get("responseBody"), verdict["diff"], steps=results
+            )
         if "assertions" in kwargs:
             res = await self.handle_verification_assert(assertions=kwargs.get("assertions", []))
             return res.model_dump()
@@ -2840,7 +2971,7 @@ class OUMVRuntime:
                     action={"type": "http_request", "path": path, "method": method, "body": payload}
                 )
             elapsed = float(sim.execution_time_ms or 0.0)
-            return {
+            verdict = {
                 "status": "passed" if sim.success else "failed",
                 "target": target,
                 "diff": sim.diff.model_dump() if sim.diff else {},
@@ -2864,10 +2995,11 @@ class OUMVRuntime:
                 **({"sandboxSession": _se_sess} if _se_sess else {}),
                 **({"rolledBack": True, "rollbackStatus": sim.rollback_status} if sim.rolled_back else {}),
             }
+            return self._fold_expect(verdict, kwargs.get("expect"), sim.response, verdict["diff"])
         elif "action" in kwargs and isinstance(kwargs["action"], dict):
             sim = await self.handle_mutation_simulate(**kwargs)
             elapsed = float(sim.execution_time_ms or 0.0)
-            return {
+            verdict = {
                 "status": "passed" if sim.success else "failed",
                 "target": target,
                 "diff": sim.diff.model_dump() if sim.diff else {},
@@ -2889,6 +3021,7 @@ class OUMVRuntime:
                 "responseBody": sim.response,
                 **({"rolledBack": True, "rollbackStatus": sim.rollback_status} if sim.rolled_back else {}),
             }
+            return self._fold_expect(verdict, kwargs.get("expect"), sim.response, verdict["diff"])
         # Nothing to check is not a pass (spec §4.4): ask for a target/action instead.
         raise OumvError(
             INVALID_PARAMS,
