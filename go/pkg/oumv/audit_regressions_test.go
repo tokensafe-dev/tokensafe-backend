@@ -186,3 +186,27 @@ func TestPreviewReportsUnusableEdits(t *testing.T) {
 		t.Errorf("delete preview must carry no newVersion: %+v %+v", res, oerr)
 	}
 }
+
+func TestOnlyGoFilesAreParsedAsGo(t *testing.T) {
+	dir := t.TempDir()
+	rt := oumv.NewRuntime(oumv.Config{Name: "p", WorkspaceDir: dir, Runtime: oumv.DefaultDevelopmentRuntimeConfig()})
+	for _, tc := range []struct{ path, content, want string }{
+		{"notes.md", "# Notes: {not Go\n", "skipped"},
+		{"main.go", "package main\n", "passed"},
+	} {
+		preview, oerr := rt.PreviewEdit(context.Background(), &protocol.PreviewEditParams{Path: tc.path, Mode: "create", Replacement: tc.content})
+		if oerr != nil {
+			t.Fatalf("preview %s: %+v", tc.path, oerr)
+		}
+		applied, oerr := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{Path: tc.path, Mode: "create", Replacement: tc.content})
+		if oerr != nil {
+			t.Fatalf("apply %s: %+v", tc.path, oerr)
+		}
+		if got := preview.Previews[0].SyntaxCheck.Status; got != tc.want || applied.SyntaxCheck.Status != tc.want {
+			t.Errorf("%s: preview %q, apply %q, want %q", tc.path, got, applied.SyntaxCheck.Status, tc.want)
+		}
+	}
+	if _, oerr := rt.ApplyEdit(context.Background(), &protocol.ApplyEditParams{Path: "bad.go", Mode: "create", Replacement: "package main\nfunc {"}); oerr == nil {
+		t.Error("a broken Go file was accepted")
+	}
+}

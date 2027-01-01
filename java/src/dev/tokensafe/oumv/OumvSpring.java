@@ -5783,7 +5783,7 @@ public final class OumvSpring {
                 Map<String, Object> verdict = map(
                         "status", allPassed ? "passed" : "failed",
                         "target", target,
-                        "statusCode", 0,
+                        "statusCode", last == null ? 0 : last.statusCode,
                         "steps", results,
                         "diff", map("stepCount", results.size(), "dispatch", opts.appUrl == null ? "none" : "http",
                                 "note", opts.appUrl == null

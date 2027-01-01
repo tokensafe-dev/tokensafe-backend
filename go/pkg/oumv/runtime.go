@@ -1678,6 +1678,14 @@ func annotateEditError(err *protocol.OumvError, index int, path string) *protoco
 	return err
 }
 
+// goSyntaxVerdict reports the check behind an accepted edit: only .go files are parsed.
+func goSyntaxVerdict(path string) *protocol.SyntaxCheck {
+	if !strings.HasSuffix(path, ".go") {
+		return &protocol.SyntaxCheck{Status: "skipped"}
+	}
+	return &protocol.SyntaxCheck{Status: "passed", Tool: "go/parser"}
+}
+
 // checkGoSyntax runs the pre-flight parser over staged content.
 // checkGoSyntax runs the §4.3 syntax pre-flight for Go content. Conforming
 // agents may edit fragment-style files (fixture text, config-like sources that
@@ -1686,6 +1694,9 @@ func annotateEditError(err *protocol.OumvError, index int, path string) *protoco
 // the same leniency the Python/Node/PHP pre-flights show. Real syntax errors
 // still fail with -32002.
 func checkGoSyntax(path, content string) *protocol.OumvError {
+	if !strings.HasSuffix(path, ".go") {
+		return nil
+	}
 	fset := token.NewFileSet()
 	if _, parseErr := parser.ParseFile(fset, path, []byte(content), parser.AllErrors); parseErr == nil {
 		return nil
@@ -1825,7 +1836,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 			Status:      "APPLIED",
 			Path:        params.Path,
 			NewVersion:  "sha256:" + hex.EncodeToString(newHash[:]),
-			SyntaxCheck: &protocol.SyntaxCheck{Status: "passed", Tool: "go/parser"},
+			SyntaxCheck: goSyntaxVerdict(cleanPath),
 			Created:     true,
 			Success:     true,
 		}, nil
@@ -1879,7 +1890,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 			Status:       "APPLIED",
 			Path:         params.Path,
 			NewVersion:   hashVersion([]byte(patched)),
-			SyntaxCheck:  &protocol.SyntaxCheck{Status: "passed", Tool: "go/parser"},
+			SyntaxCheck:  goSyntaxVerdict(cleanPath),
 			HunksApplied: len(params.Hunks),
 			Relocated:    relocated,
 			BackupPath:   backupPath,
@@ -2009,7 +2020,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 			Path:         params.Path,
 			Symbol:       params.Symbol,
 			NewVersion:   patchRes.NewVersion,
-			SyntaxCheck:  &protocol.SyntaxCheck{Status: "passed", Tool: "go/parser"},
+			SyntaxCheck:  goSyntaxVerdict(cleanPath),
 			BackupPath:   backupPath,
 			RollbackHint: orOmit(backupPath),
 			Success:      true,
@@ -2072,7 +2083,7 @@ func (r *Runtime) applyEdit(ctx context.Context, params *protocol.ApplyEditParam
 		Path:         params.Path,
 		Symbol:       params.Symbol,
 		NewVersion:   newVersion,
-		SyntaxCheck:  &protocol.SyntaxCheck{Status: "passed", Tool: "go/parser"},
+		SyntaxCheck:  goSyntaxVerdict(cleanPath),
 		BackupPath:   backupPath,
 		RollbackHint: orOmit(backupPath),
 		Success:      true,

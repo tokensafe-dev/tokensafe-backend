@@ -204,6 +204,8 @@ public final class Selftest {
                             OumvSpring.map("target", "GET /b")))), "verify step expect");
             checkEquals(steps.get("status"), "failed", "an unmet step expect fails the scenario");
             checkEquals(steps.get("assertionStatus"), "failed", "the scenario reports the step assertion");
+            check(steps.get("statusCode") instanceof Number code && code.intValue() == 200,
+                    "a dispatched scenario reports its last status code");
 
             String rel = "sandbox/Keyed.java";
             String source = "class Keyed {\n    int value() {\n        return 1;\n    }\n}\n";
