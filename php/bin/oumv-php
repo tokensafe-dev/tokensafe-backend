@@ -3262,6 +3262,148 @@ function oumv_verify_scope_not_supported(bool $dispatched = false): array
 }
 
 /**
+ * Sends one loopback request to the application under test.
+ *
+ * @return array{statusCode:int,received:bool,body:string,rollback:string,durationMs:float}
+ */
+function oumv_http_send(string $url, string $method, string $headers, string $body): array
+{
+    $started = microtime(true);
+    $context = stream_context_create([
+        'http' => [
+            'method' => $method,
+            'header' => $headers,
+            'content' => $body,
+            'ignore_errors' => true,
+            'timeout' => 30,
+        ],
+    ]);
+    $responseBody = @file_get_contents($url, false, $context);
+    $statusCode = 0;
+    $rollback = '';
+    foreach ($http_response_header ?? [] as $header) {
+        if (preg_match('#^HTTP/\S+\s+(\d{3})#', $header, $match) === 1) {
+            $statusCode = (int) $match[1];
+            continue;
+        }
+        if (preg_match('#^X-TokenSafe-Rollback:\s*(.+)$#i', $header, $match) === 1) {
+            $rollback = trim($match[1]);
+        }
+    }
+    $received = is_string($responseBody);
+    return [
+        'statusCode' => $statusCode,
+        'received' => $received,
+        'body' => $received
+            ? $responseBody
+            : 'dispatch failed: ' . (string) (error_get_last()['message'] ?? 'no response'),
+        'rollback' => $rollback,
+        'durationMs' => round((microtime(true) - $started) * 1000, 3),
+    ];
+}
+
+/** Headers that tell the application's sandbox middleware to roll the request back. */
+function oumv_dry_run_headers(string $target): string
+{
+    return "X-TokenSafe-Dry-Run: 1\r\nX-TokenSafe-Probe-Id: oumv-verify-" . substr(sha1($target), 0, 12) . "\r\n";
+}
+
+/**
+ * §4.5 multi-step sandbox: every endpoint step runs inside one application
+ * transaction that the sandbox middleware rolls back. An application that does not
+ * answer the batch endpoint has run no step, so the scenario is refused instead of
+ * being dispatched live.
+ *
+ * @param array<int,array{target:string,payload:array<mixed>}> $steps keyed by scenario index
+ * @return array{outcomes:array<int,array<string,mixed>>,rollback:string,durationMs:float}
+ */
+function oumv_dispatch_sandbox_batch(Workspace $workspace, array $steps, string $appUrl): array
+{
+    $url = rtrim($appUrl, '/') . '/__oumv/sandbox-batch';
+    $wire = [];
+    foreach ($steps as $step) {
+        $endpoint = oumv_parse_endpoint_target($step['target']);
+        $method = ($endpoint['method'] ?? '') !== '' ? strtoupper($endpoint['method']) : 'GET';
+        $path = ($endpoint['path'] ?? '') !== '' ? $endpoint['path'] : '/';
+        $wire[] = ['target' => $method . ' ' . $path, 'payload' => $step['payload']];
+    }
+    $targets = implode("\n", array_column($wire, 'target'));
+    $sent = oumv_http_send(
+        $url,
+        'POST',
+        "Accept: application/json\r\nContent-Type: application/json\r\nX-TokenSafe-Probe: oumv-verify\r\n" . oumv_dry_run_headers($targets),
+        (string) json_encode(['steps' => $wire], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)
+    );
+    $decoded = json_decode($sent['body'], true);
+    $answers = is_array($decoded) && ($decoded['singleTransaction'] ?? false) === true ? ($decoded['steps'] ?? null) : null;
+    $complete = $sent['statusCode'] === 200 && is_array($answers) && count($answers) === count($wire);
+    if (!$complete && $sent['statusCode'] > 0 && $sent['statusCode'] < 500) {
+        throw new OumvError(
+            -32006,
+            'UNSUPPORTED_CAPABILITY: multi-step sandbox rollback requires POST /__oumv/sandbox-batch in the OumvSandbox middleware; no step was dispatched',
+            ['reason' => 'multi_step_sandbox_unsupported']
+        );
+    }
+    $outcomes = [];
+    foreach (array_keys($steps) as $position => $index) {
+        $target = $steps[$index]['target'];
+        [$method, $path] = explode(' ', $wire[$position]['target'], 2);
+        $answer = $complete ? (array) $answers[$position] : [];
+        $statusCode = $complete ? (int) ($answer['statusCode'] ?? 0) : $sent['statusCode'];
+        $output = $complete ? (string) ($answer['responseBody'] ?? '') : $sent['body'];
+        $passed = $statusCode >= 200 && $statusCode < 400;
+        $route = oumv_find_route($workspace->catalog(), $target);
+        $duration = round($sent['durationMs'] / count($wire), 3);
+        TraceStore::record([
+            'method' => $method,
+            'path' => $path,
+            'route' => $route['path'] ?? $path,
+            'handler' => $route['handlerName'] ?? '',
+            'statusCode' => $statusCode,
+            'durationMs' => $duration,
+            'timestamp' => gmdate('Y-m-d\TH:i:s\Z'),
+        ]);
+        $outcomes[$index] = [
+            'status' => $passed ? 'passed' : 'failed',
+            'response' => ['statusCode' => $statusCode, 'body' => $output],
+            'step' => [
+                'target' => $target,
+                'status' => $passed ? 'passed' : 'failed',
+                'statusCode' => $statusCode,
+                'responseBody' => trim(substr($output, 0, 4000)),
+            ],
+            'diff' => ['dispatch' => 'http'],
+            'durationMs' => $duration,
+        ];
+    }
+    return ['outcomes' => $outcomes, 'rollback' => $complete ? $sent['rollback'] : '', 'durationMs' => $sent['durationMs']];
+}
+
+/**
+ * Folds the middleware's rollback verdict into a verify result.
+ *
+ * @param array<string,mixed> $result
+ * @return array<string,mixed>
+ */
+function oumv_fold_rollback(array $result, string $verdict): array
+{
+    $verified = $verdict === 'verified';
+    $result['rolledBack'] = $verified;
+    $result['rollbackStatus'] = $verified
+        ? 'verified'
+        : ($verdict === 'not_applicable' ? 'not_applicable' : 'unverified');
+    $result['dbDiff'] = ['rollback' => $verified, 'driver' => 'app-middleware'];
+    if ($verified) {
+        $result['scope']['notExecuted'] = array_values(array_filter(
+            $result['scope']['notExecuted'],
+            static fn ($item) => $item !== 'persistent database state written by the probe'
+                && $item !== 'persistent database state'
+        ));
+    }
+    return $result;
+}
+
+/**
  * §4.5 dispatch: an endpoint target is executed against the running application
  * (`--app-url`) and the real response is recorded as an L4 trace.
  *
@@ -3275,46 +3417,21 @@ function oumv_dispatch_one(Workspace $workspace, string $target, string $appUrl,
     $url = rtrim($appUrl, '/') . $path;
     $route = oumv_find_route($workspace->catalog(), $target);
     $handler = $route['handlerName'] ?? '';
-    $started = microtime(true);
     $headers = "Accept: application/json\r\nX-TokenSafe-Probe: oumv-verify\r\n";
     if ($dryRun) {
         // §4.5: the write happens in the application's session; the sandbox flag and
         // the probe id are how its filter knows to roll the request back.
-        $headers .= "X-TokenSafe-Dry-Run: 1\r\nX-TokenSafe-Probe-Id: oumv-verify-" . substr(sha1($target), 0, 12) . "\r\n";
+        $headers .= oumv_dry_run_headers($target);
     }
     $body = '';
     if (!in_array($method, ['GET', 'HEAD', 'DELETE'], true)) {
         $headers .= "Content-Type: application/json\r\n";
         $body = '{}';
     }
-    $context = stream_context_create([
-        'http' => [
-            'method' => $method,
-            'header' => $headers,
-            'content' => $body,
-            'ignore_errors' => true,
-            'timeout' => 30,
-        ],
-    ]);
-    $responseBody = @file_get_contents($url, false, $context);
-    $responseHeaders = $http_response_header ?? [];
-    $statusCode = 0;
-    $rollbackVerdict = '';
-    foreach ($responseHeaders as $header) {
-        if (preg_match('#^HTTP/\S+\s+(\d{3})#', $header, $match) === 1) {
-            $statusCode = (int) $match[1];
-            continue;
-        }
-        if ($dryRun && preg_match('#^X-TokenSafe-Rollback:\s*(.+)$#i', $header, $match) === 1) {
-            $rollbackVerdict = trim($match[1]);
-        }
-    }
-    $duration = round((microtime(true) - $started) * 1000, 3);
-    $output = is_string($responseBody) ? $responseBody : '';
-    $lastError = error_get_last();
-    if (!is_string($responseBody)) {
-        $output = 'dispatch failed: ' . (string) ($lastError['message'] ?? 'no response');
-    }
+    $sent = oumv_http_send($url, $method, $headers, $body);
+    $statusCode = $sent['statusCode'];
+    $duration = $sent['durationMs'];
+    $output = $sent['body'];
     $passed = $statusCode >= 200 && $statusCode < 400;
     TraceStore::record([
         'method' => $method,
@@ -3327,7 +3444,7 @@ function oumv_dispatch_one(Workspace $workspace, string $target, string $appUrl,
     ]);
     return [
         'status' => $passed ? 'passed' : 'failed',
-        'rollback' => $rollbackVerdict,
+        'rollback' => $dryRun ? $sent['rollback'] : '',
         // The untruncated response, which `expect` is evaluated against.
         'response' => ['statusCode' => $statusCode, 'body' => $output],
         'step' => [
@@ -3601,14 +3718,30 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
         $total = 0.0;
         $allPassed = true;
         $lastResponse = null;
-        foreach ($steps as $step) {
+        $batch = null;
+        if ($sandboxRequested && $appUrl !== null && $appUrl !== '') {
+            $endpointSteps = [];
+            foreach ($steps as $index => $step) {
+                $stepTarget = is_array($step) ? trim(oumv_str($step, 'target')) : '';
+                if ($stepTarget !== '' && oumv_parse_endpoint_target($stepTarget) !== null) {
+                    $endpointSteps[$index] = [
+                        'target' => $stepTarget,
+                        'payload' => is_array($step['payload'] ?? null) ? $step['payload'] : [],
+                    ];
+                }
+            }
+            if ($endpointSteps !== []) {
+                $batch = oumv_dispatch_sandbox_batch($workspace, $endpointSteps, $appUrl);
+            }
+        }
+        foreach ($steps as $index => $step) {
             if (!is_array($step)) {
                 $results[] = ['target' => '', 'status' => 'failed', 'responseBody' => 'step is not an object'];
                 $allPassed = false;
                 continue;
             }
             $stepTarget = trim(oumv_str($step, 'target'));
-            $outcome = oumv_verify_one($workspace, $stepTarget, $command, $appUrl);
+            $outcome = $batch['outcomes'][$index] ?? oumv_verify_one($workspace, $stepTarget, $command, $appUrl);
             if (($outcome['diff']['dispatch'] ?? '') === 'http') {
                 $dispatched = true;
             }
@@ -3640,10 +3773,21 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
                 'notExecuted' => oumv_verify_scope_not_executed($dispatched),
                 'notSupported' => oumv_verify_scope_not_supported($dispatched),
             ],
-            'note' => $dispatched
+            'note' => $batch !== null
+                ? 'multi-step scenario: every endpoint step ran in one application transaction on ' . (string) $appUrl . '; see rollbackStatus for whether it was rolled back'
+                : ($dispatched
                 ? 'multi-step scenario: every endpoint step dispatched to ' . (string) $appUrl . ' and was recorded as an L4 trace'
-                : 'multi-step scenario: each step runs the configured static check on its resolved handler; steps never share application state because no PHP application is dispatched (start with --app-url to dispatch)',
+                : 'multi-step scenario: each step runs the configured static check on its resolved handler; steps never share application state because no PHP application is dispatched (start with --app-url to dispatch)'),
         ];
+        if ($batch !== null) {
+            $verdict['scope']['notExecuted'] = array_values(array_filter(
+                $verdict['scope']['notExecuted'],
+                static fn ($item) => !str_starts_with($item, 'shared state between multi-step calls')
+            ));
+        }
+        if ($sandboxRequested) {
+            $verdict = oumv_fold_rollback($verdict, $batch['rollback'] ?? '');
+        }
         // The request-level expect describes the response the scenario ends with.
         $verdict = oumv_fold_expect($verdict, $params['expect'] ?? null, $lastResponse);
         if (in_array('failed', array_column($results, 'assertionStatus'), true)) {
@@ -3683,20 +3827,7 @@ function oumv_verify(Workspace $workspace, array $params, string $command, ?stri
             : 'verification ran the configured static check against the resolved handler; no request was dispatched, so no HTTP status is asserted (see scope.notExecuted)',
     ];
     if ($sandboxRequested) {
-        $verdict = (string) ($outcome['rollback'] ?? '');
-        $verified = $verdict === 'verified';
-        $result['rolledBack'] = $verified;
-        $result['rollbackStatus'] = $verified
-            ? 'verified'
-            : ($verdict === 'not_applicable' ? 'not_applicable' : 'unverified');
-        $result['dbDiff'] = ['rollback' => $verified, 'driver' => 'app-middleware'];
-        if ($verified) {
-            $result['scope']['notExecuted'] = array_values(array_filter(
-                $result['scope']['notExecuted'],
-                static fn ($item) => $item !== 'persistent database state written by the probe'
-                    && $item !== 'persistent database state'
-            ));
-        }
+        $result = oumv_fold_rollback($result, (string) ($outcome['rollback'] ?? ''));
     }
     return oumv_fold_expect($result, $params['expect'] ?? null, $outcome['response'] ?? null);
 }

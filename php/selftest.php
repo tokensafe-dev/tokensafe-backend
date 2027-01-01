@@ -892,7 +892,15 @@ check('verify of an unknown target fails instead of pretending', ($verifyMissing
 
 $appPort = 18900 + random_int(0, 400);
 $appRouter = sys_get_temp_dir() . '/oumv-selftest-app-' . getmypid() . '.php';
+$appLog = $appRouter . '.log';
+$appBatch = $appRouter . '.batch';
 file_put_contents($appRouter, "<?php header('Content-Type: application/json');"
+    . " file_put_contents('{$appLog}', \$_SERVER['REQUEST_METHOD'] . ' ' . \$_SERVER['REQUEST_URI'] . PHP_EOL, FILE_APPEND);"
+    . " if (\$_SERVER['REQUEST_URI'] === '/__oumv/sandbox-batch') {"
+    . " if (!is_file('{$appBatch}')) { http_response_code(404); echo '{}'; return; }"
+    . " \$in = json_decode(file_get_contents('php://input'), true);"
+    . " header('X-TokenSafe-Rollback: ' . (isset(\$_SERVER['HTTP_X_TOKENSAFE_DRY_RUN']) ? 'verified' : 'unverified'));"
+    . " echo json_encode(['singleTransaction' => true, 'steps' => array_map(fn (\$s) => ['target' => \$s['target'], 'statusCode' => \$s['target'] === 'GET /gone' ? 404 : 200, 'responseBody' => '{\"total\":1}'], \$in['steps'])]); return; }"
     . " echo json_encode(['total' => 1, 'items' => [['id' => 7]], 'pad' => str_repeat('x', 5000)]);");
 $appServer = proc_open([$phpBinary, '-S', "127.0.0.1:{$appPort}", $appRouter], $descriptors, $appPipes);
 for ($attempt = 0; $attempt < 50 && @file_get_contents("http://127.0.0.1:{$appPort}/") === false; $attempt++) {
@@ -917,6 +925,23 @@ $unrun = $appVerify('oumv/verify', ['target' => 'GET /a', 'expect' => ['statusCo
 check('sqlInvariants nobody ran are not a pass', ($unrun['assertionStatus'] ?? '') === 'not_checked');
 $scenario = $appVerify('oumv/verify', ['target' => 'GET /a', 'steps' => [['target' => 'GET /a', 'expect' => $wrong], ['target' => 'GET /b']]]);
 check('an unmet step expect fails the scenario', [$scenario['status'] ?? '', $scenario['assertionStatus'] ?? '', $scenario['steps'][0]['assertionStatus'] ?? ''] === ['failed', 'failed', 'failed'], json_encode($scenario['status'] ?? null));
+
+// A multi-step rollback scenario is never dispatched live.
+$sandboxed = ['target' => 'POST /orders', 'sandbox' => ['mode' => 'rollback'], 'steps' => [['target' => 'POST /orders'], ['target' => 'GET /orders', 'expect' => ['fields' => ['total' => 1]]]]];
+@unlink($appLog);
+fwrite($appClient[0], json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'oumv/verify', 'params' => $sandboxed + ['sessionId' => $appSession]], JSON_UNESCAPED_SLASHES) . "\n");
+fflush($appClient[0]);
+$refused = (array) json_decode((string) fgets($appClient[1]), true);
+check('a rollback scenario without the batch endpoint is -32006', errorCode($refused) === -32006 && (errorData($refused)['reason'] ?? '') === 'multi_step_sandbox_unsupported', json_encode($refused));
+check('the refused scenario dispatched no step', trim((string) @file_get_contents($appLog)) === 'POST /__oumv/sandbox-batch', (string) @file_get_contents($appLog));
+touch($appBatch);
+@unlink($appLog);
+$rolled = $appVerify('oumv/verify', $sandboxed);
+check('a rollback scenario goes out as one batch', trim((string) @file_get_contents($appLog)) === 'POST /__oumv/sandbox-batch', (string) @file_get_contents($appLog));
+check('a rollback scenario reports the rollback', [$rolled['status'] ?? '', $rolled['rolledBack'] ?? null, $rolled['rollbackStatus'] ?? ''] === ['passed', true, 'verified'], json_encode($rolled));
+check('a batched step is checked against its expect', ($rolled['steps'][1]['assertionStatus'] ?? '') === 'passed', json_encode($rolled['steps'] ?? null));
+$sandboxed['steps'][] = ['target' => 'GET /gone'];
+check('a failed batched step fails the scenario', ($appVerify('oumv/verify', $sandboxed)['status'] ?? '') === 'failed');
 $static = result(rpc('oumv/verify', ['target' => 'GET /health', 'expect' => $right]));
 check('expect without a dispatched response is not_checked', ($static['assertionStatus'] ?? '') === 'not_checked');
 foreach ([...$appClient, ...$appPipes] as $pipe) {
@@ -926,7 +951,9 @@ foreach ([$appProc, $appServer] as $child) {
     proc_terminate($child);
     proc_close($child);
 }
-@unlink($appRouter);
+foreach ([$appRouter, $appLog, $appBatch] as $file) {
+    @unlink($file);
+}
 
 // --- idempotency: a preview never answers for its apply --------------------
 

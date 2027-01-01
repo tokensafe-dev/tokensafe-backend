@@ -62,6 +62,8 @@ class OumvSandbox
                     $method = count($parts) === 2 ? strtoupper($parts[0]) : 'GET';
                     $uri = count($parts) === 2 ? $parts[1] : ($parts[0] ?? '/');
                     $subReq = Request::create($uri, $method, is_array($step['payload'] ?? null) ? $step['payload'] : []);
+                    $subReq->headers->set('Accept', 'application/json');
+                    $subReq->headers->set(self::PROBE_ID_HEADER, (string) $request->header(self::PROBE_ID_HEADER, ''));
                     $subResp = app()->handle($subReq);
                     $sc = $subResp->getStatusCode();
                     $batchResults[] = [
@@ -88,7 +90,7 @@ class OumvSandbox
             $faultOrigin = str_contains($error->getFile(), 'OumvSandbox') ? 'sandbox' : 'application';
         }
 
-        $verdict = $this->rollback();
+        $verdict = $this->rollback($request);
         if ($failure !== null) {
             throw $failure;
         }
@@ -107,16 +109,20 @@ class OumvSandbox
      * Rolls back and reports what was observed: a transaction rollback nobody can
      * see is not evidence, so a configured probe table is read on a fresh query.
      */
-    private function rollback(): string
+    private function rollback(Request $request): string
     {
         try {
+            if (DB::transactionLevel() < 1) {
+                // The handler ended the sandbox transaction itself, so its writes may be stored.
+                return 'unverified';
+            }
             DB::rollBack();
         } catch (\Throwable $rollbackFailed) {
             return 'unverified';
         }
 
         $probeTable = (string) config('oumv.sandbox_probe_table', '');
-        $probeId = (string) request()->header(self::PROBE_ID_HEADER, '');
+        $probeId = (string) $request->header(self::PROBE_ID_HEADER, '');
         if ($probeTable === '' || $probeId === '') {
             // The rollback was accepted and there is nothing else to observe.
             return 'verified';
